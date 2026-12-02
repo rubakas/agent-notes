@@ -9,16 +9,17 @@ from agent_notes.commands.wizard.role_models import Catalog
 from agent_notes.domain.state import BackendState, ScopeState, State
 from agent_notes.registries.cli_registry import load_registry
 from agent_notes.services.tui.keys import ENTER
+from tests.unit import synthetic_catalog as syn
 from tests.unit.tui.fakes import tui_session, typed
 
 
 @pytest.fixture(scope="module")
 def catalog():
-    return Catalog()
+    return Catalog(syn.registry())
 
 
 def _ctx(catalog, tmp_path, *keys, pins=None, efforts=None):
-    pins = pins or {"reasoner": "claude-sonnet-4-5", "worker": "claude-sonnet-5-5",
+    pins = pins or {"reasoner": syn.SONNET_DEPRECATED, "worker": syn.SONNET,
                     "scout": "claude-gone-1"}
     backend = BackendState(role_models=dict(pins), role_efforts=dict(efforts or {"reasoner": "high"}))
     state = State(local_installs={str(tmp_path): ScopeState(clis={"claude": backend})})
@@ -48,7 +49,7 @@ def test_rows_in_order(catalog, tmp_path):
 
 
 def test_a_deprecated_pin_is_flagged_with_the_recommendation(catalog, tmp_path):
-    assert "⚠ deprecated  ★ claude-opus-5-5" in _model_lines(_ctx(catalog, tmp_path))["reasoner"]
+    assert f"⚠ deprecated  ★ {syn.OPUS}" in _model_lines(_ctx(catalog, tmp_path))["reasoner"]
 
 
 def test_the_recommended_pin_gets_a_bare_star(catalog, tmp_path):
@@ -56,20 +57,20 @@ def test_the_recommended_pin_gets_a_bare_star(catalog, tmp_path):
 
 
 def test_a_current_pin_that_differs_only_hints(catalog, tmp_path):
-    line = _model_lines(_ctx(catalog, tmp_path, pins={"worker": "claude-opus-5"}))["worker"]
-    assert "★ claude-sonnet-5-5" in line and "⚠" not in line
+    line = _model_lines(_ctx(catalog, tmp_path, pins={"worker": syn.OPUS_OLD}))["worker"]
+    assert f"★ {syn.SONNET}" in line and "⚠" not in line
 
 
 def test_a_pin_missing_from_the_catalog_is_flagged_not_fatal(catalog, tmp_path):
-    assert "⚠ unknown model  ★ claude-haiku-5-5" in _model_lines(_ctx(catalog, tmp_path))["scout"]
+    assert f"⚠ unknown model  ★ {syn.HAIKU}" in _model_lines(_ctx(catalog, tmp_path))["scout"]
 
 
 def test_u_moves_every_flagged_pin_to_its_star(catalog, tmp_path):
     ctx = _ctx(catalog, tmp_path)
     assert upgrade_flagged(ctx) == 2
     backend = ctx.scope_state().clis["claude"]
-    assert backend.role_models == {"reasoner": "claude-opus-5-5", "worker": "claude-sonnet-5-5",
-                                   "scout": "claude-haiku-5-5"}
+    assert backend.role_models == {"reasoner": syn.OPUS, "worker": syn.SONNET,
+                                   "scout": syn.HAIKU}
     assert backend.role_efforts == {"reasoner": "high", "scout": "low"}
 
 
@@ -138,18 +139,20 @@ def test_toggles_start_from_the_saved_plugin_config(monkeypatch):
 
 def test_show_prints_shared_settings_once_then_each_install(catalog, tmp_path, monkeypatch):
     from agent_notes.commands.config_review import render_show
+    from agent_notes.registries import model_registry
+    monkeypatch.setattr(model_registry, "load_model_registry", lambda *a, **k: syn.registry())
     monkeypatch.setattr(config_review, "enabled_toggles", lambda *a: {"cost-report": False})
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir()
     b.mkdir()
-    pins = BackendState(role_models={"reasoner": "claude-sonnet-4-5"})
+    pins = BackendState(role_models={"reasoner": syn.SONNET_DEPRECATED})
     state = State(local_installs={str(a): ScopeState(clis={"claude": pins}),
                                   str(b): ScopeState(clis={"claude": BackendState()})})
     lines = render_show(state, 120)
     text = "\n".join(lines)
     assert text.count("Memory") == 1 and text.count("Cost report") == 1
     assert "built-in" in text
-    assert "⚠ deprecated  ★ claude-opus-5-5" in text
+    assert f"⚠ deprecated  ★ {syn.OPUS}" in text
     assert "local · " in text and "no pins" in text
     assert not any(line.startswith(" ›") for line in lines) and "↑↓" not in text
 

@@ -187,6 +187,35 @@ class TestRefresh:
         assert "gpt-6-nova: matches no `tiers` rule" in err
         assert "gpt-6.2-astra: matches no" not in err
 
+    def test_new_codex_slug_in_a_known_tier_resolves_with_no_rules_or_pricing_edit(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """SC-004: a synthetic extra slug (page block plus Standard-table row) that
+        matches an existing tier rule is written, warning-free, and becomes the
+        codex orchestrator pick, with rules.yaml, pricing.yaml and tests untouched."""
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        from agent_notes.registries.catalog_loader import load_catalog
+        from agent_notes.registries.cli_registry import load_registry
+        from agent_notes.registries.model_registry import ModelRegistry
+        from agent_notes.registries.role_registry import load_role_registry
+        from agent_notes.services.model_resolver import select_model_for_role
+
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch(**{
+            "s3_codex_models.md": ("## Choosing a model",
+                                   '<ModelDetails\n  slug="gpt-9-astra"\n/>\n\n## Choosing a model'),
+            "s4_openai_pricing.md": ("| gpt-6.2-astra | $8.00 | $40.00 |",
+                                     "| gpt-9-astra | $9.00 | $45.00 | $0.45 | - | - | - | - | - | - | - |\n"
+                                     "| gpt-6.2-astra | $8.00 | $40.00 |"),
+        }))
+        models.refresh()
+        assert capsys.readouterr().err == ""
+
+        registry = ModelRegistry(load_catalog(overrides_path=tmp_path / "none.yaml"))
+        pick, _ = select_model_for_role(
+            registry.all(), load_role_registry().get("orchestrator"), load_registry().get("codex"))
+        assert pick.id == "gpt-9-astra" and pick.price_in == 9.0
+
     def test_provider_flag_is_gone(self, monkeypatch, capsys):
         from agent_notes import cli
         monkeypatch.setattr(sys, "argv", ["agent-notes", "models", "refresh", "--provider", "openai"])

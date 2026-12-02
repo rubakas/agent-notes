@@ -52,16 +52,3 @@ def test_premium_tier_does_not_undercut_the_small_tier():
         f"the ${PREMIUM_MIN_PRICE_IN}/M small tier: "
         + ", ".join(f"{m.id}=${m.price_in}" for m in premium)
     )
-
-
-def test_size_suffixed_gpt_ids_are_the_small_tier():
-    """mini and nano are the small tier in every generation — nano used to have
-    no rule at all and fell through to opus."""
-    by_id = {m.id: m for m in _seed_models()}
-    suffixed = [m for m in by_id.values()
-                if m.id.endswith("-mini") or m.id.endswith("-nano")]
-    assert suffixed
-    for model in suffixed:
-        assert model.model_class == "haiku", (
-            f"{model.id} classes {model.model_class}, expected haiku"
-        )

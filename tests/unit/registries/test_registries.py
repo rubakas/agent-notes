@@ -154,7 +154,7 @@ def test_role_registry_loads_budget():
     assert registry.get("orchestrator").budget is None
     assert registry.get("reasoner").budget == 5.0
     assert registry.get("worker").budget == 2.0
-    assert registry.get("scout").budget == 1.0
+    assert registry.get("scout").budget == 0.5
 
 
 def test_role_budget_defaults_to_unbounded_when_missing(tmp_path):

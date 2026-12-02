@@ -22,6 +22,7 @@ from agent_notes.domain.cli_backend import CLIBackend
 from agent_notes.registries.model_registry import ModelRegistry
 from agent_notes.registries.role_registry import RoleRegistry
 from agent_notes.domain.state import ScopeState, BackendState
+from tests.unit import synthetic_catalog as syn
 
 
 # ---------------------------------------------------------------------------
@@ -614,44 +615,37 @@ class TestUnresolvable:
 
 
 # ---------------------------------------------------------------------------
-# Integration: real registries — verify concrete agent resolution ids
+# Integration: real roles and backends over a synthetic catalog
 # ---------------------------------------------------------------------------
 
-class TestRealRegistryResolution:
-    """Smoke-tests against the real on-disk data to catch regressions.
-    These pin the model each role resolves to with no state pin and no user config.
-    """
+class TestSyntheticCatalogResolution:
+    """The four role defaults each backend gets, resolved over the invented catalog
+    in tests/unit/synthetic_catalog.py with the real role budgets and backends.
+    The live seed is covered by invariants in test_live_catalog_invariants.py."""
 
     CLAUDE_DEFAULTS = {
-        "orchestrator": ("claude-fable-5-1", "fable"),
-        "reasoner": ("claude-opus-5-5", "opus"),
-        "worker": ("claude-sonnet-5-5", "sonnet"),
-        "scout": ("claude-haiku-5-5", "haiku"),
+        "orchestrator": (syn.FABLE, "fable"),
+        "reasoner": (syn.OPUS, "opus"),
+        "worker": (syn.SONNET, "sonnet"),
+        "scout": (syn.HAIKU, "haiku"),
     }
 
     # Multi-provider (anthropic + openai) with preferred_family claude: the
     # same picks as claude, rendered as the alias rather than the class.
-    OPENCODE_DEFAULTS = {
-        "orchestrator": ("claude-fable-5-1", "claude-fable-5-1"),
-        "reasoner": ("claude-opus-5-5", "claude-opus-5-5"),
-        "worker": ("claude-sonnet-5-5", "claude-sonnet-5-5"),
-        "scout": ("claude-haiku-5-5", "claude-haiku-5-5"),
-    }
+    OPENCODE_DEFAULTS = {role: (model_id, model_id) for role, (model_id, _) in CLAUDE_DEFAULTS.items()}
 
-    # Tier first (astra > sol > terra > luna), then the newer version, within budget.
     CODEX_DEFAULTS = {
-        "orchestrator": ("gpt-6-astra", "gpt-6-astra"),
-        "reasoner": ("gpt-6-1-sol", "gpt-6.1-sol"),
-        "worker": ("gpt-6-1-sol", "gpt-6.1-sol"),
-        "scout": ("gpt-6-1-terra", "gpt-6.1-terra"),
+        "orchestrator": (syn.GPT_ASTRA, "gpt-test-2.0-astra"),
+        "reasoner": (syn.GPT_SOL, "gpt-test-2.0-sol"),
+        "worker": (syn.GPT_SOL, "gpt-test-2.0-sol"),
+        "scout": (syn.GPT_LUNA, "gpt-test-1.0-luna"),
     }
 
     @staticmethod
     def _registries():
-        from agent_notes.registries.model_registry import load_model_registry
         from agent_notes.registries.role_registry import load_role_registry
         from agent_notes.registries.cli_registry import load_registry
-        return load_model_registry(), load_role_registry(), load_registry()
+        return syn.registry(), load_role_registry(), load_registry()
 
     @pytest.mark.parametrize("backend_name,expected", [
         ("claude", CLAUDE_DEFAULTS),
@@ -659,7 +653,7 @@ class TestRealRegistryResolution:
         ("opencode", OPENCODE_DEFAULTS),
     ])
     def test_role_defaults_are_pinned(self, backend_name, expected):
-        """The four role defaults each backend ships with must not drift silently."""
+        """Tier first, then the newer version, within each role's budget."""
         model_registry, _role_registry, cli_registry = self._registries()
         backend = cli_registry.get(backend_name)
 
@@ -686,7 +680,7 @@ class TestRealRegistryResolution:
 
         model_registry, role_registry, cli_registry = self._registries()
         backend = cli_registry.get(backend_name)
-        compatible = compatible_models_for(backend)
+        compatible = compatible_models_for(backend, model_registry)
 
         for role_name, (model_id, _rendered) in expected.items():
             role = role_registry.get(role_name)

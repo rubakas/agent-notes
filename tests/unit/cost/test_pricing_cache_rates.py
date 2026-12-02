@@ -26,6 +26,14 @@ CACHE_RATIOS = {
 # therefore requires the citation to name the model and quote the figure, so a
 # declaration can only be added by someone who actually read a published rate.
 DECLARED_DEVIATIONS = {
+    ("Anthropic", "Claude Fable 5.2"): {
+        "rates": {"cache_read": 0.20},
+        "source": (
+            "https://platform.claude.com/docs/en/about-claude/pricing (checked "
+            "2026-12-02): Claude Fable 5.2 cache hits are published at 0.025x, "
+            "$0.20/MTok, not the usual 0.1x of its $8.00/MTok input rate."
+        ),
+    },
     ("Anthropic", "Claude Fable 5.1"): {
         "rates": {"cache_read": 0.25},
         "source": (
@@ -48,6 +56,22 @@ DECLARED_DEVIATIONS = {
             "https://platform.claude.com/docs/en/about-claude/pricing (checked "
             "2026-10-30): Claude Sonnet 5.5 is published with a $0.10/MTok cache-read "
             "rate, 0.05x of its $2.00/MTok input rather than the usual 0.1x."
+        ),
+    },
+    ("OpenAI", "GPT-6.2 Astra"): {
+        "rates": {"cache_read": 0.40},
+        "source": (
+            "https://developers.openai.com/api/docs/pricing (checked 2026-12-02): "
+            "GPT-6.2 Astra is published with a $0.40/MTok cached-input rate, 0.05x of "
+            "its $8.00/MTok input rather than the 0.1x most GPT rows use."
+        ),
+    },
+    ("OpenAI", "GPT-6.2 Sol"): {
+        "rates": {"cache_read": 0.10},
+        "source": (
+            "https://developers.openai.com/api/docs/pricing (checked 2026-12-02): "
+            "GPT-6.2 Sol is published with a $0.10/MTok cached-input rate, 0.05x of "
+            "its $2.00/MTok input rather than the 0.1x most GPT rows use."
         ),
     },
     ("OpenAI", "GPT-6.1 Terra"): {
