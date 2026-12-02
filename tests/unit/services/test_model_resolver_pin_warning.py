@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
+from agent_notes.services import model_resolver
 from agent_notes.domain.role import Role
 from agent_notes.registries.model_registry import ModelRegistry
 from agent_notes.registries.role_registry import RoleRegistry
@@ -13,6 +16,13 @@ from .test_model_resolver_characterization import (
     _make_scope_state,
     _resolve,
 )
+
+@pytest.fixture(autouse=True)
+def _fresh_warning_memory():
+    model_resolver._WARNED_UNKNOWN_PINS.clear()
+    yield
+    model_resolver._WARNED_UNKNOWN_PINS.clear()
+
 
 _WORKER = Role(name="worker", label="Worker", description="", budget=2.0)
 
@@ -84,3 +94,13 @@ def test_pin_to_a_model_the_backend_cannot_serve_is_not_reported_unknown(capsys)
     _resolve_worker(registry, scope_state)
 
     assert capsys.readouterr().err == ""
+
+
+def test_unknown_pin_warns_once_per_role_and_pinned_id(capsys):
+    scope_state = _make_scope_state("claude", {"worker": "gpt-5-5"})
+    for _ in range(3):
+        _resolve_worker(_registry(), scope_state)
+    assert capsys.readouterr().err.count("is pinned to 'gpt-5-5'") == 1
+
+    _resolve_worker(_registry(), _make_scope_state("claude", {"worker": "gpt-5-6"}))
+    assert "is pinned to 'gpt-5-6'" in capsys.readouterr().err

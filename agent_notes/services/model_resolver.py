@@ -38,6 +38,10 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
+# (role, pinned id) pairs already warned about in this process: a build resolves
+# every agent, and one line per agent would repeat the same news.
+_WARNED_UNKNOWN_PINS: set = set()
+
 if TYPE_CHECKING:
     from ..domain.cli_backend import CLIBackend
     from ..domain.state import ScopeState
@@ -158,11 +162,12 @@ class ModelResolver:
         agent_role = self._effective_role(agent_name, agent_config)
 
         # Branch 1: state-driven pin
-        model_str = self._from_state(agent_role, backend)
+        pin = self._state_pin(agent_role, backend)
+        pinned = self._pinned_model(pin)
+        model_str = self._from_state(pinned, backend)
         if model_str is not None:
             return model_str
-
-        unknown_pin = self._unknown_pin(agent_role, backend)
+        unknown_pin = pin if pin is not None and pinned is None else None
 
         # Branch 2: user config override
         model_str = self._from_user_config(agent_role, backend.name)
@@ -187,23 +192,28 @@ class ModelResolver:
         default_role = agent_config.get("role")
         return self._user_config.get("agent_roles", {}).get(agent_name, default_role)
 
-    def _from_state(self, agent_role: Optional[str], backend: "CLIBackend") -> Optional[str]:
-        """Branch 1: state-driven model pin."""
+    def _state_pin(self, agent_role: Optional[str], backend: "CLIBackend") -> Optional[str]:
+        """The model id pinned in state for *agent_role* on *backend*, if any."""
         if self._scope_state is None or agent_role is None:
             return None
         if backend.name not in self._scope_state.clis:
             return None
-        role_models = self._scope_state.clis[backend.name].role_models
-        if agent_role not in role_models:
+        return self._scope_state.clis[backend.name].role_models.get(agent_role)
+
+    def _pinned_model(self, pin: Optional[str]):
+        """The catalog model for a pinned id, or None when there is no pin or the catalog lacks it."""
+        if pin is None:
+            return None
+        try:
+            return self._ensure_registry().get(pin)
+        except KeyError:
             return None
 
-        model_id = role_models[agent_role]
-        registry = self._ensure_registry()
-        try:
-            model = registry.get(model_id)
-        except KeyError:
-            return None  # unknown model id — fall through
-
+    @staticmethod
+    def _from_state(model, backend: "CLIBackend") -> Optional[str]:
+        """Branch 1: state-driven model pin (None falls through)."""
+        if model is None:
+            return None
         resolved = model.resolve_for_providers(list(backend.accepted_providers))
         if resolved is None:
             return None  # no alias for this backend's providers — fall through
@@ -215,25 +225,11 @@ class ModelResolver:
         # harness silently substitute its own default version.
         return alias_str
 
-    def _unknown_pin(self, agent_role: Optional[str], backend: "CLIBackend") -> Optional[str]:
-        """The state-pinned model id for *agent_role* when the catalog has no such model."""
-        if self._scope_state is None or agent_role is None:
-            return None
-        if backend.name not in self._scope_state.clis:
-            return None
-        pinned = self._scope_state.clis[backend.name].role_models.get(agent_role)
-        if pinned is None:
-            return None
-        try:
-            self._ensure_registry().get(pinned)
-        except KeyError:
-            return pinned
-        return None
-
     @staticmethod
     def _warn_unknown_pin(unknown_pin: Optional[str], agent_role: Optional[str], model_str: str) -> str:
-        """Announce, once the fallback is chosen, that the pin named a model the catalog lacks."""
-        if unknown_pin is not None:
+        """Announce, once per role and pinned id, that the pin names a model the catalog lacks."""
+        if unknown_pin is not None and (agent_role, unknown_pin) not in _WARNED_UNKNOWN_PINS:
+            _WARNED_UNKNOWN_PINS.add((agent_role, unknown_pin))
             sys.stderr.write(
                 f"Warning: role '{agent_role}' is pinned to '{unknown_pin}', which is not in the "
                 f"model catalog; using '{model_str}' instead\n"
