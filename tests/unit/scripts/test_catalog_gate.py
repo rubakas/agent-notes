@@ -79,7 +79,44 @@ def test_cli_exit_code_and_output(tmp_path):
                           capture_output=True, text=True)
 
     assert quiet.returncode == 0 and quiet.stdout.strip() == ""
-    assert loud.returncode == 1 and "gpt-test-1: price_out 5.0 -> 6.0" in loud.stdout
+    assert loud.returncode == 10 and "gpt-test-1: price_out 5.0 -> 6.0" in loud.stdout
+
+
+def _run_gate(*paths):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, paths)],
+                          capture_output=True, text=True)
+
+
+def test_malformed_json_missing_file_and_bad_shape_exit_2_with_stderr(tmp_path):
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(BASE))
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    shapeless = tmp_path / "shapeless.json"
+    shapeless.write_text(json.dumps({"providers": {"anthropic": [{"no_id": 1}]}}))
+    listy = tmp_path / "listy.json"
+    listy.write_text("[]")
+
+    for other in (bad, tmp_path / "missing.json", shapeless, listy):
+        result = _run_gate(good, other)
+        assert result.returncode == 2, other
+        assert result.stderr.startswith("catalog-gate:") and result.stdout == ""
+    assert _run_gate(good).returncode == 2
+
+
+def test_old_side_without_schema_or_price_keys_does_not_crash(tmp_path):
+    old_side, new_side = tmp_path / "old.json", tmp_path / "new.json"
+    old_side.write_text(json.dumps({"fetched_at": "x", "providers": {"anthropic": [{"id": "claude-test-1"}]}}))
+    new_side.write_text(json.dumps({"schema": 2, **BASE}))
+    result = _run_gate(old_side, new_side)
+    assert result.returncode == 10 and "claude-test-1" in result.stdout
+
+
+def test_schema_marker_alone_is_not_a_difference(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps(BASE))
+    b.write_text(json.dumps({"schema": 2, **BASE}))
+    assert _run_gate(a, b).returncode == 0
 
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "update-models.yml"
@@ -96,7 +133,10 @@ def test_workflow_parses_and_keeps_its_contract():
     steps = workflow["jobs"]["update-models"]["steps"]
     assert steps[0]["uses"] == "actions/checkout@v5"
     assert steps[1]["uses"] == "astral-sh/setup-uv@v7"
+    assert workflow["jobs"]["update-models"]["timeout-minutes"] == 15
     assert "scripts/ci/catalog-gate.py" in text
+    assert '"$rc" -eq 10' in text and '"$rc" -eq 1 ' not in text
+    assert "grep '^warning:'" in text
     assert "openrouter" not in text.lower()
     assert "${{" not in "".join(s.get("run", "") for s in steps), (
         "workflow expressions must reach shell through env, never inline in `run`"

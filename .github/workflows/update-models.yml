@@ -13,6 +13,7 @@ permissions:
 jobs:
   update-models:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -42,7 +43,7 @@ jobs:
           if [ "$rc" -eq 0 ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             git checkout -- "$seed"            # no semantic change -> discard timestamp/format churn
-          elif [ "$rc" -eq 1 ]; then
+          elif [ "$rc" -eq 10 ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Catalog changed:"; cat "$RUNNER_TEMP/gate.txt"
           else
@@ -79,6 +80,14 @@ jobs:
             echo '```'
             sed -n '/^Diff:/,$p' "$RUNNER_TEMP/refresh.log"
             echo '```'
+            if grep -q '^warning:' "$RUNNER_TEMP/refresh.log"; then
+              echo
+              echo "Warnings from the refresh (a missing price or tier needs a look):"
+              echo
+              echo '```'
+              grep '^warning:' "$RUNNER_TEMP/refresh.log"
+              echo '```'
+            fi
             if [ "$TESTS_OUTCOME" = "failure" ]; then
               draft="--draft"
               echo

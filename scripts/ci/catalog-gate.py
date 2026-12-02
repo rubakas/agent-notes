@@ -4,13 +4,17 @@
 Usage: catalog-gate.py OLD_SEED NEW_SEED
 
 Each model is projected to (id, deprecated, price_in, price_out). Everything
-else is ignored: fetched_at, entry order, display_name, context_length.
-Prints one line per difference and exits 1 when there is any, 0 when none.
+else is ignored: schema, fetched_at, entry order, display_name, context_length.
+A seed of an older shape (missing keys) is read as far as it goes.
+
+Exit codes: 0 = no difference, 10 = differences (one line each on stdout),
+2 = error (message on stderr).
 """
 import json
 import sys
 
 FIELDS = ("deprecated", "price_in", "price_out")
+EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 10, 2
 
 
 def project(seed: dict) -> dict:
@@ -36,14 +40,18 @@ def differences(old: dict, new: dict) -> list:
 def main(argv: list) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
-        return 2
-    seeds = []
-    for path in argv[1:]:
-        with open(path) as f:
-            seeds.append(json.load(f))
-    lines = differences(*seeds)
+        return EXIT_ERROR
+    try:
+        seeds = []
+        for path in argv[1:]:
+            with open(path) as f:
+                seeds.append(json.load(f))
+        lines = differences(*seeds)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"catalog-gate: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     print("\n".join(lines))
-    return 1 if lines else 0
+    return EXIT_DIFFERENT if lines else EXIT_SAME
 
 
 if __name__ == "__main__":
