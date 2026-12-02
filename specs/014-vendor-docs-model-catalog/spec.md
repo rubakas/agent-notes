@@ -169,6 +169,7 @@ Input to T09. Each row is a file that matched `grep -ri openrouter` on 2026-11-2
     - Active gives `deprecated: false`.
     - Retired excludes the model.
   - S2 rows whose id is not in S1 are ignored.
+  - An S1 model with no S2 row is kept as `deprecated: false`, and refresh prints a stderr warning naming the id.
 - **1d. Codex (S3 and S4).**
   - Ids are the `slug="..."` attributes of the MDX blocks under `## Recommended models`.
   - `display_name` is the slug.

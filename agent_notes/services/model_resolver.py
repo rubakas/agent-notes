@@ -5,6 +5,8 @@ agent get for this backend?".  All other call sites delegate here.
 
 Resolution precedence (in order):
   1. State-driven pin   — scope_state.clis[backend].role_models[role]
+                            (a pin the catalog does not know falls through
+                            and warns on stderr once a fallback is chosen)
                           → look up model in registry → provider alias.
                             ALWAYS the exact alias string, never model_class:
                             a pin is an explicit user choice of a specific
@@ -160,16 +162,18 @@ class ModelResolver:
         if model_str is not None:
             return model_str
 
+        unknown_pin = self._unknown_pin(agent_role, backend)
+
         # Branch 2: user config override
         model_str = self._from_user_config(agent_role, backend.name)
         if model_str is not None:
-            return model_str
+            return self._warn_unknown_pin(unknown_pin, agent_role, model_str)
 
         # Branch 3: role budget + catalog rank
         if agent_role is not None:
             model_str = self._from_budget_rank(agent_role, backend)
             if model_str is not None:
-                return model_str
+                return self._warn_unknown_pin(unknown_pin, agent_role, model_str)
 
         # Branch 4: error — no resolution succeeded
         return self._unresolvable(agent_name, agent_config, backend)
@@ -210,6 +214,31 @@ class ModelResolver:
         # explicit version choice and flattening it to "sonnet" would let the
         # harness silently substitute its own default version.
         return alias_str
+
+    def _unknown_pin(self, agent_role: Optional[str], backend: "CLIBackend") -> Optional[str]:
+        """The state-pinned model id for *agent_role* when the catalog has no such model."""
+        if self._scope_state is None or agent_role is None:
+            return None
+        if backend.name not in self._scope_state.clis:
+            return None
+        pinned = self._scope_state.clis[backend.name].role_models.get(agent_role)
+        if pinned is None:
+            return None
+        try:
+            self._ensure_registry().get(pinned)
+        except KeyError:
+            return pinned
+        return None
+
+    @staticmethod
+    def _warn_unknown_pin(unknown_pin: Optional[str], agent_role: Optional[str], model_str: str) -> str:
+        """Announce, once the fallback is chosen, that the pin named a model the catalog lacks."""
+        if unknown_pin is not None:
+            sys.stderr.write(
+                f"Warning: role '{agent_role}' is pinned to '{unknown_pin}', which is not in the "
+                f"model catalog; using '{model_str}' instead\n"
+            )
+        return model_str
 
     def _from_user_config(self, agent_role: Optional[str], backend_name: str) -> Optional[str]:
         """Branch 2: user-config explicit role→model override."""
