@@ -193,11 +193,12 @@ Input to T09. Each row is a file that matched `grep -ri openrouter` on 2026-11-2
 
 ### Requirement 3 — Seed shape and rules.yaml cleanup (decision 1)
 
-- **3a. Entry fields.** Each seed entry carries `id`, `display_name`, `price_in`, `price_out`, `context_length` and `deprecated`. Illustrative shape:
+- **3a. Entry fields.** The file carries a top-level `"schema": 2` marker, written by refresh and copied by freeze. A cache without it is ignored by the loader (one stderr warning) and refused by freeze, so an old-shape cache can never shadow the seed. The gate ignores it. Each seed entry carries `id`, `display_name`, `price_in`, `price_out`, `context_length` and `deprecated`. Illustrative shape:
 
   ```json
   // illustrative
   {
+    "schema": 2,
     "fetched_at": "<ISO-8601 UTC>",
     "providers": {
       "anthropic": [
@@ -320,7 +321,7 @@ This is the data change. It is produced by running the new refresh (T06), not by
 ### Requirement 9 — CI workflow and dev script (decision 1)
 
 - **9a. Kept.** `.github/workflows/update-models.yml` keeps its triggers (`push` to develop, the Monday schedule, `workflow_dispatch`), its `permissions`, the gh CLI PR step, draft-on-red, and fail-the-run-on-red.
-- **9b. Gate.** The PR gate becomes a semantic diff over `{id, deprecated, price_in, price_out}` for each model. It ignores `fetched_at`, entry order and `display_name`.
+- **9b. Gate.** The PR gate becomes a semantic diff over `{id, deprecated, price_in, price_out}` for each model. It ignores `schema`, `fetched_at`, entry order and `display_name`. Exit codes: 0 same, 10 differences, 2 error.
 - **9c. PR body.** The body carries the refresh diff and a before-and-after role-resolution table for each backend (claude, codex, opencode). The curation text (`UNRATED_BY_DECISION`, `provisional_coding_index`, rules.yaml; workflow line 70) is removed. The first line (workflow line 66) names vendor docs, not OpenRouter.
 - **9d. Refresh output.** `models refresh` prints the same role table after its diff.
 - **9e. Dev script.** `scripts/dev/update-models` keeps its shape (`models refresh "$@"`, then `models freeze`). Its header and echo line (lines 2 and 25) change from OpenRouter to vendor docs.

@@ -57,7 +57,9 @@ agent-notes models freeze              # copy the cache into agent_notes/data/ca
 | `anthropic` | Every non-retired, non-limited-availability row of "All models" on `platform.claude.com/docs/en/about-claude/models/overview.md`; `deprecated` comes from `model-deprecations.md` | The same table (`Base tokens` columns) |
 | `openai` | The `slug="..."` blocks under "Recommended models" on `developers.openai.com/codex/models.md` | The "Standard pricing data" table on `developers.openai.com/api/docs/pricing.md` |
 
-Parsing lives in `agent_notes/registries/vendor_docs.py`. If a page loses its heading or table header, or yields no rows, refresh prints the URL and the missing anchor, exits 1 and writes nothing. A row with a missing field keeps the model with that field `null` and prints a stderr warning naming the id and the field.
+Parsing lives in `agent_notes/registries/vendor_docs.py`. If a page loses its heading or table header, or yields no rows, refresh prints the URL and the missing anchor, exits 1 and writes nothing. A row with a missing field keeps the model with that field `null` and prints a stderr warning naming the id and the field. A table whose price column parses in no row (the price format changed), or a model priced in the previous catalog that comes back unpriced, fails the refresh with exit 1 and writes nothing. A price at or below 0 or above 1000 USD per 1M tokens is treated as missing. An id must match `^[a-z0-9][a-z0-9.-]*$` with no `..`; a Codex slug must start with `gpt-`; an id ending in a date is dropped. Dropped rows are reported as `warning:` lines.
+
+The file also carries a top-level `"schema": 2` marker next to `fetched_at` and `providers`. `models refresh` writes it and `models freeze` copies it and refuses a cache without it; the loader ignores a cache without it (with one warning) and uses the bundled seed.
 
 Each seed entry has exactly these fields:
 

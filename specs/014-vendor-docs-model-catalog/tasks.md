@@ -129,6 +129,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
 
   **Acceptance**:
   - The seed holds the 21 models of spec 7a, or each difference is recorded with its upstream cause.
+  - Result: 20 models (14 Claude, 6 Codex), not 21. `claude-sonnet-4-5` is Retired on the deprecations page (2026-11-30), so refresh leaves it out; the other 20 match spec 7a.
   - The role table matches spec 7e, or the scout difference is recorded as the owner decided.
   - `agent-notes build` succeeds.
   - `test_pricing_cache_rates` passes (SC-007).
