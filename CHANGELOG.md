@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **The third-party `i-have-adhd` skill is vendored (MIT) and runs only when invoked with `/i-have-adhd`.** Once turned on, the Output discipline line in the shared instructions shapes responses by it.
+
 - **A pin naming a model that is not in the catalog now warns.** The build falls back as before and prints the role, the pinned id and the model it used instead.
 
 - **Cost reports bill models without a `pricing.yaml` row at the catalog's base rates**, with standard cache multiples (Claude: read 0.1x, writes 1.25x and 2x; OpenAI: read 0.1x, no write charge), and warn. Ids in neither place keep the earlier fallbacks.
