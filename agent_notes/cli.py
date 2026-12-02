@@ -318,9 +318,7 @@ def _main():
     # models
     p_models = subparsers.add_parser("models", help="Manage the model catalog")
     p_models_sub = p_models.add_subparsers(dest="subaction", metavar="")
-    p_refresh = p_models_sub.add_parser("refresh", help="Fetch latest models from providers and update cache")
-    p_refresh.add_argument("--provider", choices=["anthropic", "openai"],
-        help="Limit to one provider")
+    p_refresh = p_models_sub.add_parser("refresh", help="Fetch latest models from vendor docs and update cache")
     p_refresh.add_argument("--dry-run", action="store_true", dest="dry_run",
         help="Print diff but do not write cache")
     p_models_sub.add_parser("freeze", help="Promote cache to seed.json for committing")
@@ -417,10 +415,7 @@ def _main():
         subaction = getattr(args, "subaction", None)
         if subaction == "refresh":
             from .commands.models import refresh
-            refresh(
-                provider=getattr(args, "provider", None),
-                dry_run=getattr(args, "dry_run", False),
-            )
+            refresh(dry_run=getattr(args, "dry_run", False))
         elif subaction == "freeze":
             from .commands.models import freeze
             freeze()

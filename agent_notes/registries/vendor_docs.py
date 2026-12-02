@@ -197,3 +197,45 @@ def parse_openai_prices(
     if not prices:
         raise _no_rows(url, f"model rows under '{_OPENAI_PRICING_HEADING}'")
     return prices
+
+
+def claude_entries(models: list[dict], states: dict[str, str]) -> tuple[list[dict], list[str]]:
+    """Seed entries for the anthropic provider: S1 rows with ``deprecated`` taken from S2.
+
+    A Retired model is left out. A model absent from S2 is kept as not deprecated, with a warning.
+    """
+    warnings: list[str] = []
+    entries: list[dict] = []
+    for model in models:
+        state = states.get(model["id"])
+        if state == "Retired":
+            continue
+        if state is None:
+            warnings.append(f"{model['id']}: not listed on {CLAUDE_STATUS_URL}; assuming not deprecated")
+        entries.append({**model, "deprecated": state == "Deprecated"})
+    if not entries:
+        raise _no_rows(CLAUDE_MODELS_URL, "non-retired model rows")
+    return entries, warnings
+
+
+def codex_entries(slugs: list[str], prices: dict[str, dict[str, Optional[float]]]) -> tuple[list[dict], list[str]]:
+    """Seed entries for the openai provider: S3 slugs with prices from the S4 Standard table.
+
+    The Codex page gives no context window for a model, so ``context_length`` is null.
+    """
+    warnings: list[str] = []
+    entries: list[dict] = []
+    for slug in slugs:
+        row = prices.get(slug) or {}
+        for field in ("price_in", "price_out"):
+            if row.get(field) is None:
+                warnings.append(f"{slug}: {field} missing from the Standard table on {OPENAI_PRICING_URL}")
+        entries.append({
+            "id": slug,
+            "display_name": slug,
+            "price_in": row.get("price_in"),
+            "price_out": row.get("price_out"),
+            "context_length": None,
+            "deprecated": False,
+        })
+    return entries, warnings

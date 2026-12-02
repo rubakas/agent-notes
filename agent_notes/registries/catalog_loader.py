@@ -247,7 +247,7 @@ def load_catalog(
                 model_class=model_class,
                 aliases=aliases,
                 capabilities=caps,
-                deprecated=model_id in deprecated_ids,
+                deprecated=model_id in deprecated_ids or bool(entry.get("deprecated")),
                 rank=int(entry.get("rank", 0)),
                 coding_index=entry.get("coding_index"),
                 intelligence_index=entry.get("intelligence_index"),

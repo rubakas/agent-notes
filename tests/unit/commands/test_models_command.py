@@ -15,145 +15,181 @@ import pytest
 # Helpers
 # ---------------------------------------------------------------------------
 
-class _FakeResponse:
-    """Minimal urllib HTTP response double."""
-
-    def __init__(self, payload: dict | list):
-        self._body = json.dumps(payload).encode()
-
-    def read(self, size: int = -1) -> bytes:
-        return self._body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
 
 # ---------------------------------------------------------------------------
-# _fetch_openrouter
+# refresh — vendor documentation pages
 # ---------------------------------------------------------------------------
 
-_OR_PAYLOAD = {"data": [
-    {"id": "anthropic/claude-opus-4.8", "name": "Anthropic: Claude Opus 4.8"},
-    {"id": "anthropic/claude-opus-5",   "name": "Claude Opus 5"},
-    {"id": "anthropic/claude-opus-5-fast", "name": "Claude Opus 5 (Fast)"},
-    {"id": "anthropic/claude-3-haiku",  "name": "Anthropic: Claude 3 Haiku"},
-    {"id": "openai/gpt-5.5",            "name": "OpenAI: GPT-5.5"},
-    {"id": "openai/gpt-5.4-mini",       "name": "OpenAI: GPT-5.4 Mini"},
-    {"id": "openai/gpt-5.6-luna",       "name": "OpenAI: GPT-5.6 Luna"},
-    {"id": "openai/gpt-5-nano",         "name": "OpenAI: GPT-5 Nano"},
-    {"id": "google/gemini-3-pro",       "name": "Google: Gemini 3 Pro"},
-]}
-
-_RULES = {"filter": {
-    "anthropic": {"allow": ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*", "claude-fable-*"],
-                  "exclude": ["*-fast", "claude-3-*", "claude-opus-4"]},
-    "openai":    {"allow": ["gpt-5*"], "exclude": ["*-luna*", "*-nano", "gpt-5-mini", "gpt-5"]},
-}}
+_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "vendor_docs"
+_PAGES = {
+    "https://platform.claude.com/docs/en/about-claude/models/overview.md": "s1_claude_models_overview.md",
+    "https://platform.claude.com/docs/en/about-claude/model-deprecations.md": "s2_claude_model_deprecations.md",
+    "https://developers.openai.com/codex/models.md": "s3_codex_models.md",
+    "https://developers.openai.com/api/docs/pricing.md": "s4_openai_pricing.md",
+}
 
 
-class TestFetchOpenRouter:
-    def test_fetch_openrouter_maps_and_curates(self):
-        from agent_notes.commands.models import _fetch_openrouter
-        with patch("urllib.request.urlopen", side_effect=lambda *a, **k: _FakeResponse(_OR_PAYLOAD)):
-            got = _fetch_openrouter(_RULES)
-        anth_ids = {e["id"] for e in got["anthropic"]}
-        oai_ids  = {e["id"] for e in got["openai"]}
-        assert anth_ids == {"claude-opus-4-8", "claude-opus-5"}      # dots->dashes; -fast & claude-3 dropped
-        assert oai_ids  == {"gpt-5.5", "gpt-5.4-mini"}               # keep dots; -luna & -nano dropped
-        assert "google" not in got                                   # non-curated provider ignored
-        opus48 = next(e for e in got["anthropic"] if e["id"] == "claude-opus-4-8")
-        assert opus48["display_name"] == "Claude Opus 4.8"           # "Anthropic: " prefix stripped
-        assert opus48["created_at"] is None                          # payload carries no `created`
-        assert all(                                                  # every entry carries the rank fields
-            set(e.keys()) == {"id", "display_name", "coding_index", "intelligence_index",
-                              "price_in", "price_out", "context_length", "created_at", "rank"}
-            for e in got["openai"]
-        )
-        gpt55 = next(e for e in got["openai"] if e["id"] == "gpt-5.5")
-        assert gpt55["display_name"] == "GPT-5.5"                    # "OpenAI: " prefix stripped
+def _fake_fetch(**replace):
+    """A ``_fetch_page`` double serving the saved pages; *replace* maps a fixture
+    file name to a ``(old, new)`` text substitution."""
+    def fetch(url: str) -> str:
+        name = _PAGES[url]
+        text = (_FIXTURES / name).read_text()
+        if name in replace:
+            old, new = replace[name]
+            assert old in text
+            text = text.replace(old, new)
+        return text
+    return fetch
 
-    def test_fetch_openrouter_enriches_and_ranks(self):
-        from agent_notes.commands.models import _fetch_openrouter
-        payload = {"data": [
-            {"id": "openai/gpt-5.4", "name": "OpenAI: GPT-5.4",
-             "benchmarks": {"artificial_analysis": {"intelligence_index": 0.0, "coding_index": 71.1}},
-             "pricing": {"prompt": "0.0000025", "completion": "0.00001"},
-             "context_length": 400000, "created": 1764547200},
-            {"id": "openai/gpt-5.5", "name": "OpenAI: GPT-5.5",
-             "benchmarks": {"artificial_analysis": {"coding_index": 74.9}}},
-            {"id": "openai/gpt-5.1", "name": "OpenAI: GPT-5.1"},
-        ]}
-        with patch("urllib.request.urlopen", side_effect=lambda *a, **k: _FakeResponse(payload)):
-            got = _fetch_openrouter(_RULES)
 
-        assert [e["id"] for e in got["openai"]] == ["gpt-5.5", "gpt-5.4", "gpt-5.1"]
-        assert [e["rank"] for e in got["openai"]] == [1, 2, 3]
+def _cache_file(cache_root: Path) -> Path:
+    return cache_root / "agent-notes" / "catalog.json"
 
-        gpt54 = got["openai"][1]
-        assert gpt54["coding_index"] == 71.1                         # 0.0 intelligence_index must not mask it
-        assert gpt54["intelligence_index"] == 0.0                    # a real 0.0 is kept as 0.0, not nulled
-        assert gpt54["price_in"] == pytest.approx(2.5)               # per-token -> per 1M tokens
-        assert gpt54["price_out"] == pytest.approx(10.0)
-        assert gpt54["context_length"] == 400000
-        assert gpt54["created_at"] == "2025-12-01"
 
-        gpt51 = got["openai"][2]
-        assert gpt51["coding_index"] is None                         # missing benchmark stays null, not 0.0
-        assert gpt51["intelligence_index"] is None                   # absent must stay distinguishable from 0.0
-
-        gpt55 = got["openai"][0]
-        assert gpt55["intelligence_index"] is None                   # benchmark block present but no intelligence key
-        assert gpt51["price_in"] is None
-        assert gpt51["context_length"] is None
-        assert gpt51["created_at"] is None
-
-    def test_refresh_fails_loud_on_empty(self, monkeypatch, tmp_path):
-        # OpenRouter returns nothing curated -> refresh must sys.exit(1) (CI guard)
+class TestRefresh:
+    def test_writes_the_vendor_docs_shape(self, tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
         from agent_notes.commands import models
-        monkeypatch.setattr(models, "_fetch_openrouter", lambda rules: {"anthropic": [], "openai": []})
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch())
+        models.refresh()
+
+        written = json.loads(_cache_file(tmp_path).read_text())
+        assert set(written) == {"fetched_at", "providers"}
+        assert set(written["providers"]) == {"anthropic", "openai"}
+        fields = {"id", "display_name", "price_in", "price_out", "context_length", "deprecated"}
+        for entries in written["providers"].values():
+            assert entries and all(set(e) == fields for e in entries)
+
+        by_id = {e["id"]: e for e in written["providers"]["anthropic"]}
+        assert by_id["claude-fable-5-2"] == {
+            "id": "claude-fable-5-2", "display_name": "Claude Fable 5.2",
+            "price_in": 8.0, "price_out": 40.0, "context_length": 1_000_000, "deprecated": False,
+        }
+        assert by_id["claude-opus-4-5"]["deprecated"] is True
+        assert by_id["claude-haiku-4-5"]["deprecated"] is False
+        assert "claude-sonnet-4-5" not in by_id  # Retired on the deprecations page
+
+        codex = {e["id"]: e for e in written["providers"]["openai"]}
+        assert codex["gpt-6.2-astra"] == {
+            "id": "gpt-6.2-astra", "display_name": "gpt-6.2-astra",
+            "price_in": 8.0, "price_out": 40.0, "context_length": None, "deprecated": False,
+        }
+
+    def test_dry_run_writes_no_files(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch())
+        models.refresh(dry_run=True)
+        assert not _cache_file(tmp_path).exists(), "dry-run must write nothing"
+
+    def test_fetch_error_exits_1_and_writes_nothing(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+
+        def boom(url):
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(models, "_fetch_page", boom)
         with pytest.raises(SystemExit) as ei:
             models.refresh()
         assert ei.value.code == 1
+        assert "fetch failed" in capsys.readouterr().out
+        assert not _cache_file(tmp_path).exists()
 
-    def test_fetch_openrouter_rejects_malicious_ids(self):
-        payload = {"data": [
-            {"id": "anthropic/claude-sonnet-4\nmodel: evil", "name": "Anthropic: Evil"},
-            {"id": "anthropic/claude-sonnet-5", "name": "Anthropic: Claude Sonnet 5"},
-        ]}
-        from agent_notes.commands.models import _fetch_openrouter
-        with patch("urllib.request.urlopen", side_effect=lambda *a, **k: _FakeResponse(payload)):
-            got = _fetch_openrouter(_RULES)
-        anth_ids = {e["id"] for e in got["anthropic"]}
-        assert "claude-sonnet-4\nmodel: evil" not in anth_ids
-        assert "claude-sonnet-5" in anth_ids
-
-
-# ---------------------------------------------------------------------------
-# refresh — dry-run writes nothing
-# ---------------------------------------------------------------------------
-
-class TestRefreshDryRun:
-    def test_dry_run_writes_no_files(self, tmp_path, monkeypatch):
-        """--dry-run must not create any files under XDG_CACHE_HOME."""
+    def test_missing_anchor_names_url_and_anchor(self, tmp_path, monkeypatch, capsys):
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s1_claude_models_overview.md": ("## All models", "## Every model")}),
+        )
+        with pytest.raises(SystemExit) as ei:
+            models.refresh()
+        assert ei.value.code == 1
+        out = capsys.readouterr().out
+        assert "https://platform.claude.com/docs/en/about-claude/models/overview.md" in out
+        assert "## All models" in out
+        assert not _cache_file(tmp_path).exists()
 
-        fake_fetched = {
-            "anthropic": [{"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8", "created_at": None}],
-            "openai": [{"id": "gpt-5.5"}],
-        }
+    def test_missing_anchor_leaves_an_existing_cache_untouched(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        _write_cache(tmp_path, {"fetched_at": "2099-01-01T00:00:00Z", "providers": {}})
+        before = _cache_file(tmp_path).read_text()
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s3_codex_models.md": ("## Recommended models", "## Our picks")}),
+        )
+        with pytest.raises(SystemExit):
+            models.refresh()
+        assert _cache_file(tmp_path).read_text() == before
 
-        with patch("agent_notes.commands.models._load_rules", return_value={}), \
-             patch("agent_notes.commands.models._load_seed", return_value={"providers": {}}), \
-             patch("agent_notes.commands.models._fetch_openrouter", return_value=fake_fetched):
-            from agent_notes.commands.models import refresh
-            refresh(dry_run=True)
+    def test_zero_row_provider_exits_1_and_writes_nothing(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s3_codex_models.md": ('slug="', 'name="')}),
+        )
+        with pytest.raises(SystemExit) as ei:
+            models.refresh()
+        assert ei.value.code == 1
+        assert "zero rows" in capsys.readouterr().out
+        assert not _cache_file(tmp_path).exists()
 
-        cache = tmp_path / "agent-notes" / "catalog.json"
-        assert not cache.exists(), "dry-run must write nothing"
+    def test_oversized_page_is_a_fetch_failure(self, monkeypatch):
+        from agent_notes.commands import models
+
+        class _Big:
+            def read(self, size=-1):
+                return b"x" * size
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+        with patch("urllib.request.urlopen", return_value=_Big()):
+            with pytest.raises(ValueError, match="larger than"):
+                models._fetch_page("https://example.invalid/page.md")
+
+    def test_codex_slug_without_a_price_row_keeps_a_null_price_and_warns(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s3_codex_models.md": ('slug="gpt-6-luna"', 'slug="gpt-7-luna"')}),
+        )
+        models.refresh()
+
+        written = json.loads(_cache_file(tmp_path).read_text())
+        entry = next(e for e in written["providers"]["openai"] if e["id"] == "gpt-7-luna")
+        assert entry["price_in"] is None and entry["price_out"] is None
+        err = capsys.readouterr().err
+        assert "gpt-7-luna: price_in" in err and "gpt-7-luna: price_out" in err
+
+    def test_provider_flag_is_gone(self, monkeypatch, capsys):
+        from agent_notes import cli
+        monkeypatch.setattr(sys, "argv", ["agent-notes", "models", "refresh", "--provider", "openai"])
+        with pytest.raises(SystemExit) as ei:
+            cli._main()
+        assert ei.value.code == 2
+        assert "--provider" in capsys.readouterr().err
+
+    def test_stale_cache_is_not_the_diff_baseline(self, tmp_path, monkeypatch, capsys):
+        """The old catalog is the newer of cache and seed, so a cache older than
+        the seed must not appear in the diff as removed models."""
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        _write_cache(tmp_path, {"fetched_at": "2020-01-01T00:00:00Z",
+                                "providers": _CACHE_ONLY_MODEL})
+        from agent_notes.commands import models
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch())
+        models.refresh(dry_run=True)
+        assert "claude-sonnet-cache-only" not in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
@@ -286,27 +322,6 @@ class TestCatalogFreshness:
         ids = [m.id for m in load_catalog()]
 
         assert "claude-sonnet-cache-only" not in ids
-
-    def test_single_provider_refresh_does_not_resurrect_a_stale_cache(
-        self, tmp_path, monkeypatch
-    ):
-        """`refresh --provider openai` rewrites only the openai block; the
-        anthropic block it carries over must come from the newer of cache and
-        seed, or the stale cache's list is written back out as fresh."""
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-        _write_cache(tmp_path, {"fetched_at": "2020-01-01T00:00:00Z",
-                                "providers": _CACHE_ONLY_MODEL})
-
-        with patch("agent_notes.commands.models._load_rules", return_value={}), \
-             patch("agent_notes.commands.models._fetch_openrouter",
-                   return_value={"openai": [{"id": "gpt-5.5"}]}):
-            from agent_notes.commands.models import refresh
-            refresh(provider="openai")
-
-        written = json.loads((tmp_path / "agent-notes" / "catalog.json").read_text())
-        anthropic_ids = [e["id"] for e in written["providers"]["anthropic"]]
-        assert "claude-sonnet-cache-only" not in anthropic_ids
-        assert "claude-opus-5-5" in anthropic_ids
 
 
 # ---------------------------------------------------------------------------
