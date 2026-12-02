@@ -1,5 +1,6 @@
 {
-  "fetched_at": "2026-12-02T01:44:40Z",
+  "schema": 2,
+  "fetched_at": "2026-12-02T02:03:33Z",
   "providers": {
     "anthropic": [
       {

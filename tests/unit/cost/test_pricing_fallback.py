@@ -18,6 +18,9 @@ def synthetic(monkeypatch):
         _model("gpt-test-1-2-sol", "gpt", 2.0, 10.0),
         _model("claude-test-unpriced", "claude", None, None),
         _model("claude-test-rowed", "claude", 9.0, 90.0),
+        _model("claude-test-free", "claude", 0.0, 0.0),
+        _model("gpt-test-negative", "gpt", -1.0, 5.0),
+        _model("claude-test-nan", "claude", float("nan"), 5.0),
     ]
     monkeypatch.setattr(_pricing, "_catalog_cache", {m.id: m for m in models})
     monkeypatch.setattr(_pricing, "_pricing_cache", {
@@ -73,3 +76,13 @@ def test_id_in_neither_source_keeps_todays_fallbacks(synthetic, capsys):
 def test_catalog_model_without_a_price_keeps_todays_fallback(synthetic, capsys):
     assert _pricing.get_price("claude-test-unpriced") == _pricing._ANTHROPIC_FALLBACK
     assert "Sonnet rates" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("model_id", ["claude-test-free", "claude-test-nan"])
+def test_non_positive_or_non_finite_catalog_price_falls_through_to_sonnet(synthetic, capsys, model_id):
+    assert _pricing.get_price(model_id) is _pricing._ANTHROPIC_FALLBACK
+    assert "falling back to Sonnet rates" in capsys.readouterr().err
+
+
+def test_negative_catalog_price_on_a_gpt_model_is_billed_at_zero(synthetic):
+    assert _pricing.get_price("gpt-test-negative") is _pricing._UNPRICED

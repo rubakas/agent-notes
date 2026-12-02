@@ -19,6 +19,11 @@ CATALOG_DIR = DATA_DIR / "catalog"
 USER_OVERRIDES_PATH = Path.home() / ".config" / "agent-notes" / "models.yaml"
 
 
+# Shape of what `models refresh` writes and `models freeze` copies. A cache written
+# by an older refresh has other fields (scores, ranks) and must not be loaded.
+SCHEMA_VERSION = 2
+
+
 def _get_cache_path() -> Path:
     xdg = os.environ.get("XDG_CACHE_HOME", "")
     base = Path(xdg) if xdg else Path.home() / ".cache"
@@ -48,7 +53,13 @@ def _load_seed(seed_path: Path, use_cache: bool) -> dict:
                     stacklevel=4,
                 )
             else:
-                if (cache.get("fetched_at") or "") >= (seed.get("fetched_at") or ""):
+                if cache.get("schema") != SCHEMA_VERSION:
+                    warnings.warn(
+                        f"Model cache at {cache_path} has an old format; ignoring it and "
+                        "using bundled seed.json (run `agent-notes models refresh`)",
+                        stacklevel=4,
+                    )
+                elif (cache.get("fetched_at") or "") >= (seed.get("fetched_at") or ""):
                     return cache
     return seed
 

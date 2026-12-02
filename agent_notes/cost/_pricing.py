@@ -1,4 +1,5 @@
 """Load pricing data and provide cost calculation helpers."""
+import math
 import re
 import sys
 from fnmatch import fnmatch
@@ -71,8 +72,11 @@ def _catalog_model(model_id: str):
 def _catalog_price(model_id: str):
     """Base rates from the catalog with standard cache multiples, or None when it has no price."""
     model = _catalog_model(model_id)
-    if model is None or model.price_in is None or model.price_out is None:
+    if model is None:
         return None
+    for value in (model.price_in, model.price_out):
+        if value is None or not math.isfinite(value) or value <= 0:
+            return None
     multiples = _CLAUDE_CACHE_MULTIPLES if model.family == "claude" else _OPENAI_CACHE_MULTIPLES
     price = {"in": model.price_in, "out": model.price_out}
     price.update({field: round(model.price_in * m, 6) for field, m in multiples.items()})

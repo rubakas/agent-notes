@@ -33,7 +33,8 @@ def _seed():
 
 def test_seed_has_exactly_the_vendor_docs_shape():
     seed = _seed()
-    assert set(seed) == {"fetched_at", "providers"}
+    assert set(seed) == {"schema", "fetched_at", "providers"}
+    assert seed["schema"] == 2
     for provider, entries in seed["providers"].items():
         assert entries, f"{provider} has no models"
         for entry in entries:

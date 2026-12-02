@@ -6,11 +6,15 @@ import contextlib
 import io
 import json
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..registries import vendor_docs
-from ..registries.catalog_loader import _apply_tier, _get_cache_path, _load_seed, _normalize_openai_id, models_from_seed
+from ..registries.catalog_loader import SCHEMA_VERSION, _apply_tier, _get_cache_path, _load_seed, _normalize_openai_id, models_from_seed
 
 
 def _get_seed_path() -> Path:
@@ -38,19 +42,58 @@ def _now_iso() -> str:
 
 
 _FETCH_TIMEOUT_S = 30
+_FETCH_DEADLINE_S = 60
 _MAX_PAGE_BYTES = 16 * 1024 * 1024
+_CHUNK_BYTES = 64 * 1024
+
+
+# Hosts a vendor page may legitimately redirect to besides the one asked for:
+# the Codex models page now lives at learn.chatgpt.com.
+_VENDOR_HOSTS = frozenset({"platform.claude.com", "developers.openai.com", "learn.chatgpt.com"})
+
+
+class _SameHostHttpsRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only over https, to the host the request started at or a vendor host."""
+
+    def __init__(self, host: str):
+        self._hosts = _VENDOR_HOSTS | {host}
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlparse(urllib.parse.urljoin(req.full_url, newurl))
+        if target.scheme != "https" or target.hostname not in self._hosts:
+            raise urllib.error.URLError(f"refused redirect to {target.scheme}://{target.hostname}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(req: urllib.request.Request):
+    host = urllib.parse.urlparse(req.full_url).hostname
+    return urllib.request.build_opener(_SameHostHttpsRedirect(host)).open(req, timeout=_FETCH_TIMEOUT_S)
 
 
 def _fetch_page(url: str) -> str:
-    """GET *url* (no auth) and return the body as text; raise if it exceeds the size cap."""
-    import urllib.request
+    """GET *url* (no auth) and return the body as text.
 
+    Raises when the body exceeds the size cap, the download takes longer than the
+    overall deadline, or a redirect leaves https or the original host.
+    """
+    if urllib.parse.urlparse(url).scheme != "https":
+        raise ValueError(f"{url} is not an https URL")
     req = urllib.request.Request(url, headers={"User-Agent": f"agent-notes/{_get_version()}"})
-    with urllib.request.urlopen(req, timeout=_FETCH_TIMEOUT_S) as resp:
-        body = resp.read(_MAX_PAGE_BYTES + 1)
-    if len(body) > _MAX_PAGE_BYTES:
-        raise ValueError(f"{url} is larger than {_MAX_PAGE_BYTES} bytes")
-    return body.decode("utf-8")
+    deadline = time.monotonic() + _FETCH_DEADLINE_S
+    chunks: list[bytes] = []
+    total = 0
+    with _open(req) as resp:
+        while True:
+            chunk = resp.read(_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _MAX_PAGE_BYTES:
+                raise ValueError(f"{url} is larger than {_MAX_PAGE_BYTES} bytes")
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{url} took longer than {_FETCH_DEADLINE_S}s to download")
+            chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8")
 
 
 def _warn(message: str) -> None:
@@ -97,10 +140,10 @@ def _fetch_providers() -> tuple[dict[str, list[dict]], list[str]]:
     models, w1 = vendor_docs.parse_claude_models(pages[vendor_docs.CLAUDE_MODELS_URL])
     states, w2 = vendor_docs.parse_claude_status(pages[vendor_docs.CLAUDE_STATUS_URL])
     slugs, w3 = vendor_docs.parse_codex_slugs(pages[vendor_docs.CODEX_MODELS_URL])
-    prices = vendor_docs.parse_openai_prices(pages[vendor_docs.OPENAI_PRICING_URL])
+    prices, w6 = vendor_docs.parse_openai_prices(pages[vendor_docs.OPENAI_PRICING_URL])
     anthropic, w4 = vendor_docs.claude_entries(models, states)
     openai, w5 = vendor_docs.codex_entries(slugs, prices)
-    return {"anthropic": anthropic, "openai": openai}, w1 + w2 + w3 + w4 + w5
+    return {"anthropic": anthropic, "openai": openai}, w1 + w2 + w3 + w4 + w5 + w6
 
 
 _ROLE_TABLE_BACKENDS = ("claude", "codex", "opencode")
@@ -157,6 +200,23 @@ def _untiered_warnings(providers: dict[str, list[dict]], rules: dict) -> list[st
     ]
 
 
+def _price_regressions(old: dict, new: dict) -> list[str]:
+    """Ids priced in *old* that come back from *new* with no price_in or price_out."""
+    old_priced = {
+        e["id"]: e for entries in old.get("providers", {}).values() for e in entries
+    }
+    lost = []
+    for entries in new.get("providers", {}).values():
+        for entry in entries:
+            before = old_priced.get(entry["id"])
+            if before is None:
+                continue
+            for field in ("price_in", "price_out"):
+                if before.get(field) is not None and entry.get(field) is None:
+                    lost.append(f"{entry['id']} ({field})")
+    return lost
+
+
 def refresh(dry_run: bool = False) -> None:
     """Fetch the model catalog from the vendor documentation pages (keyless), show the diff, write cache.
 
@@ -183,7 +243,13 @@ def refresh(dry_run: bool = False) -> None:
     for provider, entries in fetched.items():
         print(f"  {provider}: {len(entries)} models")
 
-    new_catalog = {"fetched_at": _now_iso(), "providers": fetched}
+    lost = _price_regressions(old_catalog, {"providers": fetched})
+    if lost:
+        print(f"  price lost — previously priced, now unpriced: {', '.join(lost)}")
+        print("  The vendor page format may have changed; nothing written.")
+        sys.exit(1)
+
+    new_catalog = {"schema": SCHEMA_VERSION, "fetched_at": _now_iso(), "providers": fetched}
     print("\nDiff:")
     _print_diff(old_catalog, new_catalog, list(fetched))
     _print_role_table(old_catalog, new_catalog, rules)
@@ -212,6 +278,11 @@ def freeze() -> None:
         data = json.loads(cache_path.read_text())
     except (json.JSONDecodeError, OSError) as exc:
         print(f"Cache is invalid: {exc}")
+        sys.exit(1)
+
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA_VERSION:
+        print(f"Cache has schema {data.get('schema') if isinstance(data, dict) else None!r}, expected {SCHEMA_VERSION}. "
+              "Run `agent-notes models refresh` first.")
         sys.exit(1)
 
     seed_path = _get_seed_path()

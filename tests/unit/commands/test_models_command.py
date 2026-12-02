@@ -55,7 +55,8 @@ class TestRefresh:
         models.refresh()
 
         written = json.loads(_cache_file(tmp_path).read_text())
-        assert set(written) == {"fetched_at", "providers"}
+        assert set(written) == {"schema", "fetched_at", "providers"}
+        assert written["schema"] == 2
         assert set(written["providers"]) == {"anthropic", "openai"}
         fields = {"id", "display_name", "price_in", "price_out", "context_length", "deprecated"}
         for entries in written["providers"].values():
@@ -114,7 +115,7 @@ class TestRefresh:
 
     def test_missing_anchor_leaves_an_existing_cache_untouched(self, tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-        _write_cache(tmp_path, {"fetched_at": "2099-01-01T00:00:00Z", "providers": {}})
+        _write_cache(tmp_path, {"schema": 2, "fetched_at": "2099-01-01T00:00:00Z", "providers": {}})
         before = _cache_file(tmp_path).read_text()
         from agent_notes.commands import models
         monkeypatch.setattr(
@@ -151,9 +152,85 @@ class TestRefresh:
             def __exit__(self, *_):
                 pass
 
-        with patch("urllib.request.urlopen", return_value=_Big()):
+        with patch.object(models, "_open", return_value=_Big()):
             with pytest.raises(ValueError, match="larger than"):
                 models._fetch_page("https://example.invalid/page.md")
+
+    def test_download_past_the_overall_deadline_fails(self):
+        from agent_notes.commands import models
+
+        class _Slow:
+            def read(self, size=-1):
+                return b"x"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+        clock = iter(range(0, 10_000, 30))  # each read "takes" 30 s
+        with patch.object(models, "_open", return_value=_Slow()), \
+                patch.object(models.time, "monotonic", lambda: next(clock)):
+            with pytest.raises(TimeoutError, match="took longer"):
+                models._fetch_page("https://example.invalid/page.md")
+
+    @pytest.mark.parametrize("target", [
+        "http://platform.claude.com/x.md",
+        "https://evil.example/x.md",
+        "ftp://platform.claude.com/x.md",
+    ])
+    def test_redirect_off_https_or_host_is_refused(self, target):
+        import urllib.error
+        import urllib.request
+        from agent_notes.commands import models
+
+        handler = models._SameHostHttpsRedirect("platform.claude.com")
+        req = urllib.request.Request("https://platform.claude.com/a.md")
+        with pytest.raises(urllib.error.URLError, match="refused redirect"):
+            handler.redirect_request(req, None, 302, "Found", {}, target)
+
+    def test_redirect_to_a_vendor_https_host_is_followed(self):
+        import urllib.request
+        from agent_notes.commands import models
+
+        handler = models._SameHostHttpsRedirect("developers.openai.com")
+        req = urllib.request.Request("https://developers.openai.com/a.md")
+        new = handler.redirect_request(req, None, 308, "Moved", {}, "https://learn.chatgpt.com/b.md")
+        assert new.full_url == "https://learn.chatgpt.com/b.md"
+
+    def test_non_https_url_is_refused(self):
+        from agent_notes.commands import models
+
+        with pytest.raises(ValueError, match="not an https URL"):
+            models._fetch_page("http://platform.claude.com/x.md")
+
+    def test_previously_priced_model_losing_its_price_fails_and_writes_nothing(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s4_openai_pricing.md": ("| gpt-6-luna | $0.10 |", "| gpt-6-luna | TBD |")}),
+        )
+        with pytest.raises(SystemExit) as exc:
+            models.refresh()
+        assert exc.value.code == 1
+        assert "gpt-6-luna (price_in)" in capsys.readouterr().out
+        assert not _cache_file(tmp_path).exists()
+
+    def test_an_implausible_price_counts_as_lost(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s4_openai_pricing.md": ("| gpt-6-luna | $0.10 |", "| gpt-6-luna | $0.00 |")}),
+        )
+        with pytest.raises(SystemExit):
+            models.refresh()
+        assert "gpt-6-luna" in capsys.readouterr().out
+        assert not _cache_file(tmp_path).exists()
 
     def test_codex_slug_without_a_price_row_keeps_a_null_price_and_warns(
         self, tmp_path, monkeypatch, capsys
@@ -286,7 +363,7 @@ class TestRefresh:
         """The old catalog is the newer of cache and seed, so a cache older than
         the seed must not appear in the diff as removed models."""
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-        _write_cache(tmp_path, {"fetched_at": "2020-01-01T00:00:00Z",
+        _write_cache(tmp_path, {"schema": 2, "fetched_at": "2020-01-01T00:00:00Z",
                                 "providers": _CACHE_ONLY_MODEL})
         from agent_notes.commands import models
         monkeypatch.setattr(models, "_fetch_page", _fake_fetch())
@@ -326,6 +403,7 @@ class TestCatalogLoaderCorruptCache:
         # Use an id that matches existing class/family rules (claude-* → claude family,
         # *sonnet* → sonnet class) so catalog_loader can build a Model from it.
         fake_catalog = {
+            "schema": 2,
             "fetched_at": "2099-01-01T00:00:00Z",
             "providers": {
                 "anthropic": [
@@ -396,7 +474,7 @@ class TestCatalogFreshness:
 
     def test_cache_older_than_seed_is_ignored(self, tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-        _write_cache(tmp_path, {"fetched_at": "2020-01-01T00:00:00Z",
+        _write_cache(tmp_path, {"schema": 2, "fetched_at": "2020-01-01T00:00:00Z",
                                 "providers": _CACHE_ONLY_MODEL})
 
         from agent_notes.registries.catalog_loader import load_catalog
@@ -408,7 +486,7 @@ class TestCatalogFreshness:
     def test_cache_as_new_as_seed_is_used(self, tmp_path, monkeypatch):
         """A refresh run on the same snapshot the seed was frozen from is not stale."""
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-        _write_cache(tmp_path, {"fetched_at": _seed_fetched_at(),
+        _write_cache(tmp_path, {"schema": 2, "fetched_at": _seed_fetched_at(),
                                 "providers": _CACHE_ONLY_MODEL})
 
         from agent_notes.registries.catalog_loader import load_catalog
@@ -416,9 +494,22 @@ class TestCatalogFreshness:
 
         assert "claude-sonnet-cache-only" in ids
 
+    def test_old_shape_cache_with_a_newer_fetched_at_is_ignored(self, tmp_path, monkeypatch):
+        """A cache from the OpenRouter-era refresh has no schema marker: ignored however new."""
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        _write_cache(tmp_path, {"fetched_at": "2099-01-01T00:00:00Z",
+                                "providers": _CACHE_ONLY_MODEL})
+
+        from agent_notes.registries.catalog_loader import load_catalog
+        with pytest.warns(UserWarning, match="old format"):
+            ids = [m.id for m in load_catalog()]
+
+        assert "claude-sonnet-cache-only" not in ids
+        assert "claude-opus-5-5" in ids
+
     def test_cache_without_fetched_at_loses_to_seed(self, tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-        _write_cache(tmp_path, {"providers": _CACHE_ONLY_MODEL})
+        _write_cache(tmp_path, {"schema": 2, "providers": _CACHE_ONLY_MODEL})
 
         from agent_notes.registries.catalog_loader import load_catalog
         ids = [m.id for m in load_catalog()]
@@ -458,7 +549,7 @@ class TestFreeze:
 
         cache_dir = tmp_path / "agent-notes"
         cache_dir.mkdir()
-        fake = {"fetched_at": "2099-01-01T00:00:00Z", "providers": {"anthropic": []}}
+        fake = {"schema": 2, "fetched_at": "2099-01-01T00:00:00Z", "providers": {"anthropic": []}}
         (cache_dir / "catalog.json").write_text(json.dumps(fake))
 
         fake_seed = tmp_path / "seed.json"
@@ -469,6 +560,20 @@ class TestFreeze:
 
         written = json.loads(fake_seed.read_text())
         assert written["fetched_at"] == "2099-01-01T00:00:00Z"
+
+    def test_freeze_refuses_an_old_shape_cache(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        _write_cache(tmp_path, {"fetched_at": "2099-01-01T00:00:00Z", "providers": {"anthropic": []}})
+        fake_seed = tmp_path / "seed.json"
+
+        with patch("agent_notes.commands.models._get_seed_path", return_value=fake_seed):
+            from agent_notes.commands.models import freeze
+            with pytest.raises(SystemExit) as exc_info:
+                freeze()
+
+        assert exc_info.value.code == 1
+        assert not fake_seed.exists()
+        assert "schema" in capsys.readouterr().out
 
     def test_freeze_exits_when_no_cache(self, tmp_path, monkeypatch):
         """freeze() exits with code 1 when no cache exists."""
