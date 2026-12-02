@@ -23,27 +23,30 @@ jobs:
       - name: Sync deps
         run: uv sync
 
-      - name: Refresh + freeze catalog (keyless via OpenRouter)
+      - name: Refresh + freeze catalog (keyless, from vendor docs)
         run: |
-          uv run python -m agent_notes models refresh
+          set -o pipefail
+          uv run python -m agent_notes models refresh 2>&1 | tee "$RUNNER_TEMP/refresh.log"
           uv run python -m agent_notes models freeze
 
-      - name: Detect model add/remove vs committed seed
+      - name: Detect model, price or deprecation change vs committed seed
         id: diff
-        # PR only when the SET of model ids changed (added or removed).
-        # Immune to the fetched_at timestamp, entry reordering, and cosmetic
-        # field churn (display_name) — those must NOT open a PR.
+        # PR only when a model was added or removed, or its deprecated flag,
+        # price_in or price_out changed. Immune to the fetched_at timestamp,
+        # entry order and display_name — those must NOT open a PR.
         run: |
           seed=agent_notes/data/catalog/seed.json
-          ids() { python3 -c 'import json,sys;d=json.load(sys.stdin);print(chr(10).join(sorted(i["id"] for p in d["providers"].values() for i in p)))'; }
-          old="$(git show HEAD:"$seed" | ids)"
-          new="$(ids < "$seed")"
-          if [ "$old" = "$new" ]; then
+          git show HEAD:"$seed" > "$RUNNER_TEMP/seed-old.json"
+          rc=0
+          python3 scripts/ci/catalog-gate.py "$RUNNER_TEMP/seed-old.json" "$seed" > "$RUNNER_TEMP/gate.txt" || rc=$?
+          if [ "$rc" -eq 0 ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            git checkout -- "$seed"            # no model change -> discard timestamp/format churn
-          else
+            git checkout -- "$seed"            # no semantic change -> discard timestamp/format churn
+          elif [ "$rc" -eq 1 ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Model set changed:"; diff <(printf '%s' "$old") <(printf '%s' "$new") || true
+            echo "Catalog changed:"; cat "$RUNNER_TEMP/gate.txt"
+          else
+            exit "$rc"
           fi
 
       - name: Run test suite (recorded, not a gate on opening the PR)
@@ -63,11 +66,23 @@ jobs:
           body="$RUNNER_TEMP/pr-body.md"
           draft=""
           {
-            echo "Automated refresh from OpenRouter (keyless). Review the seed.json diff before merging; add pricing/rules for any new model."
+            echo "Automated refresh from the vendor documentation pages (keyless). Review the seed.json diff and the role table before merging."
+            echo
+            echo "Changes (model, deprecated, price_in, price_out):"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/gate.txt"
+            echo '```'
+            echo
+            echo "Refresh output (diff, then the role each backend resolves to before and after):"
+            echo
+            echo '```'
+            sed -n '/^Diff:/,$p' "$RUNNER_TEMP/refresh.log"
+            echo '```'
             if [ "$TESTS_OUTCOME" = "failure" ]; then
               draft="--draft"
               echo
-              echo "**Tests failed on this refresh, so curation is needed before merge:** add the pricing.yaml row, the rules.yaml class / provisional_coding_index, and any UNRATED_BY_DECISION entry for the new model."
+              echo "**Tests failed on this refresh.** Failures:"
               echo
               echo '```'
               grep -E '^(FAILED|ERROR) ' "$RUNNER_TEMP/pytest.log" || tail -n 20 "$RUNNER_TEMP/pytest.log"
@@ -78,7 +93,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -B automation/model-catalog-update
           git add agent_notes/data/catalog/seed.json
-          git commit -m "chore(catalog): refresh model catalog from OpenRouter"
+          git commit -m "chore(catalog): refresh model catalog from vendor docs"
           git push -f origin automation/model-catalog-update
           gh pr create --base develop --head automation/model-catalog-update $draft \
             --title "chore(catalog): model catalog update" \

@@ -177,35 +177,8 @@ def _merge_rules(base: dict, overrides: dict) -> dict:
     return merged
 
 
-def load_catalog(
-    catalog_dir: Optional[Path] = None,
-    overrides_path: Optional[Path] = None,
-) -> list[Model]:
-    """Load seed.json + rules.yaml + optional user overrides and return Model list.
-
-    When *catalog_dir* is None (the default), the XDG cache at
-    ``~/.cache/agent-notes/catalog.json`` is preferred over the bundled seed.json
-    unless its ``fetched_at`` is older than the seed's (see :func:`_load_seed`).
-    A corrupt or unparseable cache falls back to seed.json with a warning.
-    When *catalog_dir* is explicitly supplied, the cache is bypassed and the
-    given directory's seed.json is used directly (useful for tests).
-    """
-    use_cache = catalog_dir is None
-    if catalog_dir is None:
-        catalog_dir = CATALOG_DIR
-
-    seed_path = catalog_dir / "seed.json"
-    seed = _load_seed(seed_path, use_cache=use_cache)
-
-    rules_path = catalog_dir / "rules.yaml"
-    rules = _load_yaml(rules_path)
-
-    # Apply user overrides if present
-    _overrides_path = USER_OVERRIDES_PATH if overrides_path is None else overrides_path
-    if _overrides_path.exists():
-        user_rules = _load_yaml(_overrides_path)
-        rules = _merge_rules(rules, user_rules)
-
+def models_from_seed(seed: dict, rules: dict) -> list[Model]:
+    """Build Model objects from seed data and merged rules."""
     families = rules.get("families", [])
     classes = rules.get("classes", [])
     tiers = rules.get("tiers", [])
@@ -263,3 +236,35 @@ def load_catalog(
             ))
 
     return models
+
+
+def load_catalog(
+    catalog_dir: Optional[Path] = None,
+    overrides_path: Optional[Path] = None,
+) -> list[Model]:
+    """Load seed.json + rules.yaml + optional user overrides and return Model list.
+
+    When *catalog_dir* is None (the default), the XDG cache at
+    ``~/.cache/agent-notes/catalog.json`` is preferred over the bundled seed.json
+    unless its ``fetched_at`` is older than the seed's (see :func:`_load_seed`).
+    A corrupt or unparseable cache falls back to seed.json with a warning.
+    When *catalog_dir* is explicitly supplied, the cache is bypassed and the
+    given directory's seed.json is used directly (useful for tests).
+    """
+    use_cache = catalog_dir is None
+    if catalog_dir is None:
+        catalog_dir = CATALOG_DIR
+
+    seed_path = catalog_dir / "seed.json"
+    seed = _load_seed(seed_path, use_cache=use_cache)
+
+    rules_path = catalog_dir / "rules.yaml"
+    rules = _load_yaml(rules_path)
+
+    # Apply user overrides if present
+    _overrides_path = USER_OVERRIDES_PATH if overrides_path is None else overrides_path
+    if _overrides_path.exists():
+        user_rules = _load_yaml(_overrides_path)
+        rules = _merge_rules(rules, user_rules)
+
+    return models_from_seed(seed, rules)

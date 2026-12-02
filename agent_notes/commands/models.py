@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..registries import vendor_docs
-from ..registries.catalog_loader import _apply_tier, _get_cache_path, _load_seed, _normalize_openai_id
+from ..registries.catalog_loader import _apply_tier, _get_cache_path, _load_seed, _normalize_openai_id, models_from_seed
 
 
 def _get_seed_path() -> Path:
@@ -101,6 +103,49 @@ def _fetch_providers() -> tuple[dict[str, list[dict]], list[str]]:
     return {"anthropic": anthropic, "openai": openai}, w1 + w2 + w3 + w4 + w5
 
 
+_ROLE_TABLE_BACKENDS = ("claude", "codex", "opencode")
+
+
+def _role_picks(catalog: dict, rules: dict) -> dict[tuple[str, str], tuple[str, Optional[float]]]:
+    """(backend, role) -> (model alias, price_in) the resolver picks on *catalog*.
+
+    A role with no pick, or a catalog the rules cannot load, gives ("—", None).
+    """
+    from ..registries.cli_registry import load_registry
+    from ..registries.model_registry import ModelRegistry
+    from ..registries.role_registry import load_role_registry
+    from ..services.model_resolver import select_model_for_role
+
+    roles = load_role_registry().all()
+    backends = load_registry()
+    try:
+        models = ModelRegistry(models_from_seed(catalog, rules)).all()
+    except (ValueError, KeyError, TypeError):
+        models = []
+    picks = {}
+    for backend_name in _ROLE_TABLE_BACKENDS:
+        for role in roles:
+            with contextlib.redirect_stderr(io.StringIO()):  # the deprecated-widening warning
+                model, resolved = select_model_for_role(models, role, backends.get(backend_name))
+            picks[(backend_name, role.name)] = (resolved[1], model.price_in) if model else ("—", None)
+    return picks
+
+
+def _print_role_table(old_catalog: dict, new_catalog: dict, rules: dict) -> None:
+    """Print each role's pick per backend, before and after this refresh."""
+    from ..registries.role_registry import load_role_registry
+
+    before, after = _role_picks(old_catalog, rules), _role_picks(new_catalog, rules)
+    print("\nRole picks (before -> after):")
+    for backend_name in _ROLE_TABLE_BACKENDS:
+        print(f"  {backend_name}")
+        for role in load_role_registry().all():
+            old_id, _ = before[(backend_name, role.name)]
+            new_id, price = after[(backend_name, role.name)]
+            cost = "" if price is None else f"  (${price:g}/M in)"
+            print(f"    {role.name:<13} {old_id} -> {new_id}{cost}")
+
+
 def _untiered_warnings(providers: dict[str, list[dict]], rules: dict) -> list[str]:
     """One warning per model that no `tiers` rule matches; it is kept but never auto-selected."""
     tiers = rules.get("tiers", [])
@@ -132,7 +177,8 @@ def refresh(dry_run: bool = False) -> None:
         print(f"  fetch failed — {type(exc).__name__}: {exc}")
         sys.exit(1)
 
-    for warning in warnings + _untiered_warnings(fetched, _load_rules()):
+    rules = _load_rules()
+    for warning in warnings + _untiered_warnings(fetched, rules):
         _warn(warning)
     for provider, entries in fetched.items():
         print(f"  {provider}: {len(entries)} models")
@@ -140,6 +186,7 @@ def refresh(dry_run: bool = False) -> None:
     new_catalog = {"fetched_at": _now_iso(), "providers": fetched}
     print("\nDiff:")
     _print_diff(old_catalog, new_catalog, list(fetched))
+    _print_role_table(old_catalog, new_catalog, rules)
 
     if dry_run:
         print("\n(dry-run: nothing written)")

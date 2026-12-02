@@ -250,6 +250,30 @@ class TestRefresh:
         assert registry.get("claude-zephyr-6").tier is None
         assert picks() == before
 
+    def test_prints_the_role_table_for_each_backend(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch())
+        models.refresh(dry_run=True)
+
+        out = capsys.readouterr().out
+        table = out.split("Role picks (before -> after):")[1]
+        for backend in ("claude", "codex", "opencode"):
+            assert f"\n  {backend}\n" in table
+        assert table.count(" -> ") == 12  # 4 roles x 3 backends
+        assert "orchestrator  gpt-6.2-astra -> gpt-6.2-astra  ($8/M in)" in table
+        assert out.index("Diff:") < out.index("Role picks") < out.index("dry-run")
+
+    def test_role_table_shows_the_change_between_old_and_new(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch(**{
+            "s1_claude_models_overview.md": ("| [Claude Fable 5.2]", "| [Claude Fable 5.2-gone]"),
+        }))
+        monkeypatch.setattr(models, "_load_seed", lambda *a, **k: {"providers": {}})
+        models.refresh(dry_run=True)
+        assert "orchestrator  — -> " in capsys.readouterr().out
+
     def test_provider_flag_is_gone(self, monkeypatch, capsys):
         from agent_notes import cli
         monkeypatch.setattr(sys, "argv", ["agent-notes", "models", "refresh", "--provider", "openai"])
