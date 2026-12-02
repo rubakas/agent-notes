@@ -8,6 +8,10 @@ classes:
   - {match: "*opus*",     class: opus}
   - {match: "*sonnet*",   class: sonnet}
   - {match: "*haiku*",    class: haiku}
+  # Unknown Claude family: the middle class, so a new family name loads instead of
+  # failing the build. It has no tier, so it is never auto-selected, and
+  # `models refresh` warns about it.
+  - {match: "claude-*",   class: sonnet}
   # Luna is the cheap member of the GPT-6 generation ($0.10/M): the middle tier.
   - {match: "gpt-6-luna", class: sonnet}
   # Terra is the middle member of the GPT-6.1 generation at $1.00/M in, no more

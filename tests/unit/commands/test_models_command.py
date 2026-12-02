@@ -216,6 +216,40 @@ class TestRefresh:
             registry.all(), load_role_registry().get("orchestrator"), load_registry().get("codex"))
         assert pick.id == "gpt-9-astra" and pick.price_in == 9.0
 
+    def test_unknown_claude_family_warns_loads_and_changes_no_pick(self, tmp_path, monkeypatch, capsys):
+        """An S1 row of a family no rule knows (no S2 row either) must not fail the
+        build; it stays untiered, so no role pick moves."""
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        from agent_notes.registries.catalog_loader import load_catalog
+        from agent_notes.registries.cli_registry import load_registry
+        from agent_notes.registries.model_registry import ModelRegistry
+        from agent_notes.registries.role_registry import load_role_registry
+        from agent_notes.services.model_resolver import select_model_for_role
+
+        def picks():
+            registry = ModelRegistry(load_catalog(overrides_path=tmp_path / "none.yaml"))
+            return {(b, r.name): select_model_for_role(registry.all(), r, load_registry().get(b))[0].id
+                    for b in ("claude", "codex", "opencode") for r in load_role_registry().all()}
+
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch())
+        models.refresh()
+        capsys.readouterr()
+        before = picks()
+
+        row = ("| [Claude Zephyr 6](https://platform.claude.com/docs/en/models/zephyr-6/overview)"
+               " | 1M tokens | 128K tokens | $1 / MTok | $5 / MTok |\n")
+        monkeypatch.setattr(models, "_fetch_page", _fake_fetch(**{
+            "s1_claude_models_overview.md": ("| [Claude Fable 5.2]", row + "| [Claude Fable 5.2]"),
+        }))
+        models.refresh()
+
+        err = capsys.readouterr().err
+        assert "claude-zephyr-6: matches no `tiers` rule" in err
+        registry = ModelRegistry(load_catalog(overrides_path=tmp_path / "none.yaml"))
+        assert registry.get("claude-zephyr-6").tier is None
+        assert picks() == before
+
     def test_provider_flag_is_gone(self, monkeypatch, capsys):
         from agent_notes import cli
         monkeypatch.setattr(sys, "argv", ["agent-notes", "models", "refresh", "--provider", "openai"])

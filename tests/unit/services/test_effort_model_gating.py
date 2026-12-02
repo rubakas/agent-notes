@@ -105,9 +105,18 @@ class TestEffortSupportGatesEmission:
         )
 
 
-class TestShippedCatalogMarksHaikuUnsupported:
+class TestShippedRulesMarkHaikuUnsupported:
     def test_claude_haiku_4_5_declares_no_effort_support(self):
+        """Read from rules.yaml, so retiring the model from the catalog cannot break it."""
+        from agent_notes.registries.catalog_loader import CATALOG_DIR, _load_yaml
+
+        overrides = _load_yaml(CATALOG_DIR / "rules.yaml")["capabilities"]["overrides"]
+        assert overrides["claude-haiku-4-5"]["effort_support"] is False
+
+    def test_a_catalog_model_with_that_override_inherits_it(self):
         from agent_notes.registries.model_registry import load_model_registry
 
-        model = load_model_registry().get("claude-haiku-4-5")
-        assert model.capabilities.get("effort_support") is False
+        registry = load_model_registry()
+        if "claude-haiku-4-5" not in registry.ids():
+            return  # retired from the catalog: nothing to inherit it
+        assert registry.get("claude-haiku-4-5").capabilities.get("effort_support") is False
