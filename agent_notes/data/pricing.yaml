@@ -22,6 +22,12 @@ providers:
         match: "*haiku*"
         price: {in: 1.00, out: 5.00, cache_read: 0.10, cache_write_5m: 1.25, cache_write_1h: 2.00}
         updated_at: "2026-04"
+      # Fable 5.2 cache reads are 0.025x base input ($0.20), not the usual 0.1x.
+      # https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-02)
+      - name: Claude Fable 5.2
+        match: ["*fable-5-2", "*fable-5-2-202*", "*fable-5.2"]
+        price: {in: 8.00, out: 40.00, cache_read: 0.20, cache_write_5m: 10.00, cache_write_1h: 16.00}
+        updated_at: "2026-12"
       # Fable 5.1 has a special cache-read rate ($0.25/MTok) that does NOT follow
       # the usual 0.1x-of-input ratio, so it cannot share a glob with Fable 5.
       # Anchored pins only, per the Opus block below — a future Fable must reach
@@ -100,6 +106,16 @@ providers:
       # id at Claude rates. Add a row here when you have a published rate.
       #
       # OpenAI does not bill cache writes, so both write rates are 0.
+      # GPT-6.2 cached input is 0.05x base input, not the 0.1x most GPT rows use.
+      # https://developers.openai.com/api/docs/pricing (standard tier), checked 2026-12-02.
+      - name: GPT-6.2 Astra
+        match: ["*gpt-6.2-astra", "*gpt-6.2-astra-202*", "*gpt-6-2-astra", "*gpt-6-2-astra-202*"]
+        price: {in: 8.00, out: 40.00, cache_read: 0.40, cache_write_5m: 0.00, cache_write_1h: 0.00}
+        updated_at: "2026-12"
+      - name: GPT-6.2 Sol
+        match: ["*gpt-6.2-sol", "*gpt-6.2-sol-202*", "*gpt-6-2-sol", "*gpt-6-2-sol-202*"]
+        price: {in: 2.00, out: 10.00, cache_read: 0.10, cache_write_5m: 0.00, cache_write_1h: 0.00}
+        updated_at: "2026-12"
       - name: GPT-6 Astra
         match: ["*gpt-6-astra", "*gpt-6-astra-202*"]
         price: {in: 10.00, out: 50.00, cache_read: 1.00, cache_write_5m: 0.00, cache_write_1h: 0.00}

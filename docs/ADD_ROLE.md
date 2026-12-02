@@ -35,7 +35,7 @@ A **Role** is defined by these fields (stored in YAML):
   | `orchestrator` | `null` (unbounded) |
   | `reasoner` | `5.0` |
   | `worker` | `2.0` |
-  | `scout` | `1.0` |
+  | `scout` | `0.5` |
 
   `budget` only governs the *unpinned* fallback. A user can always override the automatic pick per role/backend with `agent-notes set role <role> <model> --cli <cli>` or a state pin, and a pin always wins over budget+rank selection.
 
@@ -239,7 +239,7 @@ Expected output includes your new role (`list_roles()` sorts alphabetically by n
 Roles (5):
   orchestrator    Plans and delegates complex multi-step tasks. Low volume, high reasoning needed. (budget: unbounded)
   reasoner        Deep debugging and architecture analysis. Low volume, max reasoning needed. (budget: $5/M in)
-  scout           Fast file discovery, pattern search. High volume, low reasoning. (budget: $1/M in)
+  scout           Fast file discovery, pattern search. High volume, low reasoning. (budget: $0.5/M in)
   specialist      Deep expertise in specific domains. Medium reasoning, high accuracy. (budget: $2/M in)
   worker          Implements code, writes tests, does focused analysis. Medium volume. (budget: $2/M in)
 ```

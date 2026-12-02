@@ -8,30 +8,16 @@ classes:
   - {match: "*opus*",     class: opus}
   - {match: "*sonnet*",   class: sonnet}
   - {match: "*haiku*",    class: haiku}
-  # GPT classes track capability, not name shape. Size suffixes are the small
-  # tier in every generation; the 5.5/5.6/6 generations are the frontier ones
-  # (coding_index >= 71) and so class opus.
-  - {match: "gpt-*-mini", class: haiku}
-  - {match: "gpt-*-nano", class: haiku}
-  # Luna is the cheap member of the GPT-6 generation too ($0.10/M, unrated):
-  # the middle tier, the same call as gpt-5-6-luna below.
+  # Luna is the cheap member of the GPT-6 generation ($0.10/M): the middle tier.
   - {match: "gpt-6-luna", class: sonnet}
   # Terra is the middle member of the GPT-6.1 generation at $1.00/M in, no more
   # than claude-haiku-4-5. The gpt-6* rule would class a small-tier price as the
-  # most expensive tier; unrated at the 2026-10-30 refresh, so the middle tier,
-  # the same call as gpt-6-luna.
+  # most expensive tier, so it is the middle tier, the same call as gpt-6-luna.
   - {match: "gpt-6-1-terra", class: sonnet}
   - {match: "gpt-6*",     class: opus}
-  # Luna is the cheap member of the 5.6 generation, not a frontier model: at
-  # coding_index 71.4 and $0.20/M it sits below every Claude model named opus
-  # and level with claude-sonnet-5 (71.5). Classing the generation by name
-  # shape put it in the most expensive tier; it is the middle tier.
-  - {match: "gpt-5-6-luna", class: sonnet}
-  - {match: "gpt-5-6*",   class: opus}
-  - {match: "gpt-5-5*",   class: opus}
   # Unknown/future GPT ids take the middle tier: classing an unseen model opus
-  # would hand it the most expensive tier sight unseen (a $0.05 model used to
-  # land there), while haiku would understate a frontier model.
+  # would hand it the most expensive tier sight unseen, while haiku would
+  # understate a frontier model.
   - {match: "gpt-*",      class: sonnet}
 
 # Role selection ranks by tier, then by newer version (the integers in the id,
@@ -58,35 +44,12 @@ alias_transforms:
 # refresh that reintroduces a wrong price. Prices gate role-budget selection, so
 # a wrong one silently changes which model a role resolves to. Cite a vendor
 # page and the date checked for every entry.
-price_overrides:
-  # The refreshed seed carried $2.00 in / $10.00 out for Sol. OpenAI publishes
-  # $4.00 input / $20.00 output (developers.openai.com/api/docs/models/gpt-5.6-sol
-  # and developers.openai.com/api/docs/pricing, checked 2026-09-19). At the seed
-  # value Sol fit worker's $2.0/M budget; at the published one it does not.
-  gpt-5-6-sol:
-    price_in: 4.0
-    price_out: 20.0
+price_overrides: {}
 
-# Deprecated models are skipped by role selection. Vendor lifecycle status,
-# checked 2026-10-30:
-#   Anthropic, https://platform.claude.com/docs/en/about-claude/model-deprecations
-#     claude-sonnet-4-5 is Deprecated (retires 2026-11-30); claude-opus-4-5,
-#     claude-opus-4-6 and claude-opus-4-7 are Active, so they are not listed.
-#     Retired models (claude-sonnet-4, claude-opus-4-1) are dropped from the
-#     seed by `models refresh` instead.
-#   OpenAI, https://developers.openai.com/api/docs/deprecations
-#     shutdown 2026-12-11 for gpt-5, gpt-5-mini and gpt-5-nano; shutdown
-#     2027-04-01 for gpt-5.1 and gpt-5.4-nano.
-#   gpt-5.2 is a vendor SUPERSESSION notice, not an announced shutdown: its model
-#     page reads "We recommend using the latest [GPT-6 Astra]" (checked 2026-09-19).
-deprecated:
-  - claude-sonnet-4-5
-  - gpt-5
-  - gpt-5-mini
-  - gpt-5-nano
-  - gpt-5-1
-  - gpt-5-2
-  - gpt-5-4-nano
+# Manual and user-override list of deprecated ids (normalized registry ids). The
+# vendor status comes from the deprecations page on `models refresh` and is
+# stored on each seed entry, so this list is empty unless a pin is needed.
+deprecated: []
 
 capabilities:
   default:
