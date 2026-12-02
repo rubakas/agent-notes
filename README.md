@@ -18,7 +18,7 @@ agent-notes doctor
 
 **What's Included**
 - 20 specialized AI subagents (Opus reasons, Sonnet executes, Haiku explores); browser-tester is Claude Code only, OpenCode and Codex use the manual fallback
-- 26 on-demand skills (Rails, Docker, Git, Kamal, Process)
+- 27 on-demand skills (Rails, Docker, Git, Kamal, Process)
 - Global rules and guardrails (including a ban on AI self-attribution in commits/PRs)
 - Agent memory with 3 storage options (Local, Obsidian, Wiki)
 - Configuration for Claude Code, OpenCode, and GitHub Copilot
@@ -366,7 +366,7 @@ agent-notes memory import             # restore from memory-backup/
 <details>
 <summary>Skills</summary>
 
-26 on-demand knowledge modules across Rails, Docker, Kamal, Git, and Process. Run `agent-notes list skills` for the current list, or browse `agent_notes/data/skills/`. For additional workflows (brainstorming, test-driven development, writing skills), see the complementary [Superpowers](https://github.com/obra/superpowers) plugin.
+27 on-demand knowledge modules across Rails, Docker, Kamal, Git, and Process. Run `agent-notes list skills` for the current list, or browse `agent_notes/data/skills/`. For additional workflows (brainstorming, test-driven development, writing skills), see the complementary [Superpowers](https://github.com/obra/superpowers) plugin.
 
 The session context hook auto-generates a skill index from SKILL.md frontmatter at install time, so agents always know what skills are available without loading full skill content. This keeps context overhead low while maintaining skill discoverability.
 

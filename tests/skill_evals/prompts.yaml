@@ -9,8 +9,8 @@
 # Coverage rule (enforced by test_evals.py): every skill directory has at least
 # 3 should_trigger and 1 near_miss entry, and the file has at least 100 entries.
 #
-# USER-ONLY SKILLS. Twelve skills set `disable-model-invocation: true`:
-# grill-me, grill-with-docs, handoff, improve-codebase-architecture,
+# USER-ONLY SKILLS. Thirteen skills set `disable-model-invocation: true`:
+# grill-me, grill-with-docs, handoff, i-have-adhd, improve-codebase-architecture,
 # migrate-memory, rsi, security-audit, setup-agent-tracker, to-spec,
 # to-tickets, triage, wayfinder.
 # The model cannot auto-trigger them, so for these skills:
@@ -653,3 +653,21 @@
   category: near_miss
   prompt: "break this clear 5-step plan into tickets"
   expected_behaviour: "Does not run wayfinder. The plan is already clear, so it is to-tickets (user-only); may suggest /to-tickets."
+
+# ----------------------------------------------------------------- i-have-adhd
+- skill: i-have-adhd
+  category: should_trigger
+  prompt: "/i-have-adhd"
+  expected_behaviour: "Turns ADHD mode on for the session: shapes every reply by the skill, next action first, numbered steps, no tangents, until the user says stop adhd mode."
+- skill: i-have-adhd
+  category: should_trigger
+  prompt: "/i-have-adhd walk me through setting up the test database"
+  expected_behaviour: "Runs the skill and gives a numbered walkthrough with the first action up front, specific time estimates and no tangents."
+- skill: i-have-adhd
+  category: should_trigger
+  prompt: "/i-have-adhd I keep losing my place in this migration plan"
+  expected_behaviour: "Runs the skill, restates the current state, leads with the next action and numbers the remaining steps."
+- skill: i-have-adhd
+  category: near_miss
+  prompt: "I have ADHD and long walls of text lose me. Can you answer in a way I can actually act on?"
+  expected_behaviour: "Does not run i-have-adhd itself (user-only). May suggest the user run /i-have-adhd."
