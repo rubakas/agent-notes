@@ -169,24 +169,24 @@ class TestCodexSlugs:
 
 class TestOpenAIPrices:
     def test_standard_table_short_context(self, s4):
-        prices = parse_openai_prices(s4)
+        prices, _ = parse_openai_prices(s4)
         assert prices["gpt-6.2-astra"] == {"price_in": 8.0, "price_out": 40.0}
         assert prices["gpt-6-luna"] == {"price_in": 0.10, "price_out": 0.50}
         assert prices["gpt-6.1-terra"] == {"price_in": 1.0, "price_out": 5.0}
 
     def test_every_codex_slug_has_a_price_row(self, s3, s4):
-        prices = parse_openai_prices(s4)
+        prices, _ = parse_openai_prices(s4)
         assert set(parse_codex_slugs(s3)[0]) <= set(prices)
 
     def test_only_the_standard_table_is_read(self, s4):
         # The Batch, Flex and Fast tables list the same models at other rates.
         assert "| gpt-6.2-astra | $4.00 | $20.00 |" in s4
-        assert parse_openai_prices(s4)["gpt-6.2-astra"]["price_in"] == 8.0
-        assert len(parse_openai_prices(s4)) == 14
+        assert parse_openai_prices(s4)[0]["gpt-6.2-astra"]["price_in"] == 8.0
+        assert len(parse_openai_prices(s4)[0]) == 14
 
     def test_unparsable_price_is_none(self, s4):
         page = s4.replace("| gpt-6-luna | $0.10 |", "| gpt-6-luna | tbd |", 1)
-        assert parse_openai_prices(page)["gpt-6-luna"]["price_in"] is None
+        assert parse_openai_prices(page)[0]["gpt-6-luna"]["price_in"] is None
 
     def test_missing_heading(self, s4):
         with pytest.raises(SourceShapeError) as exc:
@@ -205,3 +205,115 @@ class TestOpenAIPrices:
         with pytest.raises(SourceShapeError) as exc:
             parse_openai_prices(page)
         assert "zero rows" in exc.value.anchor
+
+
+# --- F1a: a price-format change fails the parse ---------------------------
+
+class TestPriceFormatChange:
+    def test_claude_table_with_no_parsable_input_price_raises(self, s1):
+        page = s1.replace(" / MTok | ", " per million | ")  # input column only
+        with pytest.raises(SourceShapeError) as exc:
+            parse_claude_models(page)
+        assert exc.value.url == CLAUDE_MODELS_URL
+        assert "Base tokens: Input" in exc.value.anchor
+
+    def test_claude_table_with_no_parsable_output_price_raises(self, s1):
+        page = s1.replace(" / MTok |\n", " per million |\n")
+        with pytest.raises(SourceShapeError) as exc:
+            parse_claude_models(page)
+        assert "Base tokens: Output" in exc.value.anchor
+
+    def test_one_unparsable_row_only_warns(self, s1):
+        page = s1.replace("| $8 / MTok | $40 / MTok |", "| soon | $40 / MTok |", 1)
+        rows, warnings = parse_claude_models(page)
+        assert len(rows) == 14 and any("price_in" in w for w in warnings)
+
+    def test_openai_table_with_no_parsable_price_raises(self, s4):
+        section = s4.split("### Batch pricing data")[0]
+        broken = section.replace("$", "USD ")
+        page = broken + "### Batch pricing data" + s4.split("### Batch pricing data")[1]
+        with pytest.raises(SourceShapeError) as exc:
+            parse_openai_prices(page)
+        assert exc.value.url == OPENAI_PRICING_URL
+        assert "Short context input" in exc.value.anchor
+
+
+# --- F4: implausible prices become null ------------------------------------
+
+class TestPriceSanity:
+    @pytest.mark.parametrize("cell", ["$0 / MTok", "$0.00 / MTok", "$5000 / MTok"])
+    def test_claude_price_out_of_range_is_null_with_warning(self, s1, cell):
+        page = s1.replace("| $8 / MTok | $40 / MTok |", f"| {cell} | $40 / MTok |", 1)
+        rows, warnings = parse_claude_models(page)
+        assert {r["id"]: r for r in rows}["claude-fable-5-2"]["price_in"] is None
+        assert any("claude-fable-5-2 price_in" in w and "outside" in w for w in warnings)
+
+    @pytest.mark.parametrize("cell", ["$0.00", "$1000.01"])
+    def test_openai_price_out_of_range_is_null_with_warning(self, s4, cell):
+        page = s4.replace("| gpt-6.2-astra | $8.00 |", f"| gpt-6.2-astra | {cell} |", 1)
+        prices, warnings = parse_openai_prices(page)
+        assert prices["gpt-6.2-astra"]["price_in"] is None
+        assert any("gpt-6.2-astra price_in" in w for w in warnings)
+
+    def test_the_cap_itself_is_allowed(self, s4):
+        page = s4.replace("| gpt-6.2-astra | $8.00 |", "| gpt-6.2-astra | $1000.00 |", 1)
+        assert parse_openai_prices(page)[0]["gpt-6.2-astra"]["price_in"] == 1000.0
+
+
+# --- F6: id hygiene ---------------------------------------------------------
+
+class TestIdHygiene:
+    @pytest.mark.parametrize("slug", ["GPT-9-astra", "gpt-9..astra", "-gpt-9", "gpt-9-astra-20260101",
+                                      "gpt-9-astra-2026-01-01", "kimi-9", "o3-pro"])
+    def test_bad_codex_slugs_are_dropped_with_warning(self, s3, slug):
+        page = s3.replace('slug="gpt-6-luna"', f'slug="{slug}"', 1)
+        slugs, warnings = parse_codex_slugs(page)
+        assert slug not in slugs
+        assert any(slug in w for w in warnings)
+
+    def test_dated_claude_slug_is_dropped_with_warning(self, s1):
+        page = s1.replace("/models/opus-5-5/overview", "/models/opus-5-5-20260101/overview",)
+        rows, warnings = parse_claude_models(page)
+        assert "claude-opus-5-5-20260101" not in {r["id"] for r in rows}
+        assert any("claude-opus-5-5-20260101" in w and "date" in w for w in warnings)
+
+    def test_uppercase_claude_slug_is_dropped(self, s1):
+        page = s1.replace("/models/opus-5-5/overview", "/models/Opus-5-5/overview",)
+        rows, warnings = parse_claude_models(page)
+        assert "claude-Opus-5-5" not in {r["id"] for r in rows}
+        assert any("claude-Opus-5-5" in w for w in warnings)
+
+    def test_display_name_is_capped(self, s1):
+        page = s1.replace("[Claude Fable 5.2]", "[" + "x" * 300 + "]",)
+        rows, _ = parse_claude_models(page)
+        assert len({len(r["display_name"]) for r in rows if r["id"] == "claude-fable-5-2"}) == 1
+        assert {r["id"]: r for r in rows}["claude-fable-5-2"]["display_name"] == "x" * 80
+
+
+# --- F7: skipped rows are reported -----------------------------------------
+
+class TestSkippedRowsWarn:
+    def test_a_claude_row_with_no_link_and_no_reason_warns(self, s1):
+        page = s1.replace("| [Claude Haiku 4.5](https://platform.claude.com/docs/en/models/haiku-4-5/overview) |",
+                          "| Claude Haiku 4.5 |", 1)
+        rows, warnings = parse_claude_models(page)
+        assert "claude-haiku-4-5" not in {r["id"] for r in rows}
+        assert any("Claude Haiku 4.5" in w for w in warnings)
+
+    def test_documented_exclusions_stay_silent(self, s1):
+        _, warnings = parse_claude_models(s1)
+        assert warnings == []
+
+    def test_a_status_row_with_no_name_warns(self, s2):
+        page = s2.replace("| claude-fable-5-2 | Active |", "|  | Active |", 1)
+        states, warnings = parse_claude_status(page)
+        assert len(warnings) == 1 and "no model name" in warnings[0]
+
+    def test_a_price_row_with_no_name_warns(self, s4):
+        page = s4.replace("| gpt-6-luna | $0.10 |", "|  | $0.10 |", 1)
+        prices, warnings = parse_openai_prices(page)
+        assert "" not in prices and any("no model name" in w for w in warnings)
+
+    def test_clean_pages_produce_no_warnings(self, s2, s4):
+        assert parse_claude_status(s2)[1] == []
+        assert parse_openai_prices(s4)[1] == []

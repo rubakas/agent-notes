@@ -1,12 +1,14 @@
 """Pure parsers for the vendor documentation pages the model catalog is built from.
 
-Each parser takes the page text and returns ``(data, warnings)`` (S4 returns data only). Nothing here
-does I/O or prints. A page that lost its heading or table header, or that
-yields no rows, raises ``SourceShapeError`` naming the URL and the anchor.
+Each parser takes the page text and returns ``(data, warnings)``. Nothing here
+does I/O or prints. A page that lost its heading or table header, that yields no
+rows, or whose price columns no longer parse in any row, raises ``SourceShapeError``
+naming the URL and the anchor or column.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Optional
 
@@ -34,7 +36,12 @@ _OPENAI_PRICING_HEADER = [
     "Short context cached input",
 ]
 
-_ID_RE = re.compile(r"[A-Za-z0-9.\-]+")
+_ID_RE = re.compile(r"[a-z0-9][a-z0-9.\-]*")
+_DATED_ID_RE = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2})$")
+_MAX_NAME_LEN = 80
+# A published price outside (0, cap] USD per 1M tokens is a tampered or broken page,
+# never a real rate: it becomes null so the model is never auto-selected.
+MAX_PRICE_USD_PER_M = 1000.0
 _MODEL_LINK_RE = re.compile(
     r"^\[([^\]]+)\]\(https://platform\.claude\.com/docs/en/models/([A-Za-z0-9.\-]+)/overview\)"
 )
@@ -95,7 +102,30 @@ def _no_rows(url: str, what: str) -> SourceShapeError:
 
 
 def _clean_name(name: str) -> str:
-    return "".join(ch for ch in name if ch.isprintable())
+    return "".join(ch for ch in name if ch.isprintable())[:_MAX_NAME_LEN]
+
+
+def _id_problem(model_id: str) -> Optional[str]:
+    """Why *model_id* may not enter the catalog, or None when it may."""
+    if not _ID_RE.fullmatch(model_id) or ".." in model_id:
+        return "not a lowercase id of letters, digits, dots and dashes"
+    if _DATED_ID_RE.search(model_id):
+        return "ends in a date, which would corrupt version ordering"
+    return None
+
+
+def _is_separator(cells: list[str]) -> bool:
+    return all(re.fullmatch(r":?-+:?", c) for c in cells if c)
+
+
+def _sane_price(value: Optional[float], label: str, warnings: list[str]) -> Optional[float]:
+    """*value* when it is a plausible price, else None with a warning."""
+    if value is None:
+        return None
+    if not math.isfinite(value) or value <= 0 or value > MAX_PRICE_USD_PER_M:
+        warnings.append(f"{label}: price {value} is outside (0, {MAX_PRICE_USD_PER_M:g}]; treated as missing")
+        return None
+    return value
 
 
 def _price(cell: str) -> Optional[float]:
@@ -106,6 +136,12 @@ def _price(cell: str) -> Optional[float]:
 def _usd(cell: str) -> Optional[float]:
     match = _USD_RE.match(cell)
     return float(match.group(1)) if match else None
+
+
+def _require_priced(rows: list, field: str, url: str, column: str) -> None:
+    """Raise when rows exist but none carries a usable *field*: the price format changed."""
+    if rows and all(row[field] is None for row in rows):
+        raise SourceShapeError(url, f"a parsable price in column '{column}' (no row has one)")
 
 
 def _context(cell: str) -> Optional[int]:
@@ -125,17 +161,25 @@ def parse_claude_models(text: str, url: str = CLAUDE_MODELS_URL) -> tuple[list[d
     section = _section(text, _CLAUDE_MODELS_HEADING, url)
     rows: list[dict] = []
     for cells in _table_rows(section, _CLAUDE_MODELS_HEADER, url):
-        if len(cells) < len(_CLAUDE_MODELS_HEADER):
+        if len(cells) < len(_CLAUDE_MODELS_HEADER) or _is_separator(cells):
             continue
+        text = cells[0].lower()
         link = _MODEL_LINK_RE.match(cells[0])
-        if not link or "limited availability" in cells[0].lower():
+        if "limited availability" in text or (not link and "retired" in text):
+            continue
+        if not link:
+            warnings.append(f"skipped a row with no model page link: {cells[0][:80]!r}")
             continue
         model_id = "claude-" + link.group(2)
+        problem = _id_problem(model_id)
+        if problem:
+            warnings.append(f"dropped {model_id[:80]!r}: {problem}")
+            continue
         entry = {
             "id": model_id,
             "display_name": _clean_name(link.group(1)),
-            "price_in": _price(cells[3]),
-            "price_out": _price(cells[4]),
+            "price_in": _sane_price(_price(cells[3]), f"{model_id} price_in", warnings),
+            "price_out": _sane_price(_price(cells[4]), f"{model_id} price_out", warnings),
             "context_length": _context(cells[1]),
         }
         for field in ("price_in", "price_out", "context_length"):
@@ -144,6 +188,8 @@ def parse_claude_models(text: str, url: str = CLAUDE_MODELS_URL) -> tuple[list[d
         rows.append(entry)
     if not rows:
         raise _no_rows(url, f"model rows under '{_CLAUDE_MODELS_HEADING}'")
+    _require_priced(rows, "price_in", url, "Base tokens: Input")
+    _require_priced(rows, "price_out", url, "Base tokens: Output")
     return rows, warnings
 
 
@@ -153,9 +199,12 @@ def parse_claude_status(text: str, url: str = CLAUDE_STATUS_URL) -> tuple[dict[s
     section = _section(text, _CLAUDE_STATUS_HEADING, url)
     states: dict[str, str] = {}
     for cells in _table_rows(section, _CLAUDE_STATUS_HEADER, url):
-        if len(cells) < 2:
+        if len(cells) < 2 or _is_separator(cells):
             continue
         model_id = _DATE_SUFFIX_RE.sub("", cells[0])
+        if not model_id:
+            warnings.append(f"skipped a row with no model name: {cells[1:3]!r}")
+            continue
         if cells[1] not in _STATES:
             warnings.append(f"{model_id}: unknown state {cells[1]!r} on the deprecations page")
             continue
@@ -171,8 +220,9 @@ def parse_codex_slugs(text: str, url: str = CODEX_MODELS_URL) -> tuple[list[str]
     section = "\n".join(_section(text, _CODEX_HEADING, url))
     slugs: list[str] = []
     for slug in _SLUG_RE.findall(section):
-        if not _ID_RE.fullmatch(slug):
-            warnings.append(f"{url}: dropped slug with invalid id {slug!r}")
+        problem = _id_problem(slug) or (None if slug.startswith("gpt-") else "does not start with 'gpt-'")
+        if problem:
+            warnings.append(f"dropped slug {slug[:80]!r}: {problem}")
             continue
         if slug not in slugs:
             slugs.append(slug)
@@ -183,20 +233,31 @@ def parse_codex_slugs(text: str, url: str = CODEX_MODELS_URL) -> tuple[list[str]
 
 def parse_openai_prices(
     text: str, url: str = OPENAI_PRICING_URL
-) -> dict[str, dict[str, Optional[float]]]:
+) -> tuple[dict[str, dict[str, Optional[float]]], list[str]]:
     """S4: Standard table only. Model name to ``{"price_in", "price_out"}`` (short context).
 
-    A price cell that does not parse is None; the caller warns when it joins by model.
+    A price cell that does not parse, or is not a plausible price, is None; the
+    caller warns when it joins by model.
     """
+    warnings: list[str] = []
     section = _section(text, _OPENAI_PRICING_HEADING, url)
     prices: dict[str, dict[str, Optional[float]]] = {}
     for cells in _table_rows(section, _OPENAI_PRICING_HEADER, url):
-        if len(cells) < 3:
+        if len(cells) < 3 or _is_separator(cells):
             continue
-        prices[cells[0]] = {"price_in": _usd(cells[1]), "price_out": _usd(cells[2])}
+        if not cells[0]:
+            warnings.append(f"skipped a price row with no model name: {cells[1:3]!r}")
+            continue
+        label = cells[0][:80]
+        prices[cells[0]] = {
+            "price_in": _sane_price(_usd(cells[1]), f"{label} price_in", warnings),
+            "price_out": _sane_price(_usd(cells[2]), f"{label} price_out", warnings),
+        }
     if not prices:
         raise _no_rows(url, f"model rows under '{_OPENAI_PRICING_HEADING}'")
-    return prices
+    _require_priced(list(prices.values()), "price_in", url, "Short context input")
+    _require_priced(list(prices.values()), "price_out", url, "Short context output")
+    return prices, warnings
 
 
 def claude_entries(models: list[dict], states: dict[str, str]) -> tuple[list[dict], list[str]]:
