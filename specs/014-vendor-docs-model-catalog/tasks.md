@@ -9,7 +9,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
 
 ## Phase A — Sources and catalog (T01–T03)
 
-- [ ] **T01 Vendor-doc parsers and fixtures** (Req 1, 2a, 2e)
+- [x] **T01 Vendor-doc parsers and fixtures** (Req 1, 2a, 2e)
 
   **Files**:
   - `agent_notes/registries/vendor_docs.py` (new);
@@ -28,7 +28,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
   - S3 yields 6 slugs. S4 reads only the Standard table: the Batch and Flex rows are not produced.
   - A page without its anchor, and a page yielding zero rows, each raise the source-shape error.
 
-- [ ] **T02 Refresh and freeze on the parsers; seed shape; remove OpenRouter** (Req 2, 3a–3b, 3c for `filter`)
+- [x] **T02 Refresh and freeze on the parsers; seed shape; remove OpenRouter** (Req 2, 3a–3b, 3c for `filter`)
 
   **Files**:
   - `agent_notes/commands/models.py` (`_OPENROUTER_URL` 55 and `_fetch_openrouter` 131-173 replaced; `_enrichment` 98-113 and `_rank` 116-128 removed; `refresh` 205-247 rewritten; `freeze` 250-268 unchanged);
@@ -52,7 +52,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
   - A stale cache (older `fetched_at` than the seed) is not used. Test covers the rule in `catalog_loader`.
   - `grep openrouter.ai agent_notes/commands/models.py` returns no hits.
 
-- [ ] **T03 Tier and recency ranking** (Req 4, 2e, 3c for `provisional_coding_index`)
+- [x] **T03 Tier and recency ranking** (Req 4, 2e, 3c for `provisional_coding_index`)
 
   **Files**:
   - `agent_notes/data/catalog/rules.yaml` (add `tiers`; remove `provisional_coding_index`, lines 56-78);
@@ -80,7 +80,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
 
 ## Phase B — Behaviour around the catalog (T04–T05)
 
-- [ ] **T04 Unknown-pin warning** (Req 5; after T02)
+- [x] **T04 Unknown-pin warning** (Req 5; after T02)
 
   **Files**:
   - `agent_notes/services/model_resolver.py` (pin branch, lines 200-203);
@@ -94,7 +94,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
   - A synthetic unknown pin produces the warning and the fallback model.
   - A valid pin produces no warning.
 
-- [ ] **T05 Cost fallback to catalog base rates** (Req 6, confirm with owner before starting)
+- [x] **T05 Cost fallback to catalog base rates** (Req 6, confirm with owner before starting)
 
   **Files**:
   - `agent_notes/cost/_pricing.py` (`get_price`, 37-50; `_ANTHROPIC_FALLBACK` at 30 and `_UNPRICED` at 34 removed or kept only for ids in neither source);
@@ -114,7 +114,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
 
 ## Phase C — Data and tests (T06–T07)
 
-- [ ] **T06 Live refresh, freeze and data cleanup** (Req 7, 3d, 3e, 4f)
+- [x] **T06 Live refresh, freeze and data cleanup** (Req 7, 3d, 3e, 4f)
 
   **Files**:
   - `agent_notes/data/catalog/seed.json` (written by `freeze`, not by hand);
@@ -134,7 +134,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
   - `test_pricing_cache_rates` passes (SC-007).
   - Pricing: `test_pricing_seed_divergence` passes for every model in the seed.
 
-- [ ] **T07 Test rewrite to invariants and synthetic fixtures** (Req 8; after T06)
+- [x] **T07 Test rewrite to invariants and synthetic fixtures** (Req 8; after T06)
 
   **Files**: the files listed in `plan.md` section 10.
 
@@ -152,7 +152,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
 
 ## Phase D — CI and closeout (T08–T09)
 
-- [ ] **T08 Workflow gate, PR body and refresh role table** (Req 9; after T02, T03)
+- [x] **T08 Workflow gate, PR body and refresh role table** (Req 9; after T02, T03)
 
   **Files**:
   - `.github/workflows/update-models.yml` (step name, line 26; gate, lines 31-47; PR body, lines 63-76; header comment, lines 33-35);
@@ -170,7 +170,7 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
   - A local run of the PR-body step against a fixture refresh contains the diff and the three role tables.
   - The workflow file is valid YAML.
 
-- [ ] **T09 Docs, PR #50 closeout and verification run** (Req 10; after T01–T08)
+- [x] **T09 Docs, PR #50 closeout and verification run** (Req 10; after T01–T08)
 
   **Files**:
   - `CHANGELOG.md` (Unreleased entry);
@@ -185,6 +185,24 @@ This is the ticket index for `spec.md`. The design is in `plan.md`.
   **Acceptance**:
   - Each SC is recorded with its result in this ticket's note.
   - PR #50 is closed, or the ticket records that it awaits the owner's go-ahead.
+
+## T09 result note (2026-12-02)
+
+Hardening added after batch 2: a `claude-*` class catch-all in `rules.yaml` (an unknown Claude family loads, stays untiered, and refresh warns); `test_effort_model_gating.py` no longer needs a live model id.
+
+| SC | Result |
+|---|---|
+| SC-001 live refresh | Pass. Fresh `XDG_CACHE_HOME`, non-dry refresh: 14 Claude and 6 Codex models, no warnings. `scripts/ci/catalog-gate.py` of the committed seed against the new cache exits 0 (no model, price or deprecation difference). The set differs from spec 7a only by `claude-sonnet-4-5` (Retired on 2026-11-30; no link on the models page). |
+| SC-002 suite | Pass. `uv run pytest tests/ -q` is green. |
+| SC-003 build | Pass. `agent-notes build` succeeds. |
+| SC-004 new model, no hand edit | Pass. `test_new_codex_slug_in_a_known_tier_resolves_with_no_rules_or_pricing_edit`, plus the unknown-Claude-family test. |
+| SC-005 page restructure | Pass. With `## All models` renamed: exit 1, prints the URL and `missing heading '## All models'`, and a pre-existing cache file is byte-identical afterwards. |
+| SC-006 role table | Pass. `models refresh` prints the before/after table for claude, codex and opencode; the live picks match 7e, with scout on `gpt-6-luna` (owner decision 7f). |
+| SC-007 deviations | Pass. `test_pricing_cache_rates` passes with entries for Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol. |
+| SC-008 gate | Pass. `tests/unit/scripts/test_catalog_gate.py` runs `scripts/ci/catalog-gate.py` on two fixture seeds: it ignores `fetched_at`, order, `display_name` and `context_length`, and reports a change to `price_in`, `price_out` or `deprecated` and an added or removed id. |
+| SC-009 no OpenRouter in the catalog path | Pass. 0 hits for `openrouter.ai`, `_OPENROUTER_URL`, `_fetch_openrouter` in `agent_notes/` and `.github/`. The remaining `openrouter` matches in `agent_notes/` are the key-reveal rule in `lead.md` and `global-claude.md`, and a provider-name example in `commands/config.py`. |
+| SC-010 score fields removed | Pass. 0 hits for `coding_index`, `intelligence_index`, `provisional_coding_index`, `UNRATED_BY_DECISION` in `agent_notes/` and `tests/`. |
+| SC-011 PR #50 | Awaits lead. |
 
 ## Dependencies
 

@@ -26,7 +26,7 @@ A **Role** is defined by these fields (stored in YAML):
   - Commands: `agent-notes set role specialist claude-sonnet-4`
   - state.json: `role_models: {specialist: "claude-sonnet-4"}`
 
-- **`budget`** — the field that actually drives automatic model selection (`agent_notes/services/model_resolver.py::select_model_for_role`). It is not a hint: it is compared directly against a model's `price_in` (USD per 1M input tokens, from the catalog). The resolver walks a widening ladder of the catalog frontier (rated models, `coding_index` is not null, sorted capability-descending) and returns the first one priced at or under `role.budget` that the target backend can serve. When the backend declares a `preferred_family` (e.g. `opencode`'s `claude`), that family is tried first over the *whole* catalog and wins outright whenever any eligible model of that family exists — another family is only reachable when the preferred one has none. Widening past the non-deprecated rungs is legal but never silent: landing on a deprecated model emits a warning on stderr naming the model and the role. `null` (or omitting the field) means unbounded: any rated model is eligible regardless of price.
+- **`budget`** — the field that actually drives automatic model selection (`agent_notes/services/model_resolver.py::select_model_for_role`). It is not a hint: it is compared directly against a model's `price_in` (USD per 1M input tokens, from the catalog). The resolver walks a widening ladder of the catalog frontier (models that have a `tier` and a known `price_in`, sorted by tier — 1 is best — then newest version first) and returns the first one priced at or under `role.budget` that the target backend can serve. When the backend declares a `preferred_family` (e.g. `opencode`'s `claude`), that family is tried first over the *whole* catalog and wins outright whenever any eligible model of that family exists — another family is only reachable when the preferred one has none. Widening past the non-deprecated rungs is legal but never silent: landing on a deprecated model emits a warning on stderr naming the model and the role. `null` (or omitting the field) means unbounded: any tiered, priced model is eligible, whatever its price. A model with a `null` price or no tier is never auto-selected, for any role.
 
   Shipped values (`agent_notes/data/roles/*.yaml`):
 
@@ -85,7 +85,7 @@ color: orange
 
 - **`budget: 2.0`** — When the user accepts recommended models (or leaves this role unpinned), the wizard and the build both call `select_model_for_role`, which:
   - Filters models to those compatible with each CLI's `accepted_providers`
-  - Walks the catalog frontier (rated, capability-descending)
+  - Walks the catalog frontier (tier, then newest version; models without a tier or a price are skipped)
   - Checks the box for the first model with `price_in <= 2.0`
   - User can uncheck and select a different (possibly pricier) model — `budget` only sets the default checkbox.
 
@@ -280,7 +280,7 @@ Worker (Implements code, writes tests, does focused analysis...):
   ...
 ```
 
-Notice `specialist` defaults to `claude-sonnet-5`, not a pricier Opus lineage: the default is whatever `select_model_for_role` returns for `budget: 2.0` — the first rated, backend-servable model in capability-descending order priced at or under $2.00/M input tokens. A user can still check a different box; `budget` only sets the default checkbox.
+Notice `specialist` defaults to `claude-sonnet-5`, not a pricier Opus lineage: the default is whatever `select_model_for_role` returns for `budget: 2.0` — the first tiered, priced, backend-servable model in tier-then-newest-version order priced at or under $2.00/M input tokens. A user can still check a different box; `budget` only sets the default checkbox.
 
 ---
 
@@ -321,11 +321,11 @@ Notice `specialist` defaults to `claude-sonnet-5`, not a pricier Opus lineage: t
 
 ### Pitfall 2: `budget` excludes every model
 
-**Problem:** You set `budget: 0.5` but no rated model in the catalog is priced at or under $0.50/M input tokens for any backend the role needs.
+**Problem:** You set `budget: 0.5` but no tiered model in the catalog is priced at or under $0.50/M input tokens for any backend the role needs.
 
 **Symptom:** `select_model_for_role` returns `(None, None)`; `ModelResolver.resolve()` raises `ValueError: Agent '<agent>' has role='<role>' but no model could be resolved...` at build/install time — not a silent no-op.
 
-**Solution:** Check `agent-notes list models` for `price_in` values and pick a budget at least one rated model clears, or set `budget: null` for unbounded.
+**Solution:** Check `agent-notes list models` for `price_in` values and pick a budget at least one tiered, priced model clears, or set `budget: null` for unbounded.
 
 ### Pitfall 3: Circular or conflicting role assignments
 
@@ -369,7 +369,7 @@ budget, color, typical_effort, order
 
 - [ ] Created `agent_notes/data/roles/specialist.yaml`
 - [ ] All required fields present: `name`, `label`, `description`
-- [ ] `budget` set to a value at least one rated model in the catalog clears (or `null` for unbounded)
+- [ ] `budget` set to a value at least one tiered, priced model in the catalog clears (or `null` for unbounded)
 - [ ] `name` is lowercase, no spaces
 - [ ] Assigned at least one agent to the role in `agents.yaml` (via `role: specialist`)
 - [ ] Ran `agent-notes list roles` and saw the new role

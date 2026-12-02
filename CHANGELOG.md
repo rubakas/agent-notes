@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **The model catalog comes from the vendor documentation pages, not OpenRouter.** `agent-notes models refresh` reads the Claude models and deprecations pages and the Codex models and OpenAI pricing pages (no key needed). Scope is Claude (`anthropic`) and Codex (`openai`): every non-retired, non-limited-availability Claude model and the "Recommended models" under Codex. OpenAI models that Codex does not offer left the catalog (`gpt-5` through `gpt-5.6`, `gpt-6-sol`). If a page loses its heading or table, refresh prints the URL and the missing anchor, exits 1 and writes nothing; it no longer carries over a provider that returned no rows. Seed entries now hold `id`, `display_name`, `price_in`, `price_out`, `context_length` and `deprecated`.
+
+- **Models are ranked by tier, then by newest version, instead of a benchmark score.** The `tiers` rules in `rules.yaml` rank fable > opus > sonnet > haiku and astra > sol > terra > luna. A model with no tier or no price is never picked automatically for any role, and `models refresh` warns about a model that matches no tier rule. `list models` and `config role-model` show `tier` and `version` columns instead of the score columns. `provisional_coding_index` and the `filter` rules are gone.
+
+- **`models refresh` prints the role each backend resolves to, before and after.** The `--provider` flag is removed. The weekly update workflow now opens a PR when a model is added or removed or its price or deprecation flag changes, and puts the diff and that role table in the PR body.
+
+- **Scout's budget is $0.50 per 1M input tokens (was $1.00)**, so Codex scout resolves to `gpt-6-luna`.
+
+### Added
+
+- **A pin naming a model that is not in the catalog now warns.** The build falls back as before and prints the role, the pinned id and the model it used instead.
+
+- **Cost reports bill models without a `pricing.yaml` row at the catalog's base rates**, with standard cache multiples (Claude: read 0.1x, writes 1.25x and 2x; OpenAI: read 0.1x, no write charge), and warn. Ids in neither place keep the earlier fallbacks.
+
+- **A Claude model of an unknown family loads** instead of failing the build; it has no tier, so it is never picked automatically.
+
 ### Fixed
 
 - **`doctor` and `doctor --fix` work again.** Both crashed with an `ImportError` in the stale-file check (the installer module had moved), so no check ever ran. A test now verifies that every `from X import name` in the package resolves.
