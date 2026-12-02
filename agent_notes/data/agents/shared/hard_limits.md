@@ -23,3 +23,4 @@ Exception: trivial requests (factual questions, conversational replies, single-l
 - At the end, lead with the outcome.
 - Plans: structured bullet lists with file paths. No prose paragraphs.
 - Agent briefings: context + task + acceptance criteria.
+- When the user turns on the `i-have-adhd` skill (`/i-have-adhd`), shape every user-facing response by it for the rest of the session. Where it conflicts with a rule in this prompt, this prompt wins.

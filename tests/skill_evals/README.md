@@ -6,7 +6,7 @@ live runner (a spike).
 
 | File | Purpose |
 |------|---------|
-| `prompts.yaml` | 140 entries: `skill`, `category`, `prompt`, `expected_behaviour` |
+| `prompts.yaml` | 149 entries: `skill`, `category`, `prompt`, `expected_behaviour` |
 | `test_evals.py` | Schema test. Runs in the normal suite, calls no model |
 | `runner.py` | Spike. Runs ONE prompt through `claude -p`. Not collected by pytest |
 | `test_runner_parse.py` | Unit tests for the runner's stream parser, using canned stream-json |
@@ -31,8 +31,8 @@ fewer than 100 entries.
 
 ### User-only skills
 
-Twelve skills set `disable-model-invocation: true`: grill-me, grill-with-docs, handoff,
-improve-codebase-architecture, migrate-memory, rsi, security-audit, setup-agent-tracker,
+Thirteen skills set `disable-model-invocation: true`: grill-me, grill-with-docs, handoff,
+i-have-adhd, improve-codebase-architecture, migrate-memory, rsi, security-audit, setup-agent-tracker,
 to-spec, to-tickets, triage, wayfinder. The model cannot auto-trigger them. For these:
 
 - `should_trigger` prompts are slash invocations (`/to-tickets specs/012/spec.md`);
