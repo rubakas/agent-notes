@@ -14,8 +14,8 @@ from typing import Optional
 from ...services.tui.screen import DIM, YELLOW, pad
 from ...services.tui.widgets import PickItem, ReviewForm, Row, cycle_text
 
-PICKER_HEADER = f"{'':<24}    {'int':>5}  {'coding':>6}  {'$/M in':>8}"
-PICKER_LEGEND = "★ recommended   * provisional"
+PICKER_HEADER = f"{'':<24}    {'tier':>4}  {'version':>7}  {'$/M in':>8}"
+PICKER_LEGEND = "★ recommended"
 
 
 class Catalog:
@@ -58,7 +58,7 @@ def budget_text(role) -> str:
 
 
 def starred_model(catalog, backend, role):
-    """The resolver's own pick (★), or None when no rated model fits the budget."""
+    """The resolver's own pick (★), or None when no tiered, priced model fits the budget."""
     from ...services.model_resolver import select_model_for_role
     # It warns on stderr when it widens to a deprecated model; that warning
     # must not land on a full-screen view.

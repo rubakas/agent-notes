@@ -22,7 +22,7 @@ def _default_model_for_role(role, compatible, backend):
 
     Delegates to the resolver's selection so the wizard's pre-selection and a
     live build always agree. Falls back to the first compatible model when
-    nothing is rated and within budget, since the wizard must offer some default.
+    nothing has a tier, a price and fits the budget, since the wizard must offer some default.
     """
     from ...services.model_resolver import select_model_for_role
 

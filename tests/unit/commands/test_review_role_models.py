@@ -14,12 +14,13 @@ from agent_notes.registries.cli_registry import load_registry
 from agent_notes.registries.role_registry import load_role_registry
 from agent_notes.services.model_resolver import select_model_for_role
 from agent_notes.services.tui.keys import DOWN, ENTER, ESCAPE, RIGHT
+from tests.unit import synthetic_catalog as syn
 from tests.unit.tui.fakes import tui_session
 
 
 @pytest.fixture(scope="module")
 def catalog():
-    return Catalog()
+    return Catalog(syn.registry())
 
 
 def _backend(name):
@@ -48,7 +49,8 @@ def test_star_is_the_resolver_pick_for_every_backend_and_role(catalog):
     checked = 0
     for backend in _agent_backends(catalog):
         for role in roles_for(backend):
-            expected, _ = select_model_for_role(compatible_models_for(backend), role, backend)
+            expected, _ = select_model_for_role(
+                compatible_models_for(backend, catalog.registry), role, backend)
             star = starred_model(catalog, backend, role)
             assert (star and star.id) == (expected and expected.id), f"{backend.name}/{role.name}"
             checked += 1
@@ -82,20 +84,19 @@ def test_codex_offers_only_the_efforts_the_cli_accepts(catalog):
 
 
 def test_claude_offers_the_full_anthropic_vocabulary(catalog):
-    assert effort_options(_backend("claude"), catalog.get("claude-opus-5-5")) == [
+    assert effort_options(_backend("claude"), catalog.get(syn.OPUS)) == [
         "low", "medium", "high", "xhigh", "max"]
 
 
 def test_a_model_without_effort_support_or_an_unknown_model_offers_none(catalog):
     claude = _backend("claude")
-    assert effort_options(claude, catalog.get("claude-haiku-4-5")) == []
+    assert effort_options(claude, catalog.get(syn.HAIKU_NO_EFFORT)) == []
     assert effort_options(claude, catalog.get("claude-not-a-model")) == []
 
 
 def test_recommended_choices_are_the_shipped_defaults(catalog):
     models, efforts = recommended_choices(catalog, _backend("claude"))
-    assert models == {"reasoner": "claude-opus-5-5", "worker": "claude-sonnet-5-5",
-                      "scout": "claude-haiku-5-5"}
+    assert models == {"reasoner": syn.OPUS, "worker": syn.SONNET, "scout": syn.HAIKU}
     assert efforts == {"reasoner": "high", "worker": "medium", "scout": "low"}
 
 
@@ -103,39 +104,39 @@ def test_the_model_list_is_the_config_role_model_list_in_order(catalog):
     claude = _backend("claude")
     for role in roles_for(claude):
         assert [i.value for i in model_items(catalog, claude, role)] == [
-            m.id for m in compatible_models_for(claude)]
+            m.id for m in compatible_models_for(claude, catalog.registry)]
 
 
 def test_the_model_list_marks_star_budget_and_deprecation(catalog):
     items = {i.value: i for i in model_items(catalog, _backend("claude"), _role("reasoner"))}
-    assert "★" in items["claude-opus-5-5"].text
-    assert "★" not in items["claude-opus-5"].text
-    assert items["claude-fable-5-1"].tag == "over budget"
-    assert items["claude-sonnet-4-5"].tag.startswith("deprecated") and items["claude-sonnet-4-5"].dim
+    assert "★" in items[syn.OPUS].text
+    assert "★" not in items[syn.OPUS_OLD].text
+    assert items[syn.FABLE].tag == "over budget"
+    assert items[syn.SONNET_DEPRECATED].tag.startswith("deprecated") and items[syn.SONNET_DEPRECATED].dim
 
 
 def test_set_model_clears_effort_for_a_model_without_effort_support(catalog):
-    models, efforts = {"worker": "claude-sonnet-5-5"}, {"worker": "medium"}
-    set_model(catalog, _backend("claude"), _role("worker"), "claude-haiku-4-5", models, efforts)
-    assert models == {"worker": "claude-haiku-4-5"} and efforts == {}
+    models, efforts = {"worker": syn.SONNET}, {"worker": "medium"}
+    set_model(catalog, _backend("claude"), _role("worker"), syn.HAIKU_NO_EFFORT, models, efforts)
+    assert models == {"worker": syn.HAIKU_NO_EFFORT} and efforts == {}
 
 
 def test_set_model_keeps_an_effort_the_new_model_allows(catalog):
-    models, efforts = {"worker": "claude-sonnet-5-5"}, {"worker": "medium"}
-    set_model(catalog, _backend("claude"), _role("worker"), "claude-opus-5", models, efforts)
+    models, efforts = {"worker": syn.SONNET}, {"worker": "medium"}
+    set_model(catalog, _backend("claude"), _role("worker"), syn.OPUS_OLD, models, efforts)
     assert efforts == {"worker": "medium"}
 
 
 def test_set_model_resets_an_effort_the_new_model_rejects(catalog):
     claude = _backend("claude")
-    models, efforts = {"worker": "claude-sonnet-5-5"}, {"worker": "minimal"}
-    set_model(catalog, claude, _role("worker"), "claude-opus-5", models, efforts)
+    models, efforts = {"worker": syn.SONNET}, {"worker": "minimal"}
+    set_model(catalog, claude, _role("worker"), syn.OPUS_OLD, models, efforts)
     assert efforts == {"worker": "medium"}  # worker's typical effort
 
 
-def _model(model_id, coding, deprecated=False):
+def _model(model_id, deprecated=False):
     return Model(id=model_id, label=model_id, family="claude", model_class="opus",
-                 aliases={"anthropic": model_id}, coding_index=coding, price_in=1.0,
+                 aliases={"anthropic": model_id}, tier=2, price_in=1.0,
                  deprecated=deprecated)
 
 
@@ -143,7 +144,7 @@ def test_initial_pick_prefers_a_current_model_over_a_better_deprecated_one():
     from agent_notes.commands.wizard import _default_model_for_role
     role = Role(name="reasoner", label="Reasoner", description="", budget=5.0)
     picked = _default_model_for_role(
-        role, [_model("claude-opus-9", 90.0, deprecated=True), _model("claude-opus-8", 80.0)],
+        role, [_model("claude-opus-9", deprecated=True), _model("claude-opus-8")],
         _backend("claude"))
     assert picked.id == "claude-opus-8"
 
@@ -152,8 +153,8 @@ def test_initial_pick_falls_back_to_the_best_deprecated_model():
     from agent_notes.commands.wizard import _default_model_for_role
     role = Role(name="reasoner", label="Reasoner", description="", budget=5.0)
     picked = _default_model_for_role(
-        role, [_model("claude-opus-9", 90.0, deprecated=True),
-               _model("claude-opus-8", 80.0, deprecated=True)], _backend("claude"))
+        role, [_model("claude-opus-9", deprecated=True),
+               _model("claude-opus-8", deprecated=True)], _backend("claude"))
     assert picked.id == "claude-opus-9"
 
 
@@ -161,11 +162,11 @@ def test_role_table_cycles_effort_resets_and_changes_model(catalog):
     claude = _backend("claude")
     models, efforts = recommended_choices(catalog, claude)
     values = [i.value for i in model_items(catalog, claude, _role("worker"))]
-    to_haiku = values.index("claude-haiku-4-5") - values.index("claude-sonnet-5-5")
+    to_haiku = values.index(syn.HAIKU_NO_EFFORT) - values.index(syn.SONNET)
     ui = tui_session(RIGHT, "r", RIGHT, DOWN, ENTER, *[DOWN] * to_haiku, ENTER, ESCAPE)
     edit_models(ui, catalog, claude, models, efforts)
     assert efforts["reasoner"] == "xhigh"
-    assert models["worker"] == "claude-haiku-4-5" and "worker" not in efforts
+    assert models["worker"] == syn.HAIKU_NO_EFFORT and "worker" not in efforts
     assert any("Worker · Claude Code · budget $2/M in" in "\n".join(f) for f in ui.term.frames)
 
 
@@ -179,6 +180,6 @@ def test_role_lines_align_their_model_column_for_every_role():
 
 def test_r_with_no_role_rows_does_nothing(catalog):
     # Claude Code hides the orchestrator, so an orchestrator-only pin set has no rows.
-    models, efforts = {"orchestrator": "claude-opus-4-6"}, {}
+    models, efforts = {"orchestrator": "claude-test-opus-1-0"}, {}
     edit_models(tui_session("r", ESCAPE), catalog, _backend("claude"), models, efforts)
-    assert models == {"orchestrator": "claude-opus-4-6"} and efforts == {}
+    assert models == {"orchestrator": "claude-test-opus-1-0"} and efforts == {}

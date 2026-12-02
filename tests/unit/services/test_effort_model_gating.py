@@ -105,9 +105,31 @@ class TestEffortSupportGatesEmission:
         )
 
 
-class TestShippedCatalogMarksHaikuUnsupported:
+class TestShippedRulesMarkHaikuUnsupported:
     def test_claude_haiku_4_5_declares_no_effort_support(self):
-        from agent_notes.registries.model_registry import load_model_registry
+        """Read from rules.yaml, so retiring the model from the catalog cannot break it."""
+        from agent_notes.registries.catalog_loader import CATALOG_DIR, _load_yaml
 
-        model = load_model_registry().get("claude-haiku-4-5")
-        assert model.capabilities.get("effort_support") is False
+        overrides = _load_yaml(CATALOG_DIR / "rules.yaml")["capabilities"]["overrides"]
+        assert overrides["claude-haiku-4-5"]["effort_support"] is False
+
+    def test_a_catalog_model_with_that_override_inherits_it(self, tmp_path):
+        """Runs against a synthetic catalog holding the id, whatever the shipped seed lists."""
+        import json
+        import shutil
+        from agent_notes.registries.catalog_loader import CATALOG_DIR
+        from agent_notes.registries.catalog_loader import load_catalog
+        from agent_notes.registries.model_registry import ModelRegistry
+
+        shutil.copy(CATALOG_DIR / "rules.yaml", tmp_path / "rules.yaml")
+        (tmp_path / "seed.json").write_text(json.dumps({
+            "schema": 2, "fetched_at": "2026-01-01T00:00:00Z",
+            "providers": {"anthropic": [{
+                "id": "claude-haiku-4-5", "display_name": "Claude Haiku 4.5",
+                "price_in": 1.0, "price_out": 5.0, "context_length": 200000, "deprecated": False,
+            }]},
+        }))
+        registry = ModelRegistry(load_catalog(catalog_dir=tmp_path))
+
+        assert "claude-haiku-4-5" in registry.ids()
+        assert registry.get("claude-haiku-4-5").capabilities.get("effort_support") is False

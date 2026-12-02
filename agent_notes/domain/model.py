@@ -1,6 +1,7 @@
 """Model dataclass — pure data model for model descriptors."""
 
 from __future__ import annotations
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -14,25 +15,19 @@ class Model:
     aliases: dict[str, str]          # {"anthropic": "claude-opus-4-7", ...}
     capabilities: dict[str, bool] = field(default_factory=dict)
     deprecated: bool = False
-    rank: int = 0                    # 1-based, frontier->lowest within its provider
-    coding_index: Optional[float] = None
-    intelligence_index: Optional[float] = None
+    tier: Optional[int] = None       # 1 = best; None when no rules.yaml `tiers` rule matches
     price_in: Optional[float] = None   # USD per 1M input tokens
     price_out: Optional[float] = None  # USD per 1M output tokens
     context_length: Optional[int] = None
-    created_at: Optional[str] = None
-    # Hand-curated stand-in from rules.yaml for a model upstream has not rated
-    # yet. Kept apart from coding_index, which stays the benchmark value only.
-    provisional_coding_index: Optional[float] = None
 
     @property
-    def rank_score(self) -> Optional[float]:
-        """The score ranking and selection use: the benchmark when upstream has
-        one, else the provisional stand-in. A real score retires the stand-in
-        with no rules.yaml edit."""
-        if self.coding_index is not None:
-            return self.coding_index
-        return self.provisional_coding_index
+    def version(self) -> tuple[int, ...]:
+        """The integers in the id, in order: ``claude-opus-5-5`` -> ``(5, 5)``.
+
+        Tuple comparison makes ``(5,) < (5, 1)``, so a longer tuple with the
+        same prefix is newer.
+        """
+        return tuple(int(n) for n in re.findall(r"\d+", self.id))
 
     def has_alias_for(self, provider: str) -> bool:
         return provider in self.aliases

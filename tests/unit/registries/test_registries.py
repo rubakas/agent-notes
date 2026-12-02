@@ -39,7 +39,7 @@ def test_newest_model_per_class_is_not_deprecated():
         by_class.setdefault(model.model_class, []).append(model)
 
     for cls, models in by_class.items():
-        newest = sorted(models, key=lambda m: (m.created_at or "", _natural_key(m.id)))[-1]
+        newest = sorted(models, key=lambda m: (m.version, _natural_key(m.id)))[-1]
         assert not newest.deprecated, (
             f"Newest model in class '{cls}' ({newest.id}) is deprecated — "
             f"the catalog must have at least one non-deprecated option per class"
@@ -48,9 +48,9 @@ def test_newest_model_per_class_is_not_deprecated():
 
 def test_every_role_resolves_on_every_backend_with_compatible_models():
     """Selection is budget-driven, so the invariant that can actually break is:
-    every role finds a rated, in-budget, servable model on every backend that has
-    any compatible model at all. A too-tight budget or an all-unrated catalog
-    slice would leave a role unresolvable at build time."""
+    every role finds a tiered, priced, in-budget, servable model on every backend
+    that has any compatible model at all. A too-tight budget or a catalog slice
+    with no tier would leave a role unresolvable at build time."""
     from agent_notes.registries.cli_registry import load_registry
     from agent_notes.services.model_resolver import select_model_for_role
 
@@ -72,8 +72,8 @@ def test_every_role_resolves_on_every_backend_with_compatible_models():
                 f"Role '{role.name}' resolves to no model on backend "
                 f"'{backend.name}' (budget={role.budget})"
             )
-            assert matched.rank_score is not None, (
-                f"Role '{role.name}' on '{backend.name}' resolved to unrated "
+            assert matched.tier is not None, (
+                f"Role '{role.name}' on '{backend.name}' resolved to untiered "
                 f"model '{matched.id}'"
             )
             if role.budget is not None:
@@ -154,7 +154,7 @@ def test_role_registry_loads_budget():
     assert registry.get("orchestrator").budget is None
     assert registry.get("reasoner").budget == 5.0
     assert registry.get("worker").budget == 2.0
-    assert registry.get("scout").budget == 1.0
+    assert registry.get("scout").budget == 0.5
 
 
 def test_role_budget_defaults_to_unbounded_when_missing(tmp_path):

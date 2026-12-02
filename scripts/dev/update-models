@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Refresh the model catalog from OpenRouter (keyless) and freeze it into
+# Refresh the model catalog from the vendor documentation pages (keyless) and freeze it into
 # agent_notes/data/catalog/seed.json. Runs the CLI from the WORKING-TREE
 # source (uv run / .venv), never the pipx binary, so `freeze` writes THIS repo.
 #
 # Usage:
 #   scripts/dev/update-models                  # refresh + freeze
 #   scripts/dev/update-models --dry-run        # preview only, writes nothing
-#   scripts/dev/update-models --provider openai
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -22,7 +21,7 @@ else
   exit 1
 fi
 
-echo "==> Refreshing model catalog from OpenRouter (no credentials needed)"
+echo "==> Refreshing model catalog from vendor docs (no credentials needed)"
 PY_MOD agent_notes models refresh "$@"
 
 for arg in "$@"; do

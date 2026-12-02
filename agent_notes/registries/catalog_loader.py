@@ -19,6 +19,11 @@ CATALOG_DIR = DATA_DIR / "catalog"
 USER_OVERRIDES_PATH = Path.home() / ".config" / "agent-notes" / "models.yaml"
 
 
+# Shape of what `models refresh` writes and `models freeze` copies. A cache written
+# by an older refresh has other fields (scores, ranks) and must not be loaded.
+SCHEMA_VERSION = 2
+
+
 def _get_cache_path() -> Path:
     xdg = os.environ.get("XDG_CACHE_HOME", "")
     base = Path(xdg) if xdg else Path.home() / ".cache"
@@ -48,7 +53,13 @@ def _load_seed(seed_path: Path, use_cache: bool) -> dict:
                     stacklevel=4,
                 )
             else:
-                if (cache.get("fetched_at") or "") >= (seed.get("fetched_at") or ""):
+                if cache.get("schema") != SCHEMA_VERSION:
+                    warnings.warn(
+                        f"Model cache at {cache_path} has an old format; ignoring it and "
+                        "using bundled seed.json (run `agent-notes models refresh`)",
+                        stacklevel=4,
+                    )
+                elif (cache.get("fetched_at") or "") >= (seed.get("fetched_at") or ""):
                     return cache
     return seed
 
@@ -69,6 +80,14 @@ def _apply_class(model_id: str, classes: list[dict]) -> str:
         if _match(rule["match"], model_id):
             return rule["class"]
     raise ValueError(f"No class rule matched '{model_id}'")
+
+
+def _apply_tier(model_id: str, tiers: list[dict]) -> Optional[int]:
+    """First matching tier rule wins; None when no rule matches."""
+    for rule in tiers:
+        if _match(rule["match"], model_id):
+            return rule["tier"]
+    return None
 
 
 def _apply_capabilities(model_id: str, capabilities: dict) -> dict[str, bool]:
@@ -123,8 +142,8 @@ def _merge_rules(base: dict, overrides: dict) -> dict:
     """Merge user-override rules onto base rules. User entries have higher priority."""
     merged: dict = dict(base)
 
-    # families / classes: user rules are prepended (checked first)
-    for key in ("families", "classes"):
+    # families / classes / tiers: user rules are prepended (checked first)
+    for key in ("families", "classes", "tiers"):
         if key in overrides:
             merged[key] = list(overrides[key]) + list(base.get(key, []))
 
@@ -169,43 +188,16 @@ def _merge_rules(base: dict, overrides: dict) -> dict:
     return merged
 
 
-def load_catalog(
-    catalog_dir: Optional[Path] = None,
-    overrides_path: Optional[Path] = None,
-) -> list[Model]:
-    """Load seed.json + rules.yaml + optional user overrides and return Model list.
-
-    When *catalog_dir* is None (the default), the XDG cache at
-    ``~/.cache/agent-notes/catalog.json`` is preferred over the bundled seed.json
-    unless its ``fetched_at`` is older than the seed's (see :func:`_load_seed`).
-    A corrupt or unparseable cache falls back to seed.json with a warning.
-    When *catalog_dir* is explicitly supplied, the cache is bypassed and the
-    given directory's seed.json is used directly (useful for tests).
-    """
-    use_cache = catalog_dir is None
-    if catalog_dir is None:
-        catalog_dir = CATALOG_DIR
-
-    seed_path = catalog_dir / "seed.json"
-    seed = _load_seed(seed_path, use_cache=use_cache)
-
-    rules_path = catalog_dir / "rules.yaml"
-    rules = _load_yaml(rules_path)
-
-    # Apply user overrides if present
-    _overrides_path = USER_OVERRIDES_PATH if overrides_path is None else overrides_path
-    if _overrides_path.exists():
-        user_rules = _load_yaml(_overrides_path)
-        rules = _merge_rules(rules, user_rules)
-
+def models_from_seed(seed: dict, rules: dict) -> list[Model]:
+    """Build Model objects from seed data and merged rules."""
     families = rules.get("families", [])
     classes = rules.get("classes", [])
+    tiers = rules.get("tiers", [])
     alias_transforms = rules.get("alias_transforms", {})
     alias_overrides = rules.get("alias_overrides", {})
     deprecated_ids: set[str] = set(rules.get("deprecated", []))
     capabilities = rules.get("capabilities", {})
     price_overrides = rules.get("price_overrides", {}) or {}
-    provisional_coding_index = rules.get("provisional_coding_index", {}) or {}
 
     models: list[Model] = []
 
@@ -247,15 +239,43 @@ def load_catalog(
                 model_class=model_class,
                 aliases=aliases,
                 capabilities=caps,
-                deprecated=model_id in deprecated_ids,
-                rank=int(entry.get("rank", 0)),
-                coding_index=entry.get("coding_index"),
-                intelligence_index=entry.get("intelligence_index"),
+                deprecated=model_id in deprecated_ids or bool(entry.get("deprecated")),
+                tier=_apply_tier(model_id, tiers),
                 price_in=price_in,
                 price_out=price_out,
                 context_length=entry.get("context_length"),
-                created_at=entry.get("created_at"),
-                provisional_coding_index=provisional_coding_index.get(model_id),
             ))
 
     return models
+
+
+def load_catalog(
+    catalog_dir: Optional[Path] = None,
+    overrides_path: Optional[Path] = None,
+) -> list[Model]:
+    """Load seed.json + rules.yaml + optional user overrides and return Model list.
+
+    When *catalog_dir* is None (the default), the XDG cache at
+    ``~/.cache/agent-notes/catalog.json`` is preferred over the bundled seed.json
+    unless its ``fetched_at`` is older than the seed's (see :func:`_load_seed`).
+    A corrupt or unparseable cache falls back to seed.json with a warning.
+    When *catalog_dir* is explicitly supplied, the cache is bypassed and the
+    given directory's seed.json is used directly (useful for tests).
+    """
+    use_cache = catalog_dir is None
+    if catalog_dir is None:
+        catalog_dir = CATALOG_DIR
+
+    seed_path = catalog_dir / "seed.json"
+    seed = _load_seed(seed_path, use_cache=use_cache)
+
+    rules_path = catalog_dir / "rules.yaml"
+    rules = _load_yaml(rules_path)
+
+    # Apply user overrides if present
+    _overrides_path = USER_OVERRIDES_PATH if overrides_path is None else overrides_path
+    if _overrides_path.exists():
+        user_rules = _load_yaml(_overrides_path)
+        rules = _merge_rules(rules, user_rules)
+
+    return models_from_seed(seed, rules)

@@ -1,9 +1,7 @@
 """Output-order coverage for `agent-notes list`.
 
-`list models` prints one section per provider, each in that provider's own rank
-order — `rank` is per-provider data, so a single flat list would make the numbers
-read as one sequence they are not. Nothing asserted this before, so a change of
-ordering was silent.
+`list models` prints one section per provider, each in registry order: tier, then
+newest version. Nothing asserted this before, so a change of ordering was silent.
 """
 
 import re
@@ -19,7 +17,6 @@ def _provider_of(model):
 
 def _sections(out: str) -> dict:
     """{provider: [model ids, in printed order]} parsed from the printed table."""
-    known = {m.id for m in load_model_registry().all()}
     sections: dict = {}
     current = None
     for line in out.splitlines():
@@ -28,8 +25,8 @@ def _sections(out: str) -> dict:
             current = header.group(1)
             sections[current] = []
             continue
-        row = re.match(r"\s+\d+\s+(\S+)", line)
-        if row and current is not None and row.group(1) in known:
+        row = re.match(r"\s+(\S+)", line)
+        if row and current is not None and row.group(1) != "model":
             sections[current].append(row.group(1))
     return sections
 
@@ -47,26 +44,35 @@ class TestListModels:
         for provider, ids in expected.items():
             assert set(sections[provider]) == ids, f"{provider} section lists foreign models"
 
-    def test_each_provider_prints_in_its_own_rank_order(self, capsys):
+    def test_each_provider_prints_in_registry_order(self, capsys):
         list_models()
         sections = _sections(capsys.readouterr().out)
 
-        by_id = {m.id: m for m in load_model_registry().all()}
         for provider, printed in sections.items():
-            ranks = [by_id[mid].rank for mid in printed]
-            assert ranks == sorted(ranks), f"{provider} is not in rank order"
-            # A flat id sort would satisfy "sorted" only by accident — pin the
-            # exact sequence so reverting to `sorted(models, key=id)` fails here.
-            assert printed != sorted(printed), (
-                f"{provider} is in id order, not rank order"
-            )
+            registry_order = [m.id for m in load_model_registry().all()
+                              if _provider_of(m) == provider]
+            assert printed == registry_order, f"{provider} is not in registry order"
 
-    def test_anthropic_rank_order_is_frontier_first(self, capsys):
+    def test_tier_then_newest_version_order(self, capsys, monkeypatch):
+        from agent_notes.domain.model import Model
+        from agent_notes.registries import model_registry as mr
+
+        def model(model_id, tier):
+            return Model(id=model_id, label=model_id, family="claude", model_class="opus",
+                         aliases={"anthropic": model_id}, tier=tier, price_in=1.0)
+
+        patched = mr.ModelRegistry([
+            model("claude-test-1-0", 3), model("claude-test-2-0", 2), model("claude-test-2-1", 2),
+            model("claude-test-9-0", None), model("claude-test-1-5", 3),
+        ])
+        monkeypatch.setattr(mr, "load_model_registry", lambda: patched)
+
         list_models()
         sections = _sections(capsys.readouterr().out)
 
-        assert sections["anthropic"][:4] == [
-            "claude-fable-5-1", "claude-opus-5", "claude-fable-5", "claude-opus-4-8",
+        assert sections["anthropic"] == [
+            "claude-test-2-1", "claude-test-2-0", "claude-test-1-5", "claude-test-1-0",
+            "claude-test-9-0",
         ]
 
     def test_providers_print_in_name_order(self, capsys):
@@ -81,70 +87,44 @@ class TestListModels:
 
         assert sorted(printed) == sorted(m.id for m in load_model_registry().all())
 
-    def test_columns_are_rank_id_intelligence_coding_price(self, capsys):
+    def test_columns_are_id_tier_version_price(self, capsys):
         list_models()
         out = capsys.readouterr().out
 
-        header = next(line for line in out.splitlines() if "rank" in line)
+        header = next(line for line in out.splitlines() if "tier" in line)
         columns = [c.strip() for c in re.split(r"\s{2,}", header.strip())]
-        assert columns == ["rank", "model", "int", "coding", "$/M in"]
+        assert columns == ["model", "tier", "version", "$/M in"]
+        assert "coding" not in out and "int " not in out
 
     def test_missing_metrics_render_an_em_dash(self, capsys, monkeypatch):
-        from dataclasses import replace
+        from agent_notes.domain.model import Model
         from agent_notes.registries import model_registry as mr
 
-        # Synthetic models, so the assertion holds whatever the live catalog
-        # carries: a refresh can legitimately fill every gap in.
-        real = mr.load_model_registry().all()
-        template = real[0]
-        no_score = replace(template, id="synthetic-no-score", coding_index=None,
-                           intelligence_index=None, provisional_coding_index=None)
-        no_intelligence = replace(template, id="synthetic-no-intelligence", coding_index=50.0,
-                                  intelligence_index=None, provisional_coding_index=None)
-        patched = mr.ModelRegistry(real + [no_score, no_intelligence])
+        bare = Model(id="synthetic-bare", label="bare", family="claude", model_class="opus",
+                     aliases={"anthropic": "synthetic-bare"})
+        patched = mr.ModelRegistry([bare])
         monkeypatch.setattr(mr, "load_model_registry", lambda: patched)
-        # No score at all — a provisional stand-in prints `78.1*`, not a dash.
-        assert no_score.rank_score is None
 
         list_models()
         out = capsys.readouterr().out
 
-        for model in (no_score, no_intelligence):
-            row = next(line for line in out.splitlines()
-                       if re.match(rf"\s+\d+\s+{re.escape(model.id)}\s", line))
-            assert "—" in row
-            assert "0.0" not in row.split()[2:4]
+        row = next(line for line in out.splitlines() if "synthetic-bare" in line)
+        assert row.split() == ["synthetic-bare", "—", "—", "—"]
 
-    def test_provisional_score_is_marked_and_explained(self, capsys):
-        """A stand-in from rules.yaml must never read as a benchmark result."""
-        provisional = [m for m in load_model_registry().all()
-                       if m.coding_index is None and m.provisional_coding_index is not None]
-        assert provisional, "fixture assumption: rules.yaml ships a provisional score"
-
-        list_models()
-        out = capsys.readouterr().out
-
-        model = provisional[0]
-        row = next(line for line in out.splitlines()
-                   if re.match(rf"\s+\d+\s+{re.escape(model.id)}\s", line))
-        assert f"{model.provisional_coding_index:.1f}*" in row.split()
-        assert "* provisional score" in out
-
-    def test_no_legend_without_a_provisional_score(self, capsys, monkeypatch):
-        from dataclasses import replace
+    def test_version_and_tier_print_as_dotted_numbers(self, capsys, monkeypatch):
+        from agent_notes.domain.model import Model
         from agent_notes.registries import model_registry as mr
 
-        real = mr.load_model_registry()
-        stripped = mr.ModelRegistry(
-            [replace(m, provisional_coding_index=None) for m in real.all()]
-        )
-        monkeypatch.setattr(mr, "load_model_registry", lambda: stripped)
+        model = Model(id="claude-test-5-2", label="t", family="claude", model_class="opus",
+                      aliases={"anthropic": "claude-test-5-2"}, tier=2, price_in=8.0)
+        patched = mr.ModelRegistry([model])
+        monkeypatch.setattr(mr, "load_model_registry", lambda: patched)
 
         list_models()
         out = capsys.readouterr().out
 
-        assert "provisional" not in out
-        assert "*" not in out
+        row = next(line for line in out.splitlines() if "claude-test-5-2" in line)
+        assert row.split() == ["claude-test-5-2", "2", "5.2", "8.00"]
 
     def test_header_counts_the_catalog(self, capsys):
         list_models()

@@ -73,31 +73,20 @@ def compatible_models_for(backend, registry=None) -> list:
     return [m for m in registry.all() if backend.first_alias_for(m.aliases) is not None]
 
 
-MODEL_COLUMNS_HEADER = f"{'model':<28} {'int':>5}  {'coding':>6}  {'$/M in':>8}"
-
-PROVISIONAL_MARK = "*"
-PROVISIONAL_LEGEND = f"{PROVISIONAL_MARK} provisional score — not yet rated upstream (rules.yaml)"
+MODEL_COLUMNS_HEADER = f"{'model':<28} {'tier':>4}  {'version':>7}  {'$/M in':>8}"
 
 
 def model_metrics(model) -> str:
-    """The numeric columns of the shared model table: intelligence index,
-    coding index, USD per 1M INPUT tokens.
+    """The columns of the shared model table after the id: tier (1 = best),
+    version, USD per 1M INPUT tokens.
 
-    A missing metric prints an em dash — 0.0 is a real score upstream and must
-    stay distinguishable from "not measured". A provisional stand-in from
-    rules.yaml prints with a trailing `*` (`78.1*`) so it never reads as a
-    benchmark result. Output prices differ from input prices, so the price
-    column is always labelled `$/M in`.
+    A missing value prints an em dash. Output prices differ from input prices,
+    so the price column is always labelled `$/M in`.
     """
-    intelligence = "—" if model.intelligence_index is None else f"{model.intelligence_index:.1f}"
-    if model.coding_index is not None:
-        coding = f"{model.coding_index:.1f}"
-    elif model.provisional_coding_index is not None:
-        coding = f"{model.provisional_coding_index:.1f}{PROVISIONAL_MARK}"
-    else:
-        coding = "—"
+    tier = "—" if model.tier is None else str(model.tier)
+    version = ".".join(str(n) for n in model.version) or "—"
     price = "—" if model.price_in is None else f"{model.price_in:.2f}"
-    return f"{intelligence:>5}  {coding:>6}  {price:>8}"
+    return f"{tier:>4}  {version:>7}  {price:>8}"
 
 
 def model_columns(model) -> str:
