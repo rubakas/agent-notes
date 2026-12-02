@@ -13,7 +13,8 @@ Resolution precedence (in order):
   2. User-config override — user_config["role_models"][backend_name][role]
                             → returned verbatim (no registry lookup)
   3. Role budget + rank  — walk the catalog frontier first (globally, across
-                            providers) and take the first model that is rated,
+                            providers) and take the first model that has a tier,
+                            a known price,
                             priced within role.budget, and servable by the
                             backend. When backend.preferred_family is set it
                             wins outright unless no model of that family is
@@ -45,12 +46,11 @@ def select_model_for_role(models, role, backend):
     """The one implementation of "which model does this role get?".
 
     Walks *models* in the registry's global frontier-first order and returns the first
-    ``(model, (provider, alias))`` that the backend can serve, is rated, and
-    costs no more than ``role.budget`` per 1M input tokens. "Rated" means a
-    ``rank_score``: the benchmark's coding_index, or a provisional stand-in from
-    rules.yaml while upstream has none. A model with neither is never
-    auto-selected; a ``None`` budget is unbounded. Returns ``(None, None)`` when
-    nothing fits.
+    ``(model, (provider, alias))`` that the backend can serve, has a tier (a
+    rules.yaml ``tiers`` match), has a known ``price_in``, and costs no more than
+    ``role.budget`` per 1M input tokens. A model without a tier or without a
+    price is never auto-selected; a ``None`` budget is unbounded. Returns
+    ``(None, None)`` when nothing fits.
 
     Family and deprecation are applied as a widening ladder:
     ``(preferred_family, non-deprecated)`` → ``(any family, non-deprecated)`` →
@@ -65,11 +65,9 @@ def select_model_for_role(models, role, backend):
     providers = list(backend.accepted_providers)
 
     def _eligible(model) -> bool:
-        if model.rank_score is None:
+        if model.tier is None or model.price_in is None:
             return False
-        if role.budget is None:
-            return True
-        return model.price_in is not None and model.price_in <= role.budget
+        return role.budget is None or model.price_in <= role.budget
 
     def _first(family_filter=None, skip_deprecated=False):
         for model in models:
@@ -104,8 +102,8 @@ def _warn_deprecated_selection(model, role, backend) -> None:
     budget = "unbounded" if role.budget is None else f"${role.budget}/M in"
     sys.stderr.write(
         f"Warning: role '{role.name}' on backend '{backend.name}' resolved to "
-        f"DEPRECATED model '{model.id}' — no non-deprecated model was both rated "
-        f"and within the role's budget ({budget}), so the deprecation guard was "
+        f"DEPRECATED model '{model.id}' — no non-deprecated model had a tier "
+        f"and fit the role's budget ({budget}), so the deprecation guard was "
         f"dropped to find a match\n"
     )
 
@@ -225,7 +223,7 @@ class ModelResolver:
         )
 
     def _from_budget_rank(self, agent_role: str, backend: "CLIBackend") -> Optional[str]:
-        """Branch 3: best-ranked rated model within the role's budget."""
+        """Branch 3: best-ranked tiered model within the role's budget."""
         from ..registries.role_registry import load_role_registry
 
         try:
@@ -264,7 +262,7 @@ class ModelResolver:
             f"resolved for backend '{backend.name}'. Tried: state.role_models, "
             f"user config, and budget+rank selection. "
             f"Check that data/roles/{agent_role}.yaml exists and that at least one "
-            f"rated model within the role's budget ({role_budget}) "
+            f"tiered, priced model within the role's budget ({role_budget}) "
             f"has an alias for one of {configured_providers(backend)}."
         )
 

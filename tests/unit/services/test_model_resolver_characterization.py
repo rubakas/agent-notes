@@ -4,7 +4,7 @@ lock in the current behavior of _resolve_model_str.
 These tests exercise each branch of the resolution chain:
   1. State-driven pin  (scope_state.clis[backend].role_models[role])
   2. User config override  (user_config["role_models"][backend][role])
-  3. Role budget + rank fallback (best-ranked rated model within role.budget)
+  3. Role budget + rank fallback (best-ranked tiered, priced model within role.budget)
   4. Unresolvable — raises ValueError
 
 The tests use lightweight fakes (dataclasses + dicts) rather than disk I/O.
@@ -54,20 +54,18 @@ def _make_model(
     family: str = "claude",
     model_class: str = "opus",
     aliases: Optional[dict] = None,
-    coding_index: Optional[float] = 50.0,
+    tier: Optional[int] = 1,
     price_in: Optional[float] = 1.0,
-    provisional_coding_index: Optional[float] = None,
 ) -> Model:
-    """Fixture Model. Registries are built in rank order — first listed is rank 1."""
+    """Fixture Model. The registry orders by tier, then newer version, then id."""
     return Model(
         id=model_id,
         label=model_id,
         family=family,
         model_class=model_class,
         aliases=aliases or {"anthropic": model_id},
-        coding_index=coding_index,
+        tier=tier,
         price_in=price_in,
-        provisional_coding_index=provisional_coding_index,
     )
 
 
@@ -253,14 +251,14 @@ class TestUserConfigOverride:
 # ---------------------------------------------------------------------------
 
 class TestBudgetRankFallback:
-    """Best-ranked rated model the role's budget allows."""
+    """Best-ranked tiered, priced model the role's budget allows."""
 
     def test_fallback_picks_best_ranked_model_not_the_worst(self):
         """The catalog is walked frontier-first: rank 1 wins, not the tail."""
         opus_best = _make_model("claude-opus-4-8", model_class="opus",
-                                aliases={"anthropic": "best-alias"}, coding_index=80.0)
+                                aliases={"anthropic": "best-alias"}, tier=1)
         opus_worse = _make_model("claude-opus-4-6", model_class="opus",
-                                 aliases={"anthropic": "worse-alias"}, coding_index=40.0)
+                                 aliases={"anthropic": "worse-alias"}, tier=2)
         registry = ModelRegistry([opus_best, opus_worse])
 
         opus_role = Role(
@@ -280,10 +278,10 @@ class TestBudgetRankFallback:
         """A cheaper, lower-ranked model wins when the frontier is over budget."""
         expensive = _make_model("claude-opus-5", model_class="opus",
                                 aliases={"anthropic": "expensive-alias"},
-                                coding_index=80.0, price_in=10.0)
+                                tier=2, price_in=10.0)
         affordable = _make_model("claude-sonnet-5", model_class="sonnet",
                                  aliases={"anthropic": "affordable-alias"},
-                                 coding_index=70.0, price_in=2.0)
+                                 tier=3, price_in=2.0)
         registry = ModelRegistry([expensive, affordable])
 
         worker_role = Role(
@@ -303,10 +301,10 @@ class TestBudgetRankFallback:
         """budget=None takes the frontier model no matter how expensive."""
         expensive = _make_model("claude-fable-5-1", model_class="fable",
                                 aliases={"anthropic": "expensive-alias"},
-                                coding_index=90.0, price_in=1000.0)
+                                tier=1, price_in=1000.0)
         cheap = _make_model("claude-haiku-4-5", model_class="haiku",
                             aliases={"anthropic": "cheap-alias"},
-                            coding_index=40.0, price_in=0.5)
+                            tier=4, price_in=0.5)
         registry = ModelRegistry([expensive, cheap])
 
         role = Role(
@@ -326,10 +324,10 @@ class TestBudgetRankFallback:
         """A null price cannot be proven within budget, so it is not auto-selected."""
         unpriced = _make_model("claude-opus-5", model_class="opus",
                                aliases={"anthropic": "unpriced-alias"},
-                               coding_index=80.0, price_in=None)
+                               tier=2, price_in=None)
         priced = _make_model("claude-sonnet-5", model_class="sonnet",
                              aliases={"anthropic": "priced-alias"},
-                             coding_index=70.0, price_in=1.0)
+                             tier=3, price_in=1.0)
         registry = ModelRegistry([unpriced, priced])
 
         worker_role = Role(
@@ -345,13 +343,13 @@ class TestBudgetRankFallback:
             )
         assert model_str == "priced-alias"
 
-    def test_unrated_model_is_never_auto_selected(self):
-        """coding_index=None means the benchmark has no opinion — skip it."""
-        unrated = _make_model("claude-opus-4-6", model_class="opus",
-                              aliases={"anthropic": "unrated-alias"}, coding_index=None)
-        rated = _make_model("claude-opus-4-5", model_class="opus",
-                            aliases={"anthropic": "rated-alias"}, coding_index=10.0)
-        registry = ModelRegistry([unrated, rated])
+    def test_untiered_model_is_never_auto_selected(self):
+        """A model no tiers rule matches is skipped."""
+        untiered = _make_model("claude-opus-4-6", model_class="opus",
+                              aliases={"anthropic": "untiered-alias"}, tier=None)
+        tiered = _make_model("claude-opus-4-5", model_class="opus",
+                            aliases={"anthropic": "tiered-alias"}, tier=2)
+        registry = ModelRegistry([untiered, tiered])
 
         opus_role = Role(
             name="orchestrator", label="Orchestrator", description="",
@@ -364,13 +362,13 @@ class TestBudgetRankFallback:
                 agent_config={"role": "orchestrator"},
                 model_registry=registry,
             )
-        assert model_str == "rated-alias"
+        assert model_str == "tiered-alias"
 
-    def test_unrated_sole_candidate_raises_rather_than_being_selected(self):
-        """Exclusion of unrated models is hard — there is no last-resort fallback."""
-        unrated = _make_model("claude-opus-4-6", model_class="opus",
-                              aliases={"anthropic": "unrated-alias"}, coding_index=None)
-        registry = ModelRegistry([unrated])
+    def test_untiered_sole_candidate_raises_rather_than_being_selected(self):
+        """Exclusion of untiered models is hard — there is no last-resort fallback."""
+        untiered = _make_model("claude-opus-4-6", model_class="opus",
+                              aliases={"anthropic": "untiered-alias"}, tier=None)
+        registry = ModelRegistry([untiered])
 
         opus_role = Role(
             name="orchestrator", label="Orchestrator", description="",
@@ -385,47 +383,47 @@ class TestBudgetRankFallback:
                     model_registry=registry,
                 )
 
-    def test_provisional_score_makes_an_unrated_sole_candidate_selectable(self):
-        """Eligibility reads rank_score: a provisional score is a rating."""
-        provisional = _make_model("claude-opus-5-5", model_class="opus",
-                                  aliases={"anthropic": "provisional-alias"},
-                                  coding_index=None, provisional_coding_index=78.1)
-        registry = ModelRegistry([provisional])
-
-        opus_role = Role(name="reasoner", label="Reasoner", description="", budget=5.0)
-        with patch(
-            "agent_notes.registries.role_registry.load_role_registry",
-            return_value=RoleRegistry([opus_role]),
-        ):
-            model_str, _ = _resolve(
-                agent_config={"role": "reasoner"},
-                model_registry=registry,
-            )
-        assert model_str == "provisional-alias"
-
-    def test_provisional_score_ranks_ahead_of_a_lower_rated_model(self):
-        """Ordering reads rank_score too, so the provisional model takes its slot
-        above the predecessor it scores higher than — listed last on purpose, so
-        only the sort can put it first."""
+    def test_newer_version_ranks_ahead_within_a_tier(self):
+        """Within a tier the newer version takes the slot — listed last on purpose,
+        so only the sort can put it first."""
         predecessor = _make_model("claude-opus-5", model_class="opus",
                                   aliases={"anthropic": "predecessor-alias"},
-                                  coding_index=78.0, price_in=5.0)
+                                  tier=2, price_in=5.0)
         successor = _make_model("claude-opus-5-5", model_class="opus",
                                 aliases={"anthropic": "successor-alias"},
-                                coding_index=None, provisional_coding_index=78.1,
-                                price_in=4.0)
+                                tier=2, price_in=4.0)
         registry = ModelRegistry([predecessor, successor])
 
         assert [m.id for m in registry.all()] == ["claude-opus-5-5", "claude-opus-5"]
 
-    def test_explicit_pin_to_an_unrated_model_still_resolves(self):
-        """Rating and budget gate automatic selection only, not explicit user choices."""
-        unrated = _make_model(
+    def test_unpriced_model_is_skipped_even_for_an_unbounded_role(self):
+        unpriced = _make_model("claude-fable-5-2", model_class="fable",
+                               aliases={"anthropic": "unpriced-alias"},
+                               tier=1, price_in=None)
+        priced = _make_model("claude-fable-5-1", model_class="fable",
+                             aliases={"anthropic": "priced-alias"},
+                             tier=1, price_in=10.0)
+        registry = ModelRegistry([unpriced, priced])
+
+        role = Role(name="orchestrator", label="Orchestrator", description="", budget=None)
+        with patch(
+            "agent_notes.registries.role_registry.load_role_registry",
+            return_value=RoleRegistry([role]),
+        ):
+            model_str, _ = _resolve(
+                agent_config={"role": "orchestrator"},
+                model_registry=registry,
+            )
+        assert model_str == "priced-alias"
+
+    def test_explicit_pin_to_an_untiered_model_still_resolves(self):
+        """Tier and budget gate automatic selection only, not explicit user choices."""
+        untiered = _make_model(
             "claude-fable-5", model_class="fable",
             aliases={"anthropic": "claude-fable-5"},
-            coding_index=None, price_in=None,
+            tier=None, price_in=None,
         )
-        registry = ModelRegistry([unrated])
+        registry = ModelRegistry([untiered])
 
         scope_state = _make_scope_state("claude", {"orchestrator": "claude-fable-5"})
 
@@ -435,7 +433,7 @@ class TestBudgetRankFallback:
             model_registry=registry,
         )
         assert model_str == "claude-fable-5", (
-            "Explicit pin to an unrated model must still resolve"
+            "Explicit pin to an untiered model must still resolve"
         )
 
     def test_fallback_filters_by_accepted_providers(self):
@@ -624,8 +622,6 @@ class TestRealRegistryResolution:
     These pin the model each role resolves to with no state pin and no user config.
     """
 
-    # claude-opus-5-5 and claude-sonnet-5-5 are unrated upstream; they win
-    # reasoner and worker on rules.yaml's provisional_coding_index (spec 004).
     CLAUDE_DEFAULTS = {
         "orchestrator": ("claude-fable-5-1", "fable"),
         "reasoner": ("claude-opus-5-5", "opus"),
@@ -642,13 +638,12 @@ class TestRealRegistryResolution:
         "scout": ("claude-haiku-5-5", "claude-haiku-5-5"),
     }
 
+    # Tier first (astra > sol > terra > luna), then the newer version, within budget.
     CODEX_DEFAULTS = {
-        "orchestrator": ("gpt-5-6-sol", "gpt-5.6-sol"),
-        "reasoner": ("gpt-5-6-sol", "gpt-5.6-sol"),
-        # Sol is $4.00/M input, over worker's $2.0 budget — Terra is the
-        # frontier-most model that fits.
-        "worker": ("gpt-5-6-terra", "gpt-5.6-terra"),
-        "scout": ("gpt-5-6-luna", "gpt-5.6-luna"),
+        "orchestrator": ("gpt-6-astra", "gpt-6-astra"),
+        "reasoner": ("gpt-6-1-sol", "gpt-6.1-sol"),
+        "worker": ("gpt-6-1-sol", "gpt-6.1-sol"),
+        "scout": ("gpt-6-1-terra", "gpt-6.1-terra"),
     }
 
     @staticmethod
@@ -726,14 +721,14 @@ class TestDeprecatedSelectionWarning:
             _make_model(
                 "claude-sonnet-4-5", model_class="sonnet",
                 aliases={"anthropic": "sonnet-4-5-alias"},
-                coding_index=52.1, price_in=3.0,
+                tier=3, price_in=3.0,
             ),
             deprecated=True,
         )
         current = _make_model(
             "claude-opus-5", model_class="opus",
             aliases={"anthropic": "opus-5-alias"},
-            coding_index=78.0, price_in=5.0,
+            tier=2, price_in=5.0,
         )
         return ModelRegistry([current, deprecated])
 

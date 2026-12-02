@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..registries import vendor_docs
-from ..registries.catalog_loader import _get_cache_path, _load_seed
+from ..registries.catalog_loader import _apply_tier, _get_cache_path, _load_seed, _normalize_openai_id
 
 
 def _get_seed_path() -> Path:
@@ -101,6 +101,17 @@ def _fetch_providers() -> tuple[dict[str, list[dict]], list[str]]:
     return {"anthropic": anthropic, "openai": openai}, w1 + w2 + w3 + w4 + w5
 
 
+def _untiered_warnings(providers: dict[str, list[dict]], rules: dict) -> list[str]:
+    """One warning per model that no `tiers` rule matches; it is kept but never auto-selected."""
+    tiers = rules.get("tiers", [])
+    return [
+        f"{entry['id']}: matches no `tiers` rule in rules.yaml; it will not be auto-selected"
+        for entries in providers.values()
+        for entry in entries
+        if _apply_tier(_normalize_openai_id(entry["id"]), tiers) is None
+    ]
+
+
 def refresh(dry_run: bool = False) -> None:
     """Fetch the model catalog from the vendor documentation pages (keyless), show the diff, write cache.
 
@@ -121,7 +132,7 @@ def refresh(dry_run: bool = False) -> None:
         print(f"  fetch failed — {type(exc).__name__}: {exc}")
         sys.exit(1)
 
-    for warning in warnings:
+    for warning in warnings + _untiered_warnings(fetched, _load_rules()):
         _warn(warning)
     for provider, entries in fetched.items():
         print(f"  {provider}: {len(entries)} models")

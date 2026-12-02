@@ -133,9 +133,9 @@ def test_set_model_resets_an_effort_the_new_model_rejects(catalog):
     assert efforts == {"worker": "medium"}  # worker's typical effort
 
 
-def _model(model_id, coding, deprecated=False):
+def _model(model_id, deprecated=False):
     return Model(id=model_id, label=model_id, family="claude", model_class="opus",
-                 aliases={"anthropic": model_id}, coding_index=coding, price_in=1.0,
+                 aliases={"anthropic": model_id}, tier=2, price_in=1.0,
                  deprecated=deprecated)
 
 
@@ -143,7 +143,7 @@ def test_initial_pick_prefers_a_current_model_over_a_better_deprecated_one():
     from agent_notes.commands.wizard import _default_model_for_role
     role = Role(name="reasoner", label="Reasoner", description="", budget=5.0)
     picked = _default_model_for_role(
-        role, [_model("claude-opus-9", 90.0, deprecated=True), _model("claude-opus-8", 80.0)],
+        role, [_model("claude-opus-9", deprecated=True), _model("claude-opus-8")],
         _backend("claude"))
     assert picked.id == "claude-opus-8"
 
@@ -152,8 +152,8 @@ def test_initial_pick_falls_back_to_the_best_deprecated_model():
     from agent_notes.commands.wizard import _default_model_for_role
     role = Role(name="reasoner", label="Reasoner", description="", budget=5.0)
     picked = _default_model_for_role(
-        role, [_model("claude-opus-9", 90.0, deprecated=True),
-               _model("claude-opus-8", 80.0, deprecated=True)], _backend("claude"))
+        role, [_model("claude-opus-9", deprecated=True),
+               _model("claude-opus-8", deprecated=True)], _backend("claude"))
     assert picked.id == "claude-opus-9"
 
 

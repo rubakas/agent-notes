@@ -283,38 +283,23 @@ def test_model_ids_well_formed():
     assert not violations, "Malformed model ids:\n  " + "\n  ".join(violations)
 
 
-def test_registry_all_preserves_catalog_rank_order():
-    """`all()` must hand back the catalog's rank order (frontier first) — the
-    resolver walks it top-down, so a re-sort here silently inverts selection.
-
-    A model ranked by rules.yaml's provisional_coding_index is left out of the
-    position check on purpose: the seed's rank is upstream's and knows nothing
-    of the stand-in, which exists to move that model. Where it lands is pinned
-    by TestRealRegistryResolution and the resolver's provisional tests."""
-    registry = load_model_registry()
-    seed = json.loads((CATALOG_DIR / "seed.json").read_text())
-
-    by_id = {m.id: m for m in registry.all()}
-    for provider, entries in seed.get("providers", {}).items():
-        ranked = [
-            (e["id"].replace(".", "-") if provider == "openai" else e["id"])
-            for e in entries
-        ]
-        assert [m.rank for m in (by_id[mid] for mid in ranked)] == list(range(1, len(ranked) + 1))
-
-        upstream_ranked = [
-            mid for mid in ranked
-            if not (by_id[mid].coding_index is None
-                    and by_id[mid].provisional_coding_index is not None)
-        ]
-        positions = [list(by_id).index(mid) for mid in upstream_ranked]
-        assert positions == sorted(positions), (
-            f"registry.all() reorders {provider} away from rank order"
-        )
+def test_registry_all_is_tier_then_newest_version_then_id():
+    """`all()` hands back frontier first — the resolver walks it top-down, so a
+    re-sort here silently inverts selection. Tiered models come first, lower tier
+    first, newer version first inside a tier."""
+    models = load_model_registry().all()
+    for first, second in zip(models, models[1:]):
+        first_tier = (first.tier is None, first.tier or 0)
+        second_tier = (second.tier is None, second.tier or 0)
+        assert first_tier <= second_tier, f"{first.id} sorts after {second.id} by tier"
+        if first_tier == second_tier:
+            assert first.version >= second.version, f"{first.id} is older than {second.id}"
+            if first.version == second.version:
+                assert first.id < second.id
 
 
 def test_enrichment_fields_reach_the_model_objects():
-    """rank / coding_index / price fields must survive the seed → Model hop.
+    """price and context fields must survive the seed → Model hop.
 
     A field pinned in rules.yaml ``price_overrides`` is expected to differ from
     the seed — the pin is the authority, deliberately outliving a refresh that
@@ -329,8 +314,7 @@ def test_enrichment_fields_reach_the_model_objects():
             model_id = entry["id"].replace(".", "-") if provider == "openai" else entry["id"]
             model = registry.get(model_id)
             pinned = price_overrides.get(model_id) or {}
-            for field in ("rank", "coding_index", "intelligence_index", "price_in",
-                          "price_out", "context_length", "created_at"):
+            for field in ("price_in", "price_out", "context_length"):
                 if field in pinned:
                     assert getattr(model, field) == pinned[field], (
                         f"{model_id}.{field}: rules.yaml pins {pinned[field]!r} "
@@ -354,76 +338,3 @@ def test_seed_prices_have_no_float_noise():
         if e.get(key) is not None and round(e[key], 6) != e[key]
     ]
     assert not offenders, "Unrounded prices in seed.json: " + ", ".join(offenders)
-
-
-def test_intelligence_index_round_trips_zero_and_null_distinctly(tmp_path):
-    """0.0 is a real upstream score; absent must not collapse into it (or vice
-    versa) anywhere on the seed → Model path."""
-    seed = {
-        "fetched_at": "2026-01-01T00:00:00Z",
-        "providers": {
-            "anthropic": [
-                {"id": "claude-opus-4-7", "display_name": "Claude Opus 4.7",
-                 "coding_index": 73.6, "intelligence_index": 0.0, "rank": 1},
-                {"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8",
-                 "coding_index": 74.3, "rank": 2},
-            ]
-        },
-    }
-    (tmp_path / "seed.json").write_text(json.dumps(seed))
-    (tmp_path / "rules.yaml").write_text((CATALOG_DIR / "rules.yaml").read_text())
-
-    by_id = {m.id: m for m in load_catalog(catalog_dir=tmp_path)}
-
-    assert by_id["claude-opus-4-7"].intelligence_index == 0.0
-    assert by_id["claude-opus-4-8"].intelligence_index is None
-
-
-def _catalog_with_provisional(tmp_path, provisional: dict) -> dict:
-    """A one-provider catalog: claude-opus-4-8 unrated, claude-opus-4-7 rated."""
-    seed = {
-        "fetched_at": "2026-01-01T00:00:00Z",
-        "providers": {
-            "anthropic": [
-                {"id": "claude-opus-4-7", "display_name": "Claude Opus 4.7",
-                 "coding_index": 73.6, "rank": 1},
-                {"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8",
-                 "rank": 2},
-            ]
-        },
-    }
-    rules = _load_yaml(CATALOG_DIR / "rules.yaml")
-    rules["provisional_coding_index"] = provisional
-    (tmp_path / "seed.json").write_text(json.dumps(seed))
-    (tmp_path / "rules.yaml").write_text(json.dumps(rules))  # JSON is valid YAML
-    return {m.id: m for m in load_catalog(catalog_dir=tmp_path)}
-
-
-def test_provisional_score_ranks_an_unrated_model(tmp_path):
-    """The provisional score is what ranks a model upstream has not rated yet —
-    but it never masquerades as the benchmark value itself."""
-    by_id = _catalog_with_provisional(tmp_path, {"claude-opus-4-8": 74.0})
-
-    assert by_id["claude-opus-4-8"].rank_score == 74.0
-    assert by_id["claude-opus-4-8"].coding_index is None
-
-
-def test_real_score_retires_the_provisional_one(tmp_path):
-    """Once upstream rates a model its real score wins with no rules.yaml edit."""
-    by_id = _catalog_with_provisional(tmp_path, {"claude-opus-4-7": 99.0})
-
-    assert by_id["claude-opus-4-7"].rank_score == 73.6
-
-
-def test_without_provisional_score_an_unrated_model_has_no_rank_score(tmp_path):
-    by_id = _catalog_with_provisional(tmp_path, {})
-
-    assert by_id["claude-opus-4-8"].rank_score is None
-
-
-def test_every_provisional_score_names_a_catalog_model():
-    """A typo'd id would silently promote nothing."""
-    provisional = _load_yaml(CATALOG_DIR / "rules.yaml").get("provisional_coding_index") or {}
-    catalog_ids = {m.id for m in load_catalog(CATALOG_DIR)}
-    unknown = sorted(set(provisional) - catalog_ids)
-    assert not unknown, f"provisional_coding_index names unknown models: {unknown}"

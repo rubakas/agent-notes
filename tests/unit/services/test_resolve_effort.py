@@ -44,10 +44,10 @@ def _make_backend(name="claude", accepted_providers=("anthropic",), use_model_cl
     )
 
 
-def _make_model(model_id="claude-sonnet-5", model_class="sonnet", aliases=None, family="claude"):
+def _make_model(model_id="claude-sonnet-5", model_class="sonnet", aliases=None, family="claude", tier=None):
     return Model(
         id=model_id, label=model_id, family=family, model_class=model_class,
-        aliases=aliases or {"anthropic": model_id},
+        aliases=aliases or {"anthropic": model_id}, tier=tier,
     )
 
 
@@ -205,10 +205,11 @@ class TestResolveProviderForModelStrClassAmbiguity:
     and gpt-5-4 are both class 'sonnet') — backend.preferred_family disambiguates."""
 
     def _make_multi_family_registry(self):
+        # Tiers pin the claude model first in registry order.
         claude_model = _make_model(model_id="claude-sonnet-4-6", family="claude",
-                                   aliases={"anthropic": "claude-sonnet-4-6"})
+                                   aliases={"anthropic": "claude-sonnet-4-6"}, tier=3)
         gpt_model = _make_model(model_id="gpt-5-4", family="gpt",
-                                aliases={"openai": "gpt-5.4"})
+                                aliases={"openai": "gpt-5.4"}, tier=4)
         return ModelRegistry([claude_model, gpt_model])
 
     def test_preferred_family_wins_over_alphabetically_first_class_match(self):

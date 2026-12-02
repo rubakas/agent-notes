@@ -71,6 +71,14 @@ def _apply_class(model_id: str, classes: list[dict]) -> str:
     raise ValueError(f"No class rule matched '{model_id}'")
 
 
+def _apply_tier(model_id: str, tiers: list[dict]) -> Optional[int]:
+    """First matching tier rule wins; None when no rule matches."""
+    for rule in tiers:
+        if _match(rule["match"], model_id):
+            return rule["tier"]
+    return None
+
+
 def _apply_capabilities(model_id: str, capabilities: dict) -> dict[str, bool]:
     caps: dict[str, bool] = dict(capabilities.get("default", {}))
     overrides = capabilities.get("overrides") or {}
@@ -123,8 +131,8 @@ def _merge_rules(base: dict, overrides: dict) -> dict:
     """Merge user-override rules onto base rules. User entries have higher priority."""
     merged: dict = dict(base)
 
-    # families / classes: user rules are prepended (checked first)
-    for key in ("families", "classes"):
+    # families / classes / tiers: user rules are prepended (checked first)
+    for key in ("families", "classes", "tiers"):
         if key in overrides:
             merged[key] = list(overrides[key]) + list(base.get(key, []))
 
@@ -200,12 +208,12 @@ def load_catalog(
 
     families = rules.get("families", [])
     classes = rules.get("classes", [])
+    tiers = rules.get("tiers", [])
     alias_transforms = rules.get("alias_transforms", {})
     alias_overrides = rules.get("alias_overrides", {})
     deprecated_ids: set[str] = set(rules.get("deprecated", []))
     capabilities = rules.get("capabilities", {})
     price_overrides = rules.get("price_overrides", {}) or {}
-    provisional_coding_index = rules.get("provisional_coding_index", {}) or {}
 
     models: list[Model] = []
 
@@ -248,14 +256,10 @@ def load_catalog(
                 aliases=aliases,
                 capabilities=caps,
                 deprecated=model_id in deprecated_ids or bool(entry.get("deprecated")),
-                rank=int(entry.get("rank", 0)),
-                coding_index=entry.get("coding_index"),
-                intelligence_index=entry.get("intelligence_index"),
+                tier=_apply_tier(model_id, tiers),
                 price_in=price_in,
                 price_out=price_out,
                 context_length=entry.get("context_length"),
-                created_at=entry.get("created_at"),
-                provisional_coding_index=provisional_coding_index.get(model_id),
             ))
 
     return models

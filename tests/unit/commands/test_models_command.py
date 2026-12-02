@@ -172,6 +172,21 @@ class TestRefresh:
         err = capsys.readouterr().err
         assert "gpt-7-luna: price_in" in err and "gpt-7-luna: price_out" in err
 
+    def test_model_matching_no_tier_rule_warns_but_is_kept(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        from agent_notes.commands import models
+        monkeypatch.setattr(
+            models, "_fetch_page",
+            _fake_fetch(**{"s3_codex_models.md": ('slug="gpt-6-luna"', 'slug="gpt-6-nova"')}),
+        )
+        models.refresh()
+
+        written = json.loads(_cache_file(tmp_path).read_text())
+        assert "gpt-6-nova" in {e["id"] for e in written["providers"]["openai"]}
+        err = capsys.readouterr().err
+        assert "gpt-6-nova: matches no `tiers` rule" in err
+        assert "gpt-6.2-astra: matches no" not in err
+
     def test_provider_flag_is_gone(self, monkeypatch, capsys):
         from agent_notes import cli
         monkeypatch.setattr(sys, "argv", ["agent-notes", "models", "refresh", "--provider", "openai"])

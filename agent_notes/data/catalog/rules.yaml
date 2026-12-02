@@ -34,6 +34,20 @@ classes:
   # land there), while haiku would understate a frontier model.
   - {match: "gpt-*",      class: sonnet}
 
+# Role selection ranks by tier, then by newer version (the integers in the id,
+# so claude-opus-5-5 beats claude-opus-5). First match wins; lower is better. Applied
+# to the normalized registry id (dots -> dashes). A model that matches no rule is
+# kept in the catalog but never auto-selected, and `models refresh` warns about it.
+tiers:
+  - {match: "*fable*",     tier: 1}
+  - {match: "*opus*",      tier: 2}
+  - {match: "*sonnet*",    tier: 3}
+  - {match: "*haiku*",     tier: 4}
+  - {match: "gpt-*-astra", tier: 1}
+  - {match: "gpt-*-sol",   tier: 2}
+  - {match: "gpt-*-terra", tier: 3}
+  - {match: "gpt-*-luna",  tier: 4}
+
 # Alias template: {id} = normalized registry id, {seed_id} = original provider id.
 alias_transforms:
   anthropic: "{id}"
@@ -52,30 +66,6 @@ price_overrides:
   gpt-5-6-sol:
     price_in: 4.0
     price_out: 20.0
-
-# Per-model stand-in coding scores, indexed by normalized registry id, for a
-# model upstream has not rated yet. Role selection skips any model without a
-# score, so a new release can never become a default until Artificial Analysis
-# publishes one — on its own schedule. An entry here is consulted ONLY while the
-# seed's coding_index is null: the first refresh that brings a real score
-# retires it with no edit (Model.rank_score). It never replaces the benchmark
-# value itself, so `coding_index` and the class-tier bounds derived from it stay
-# upstream data; tables print a provisional score with a trailing `*`.
-# Pick a value that places the model just above the predecessor it supersedes,
-# and cite the check that found it unrated.
-provisional_coding_index:
-  # Successor to claude-opus-5 (78.0) at $4/M in, under reasoner's $5 budget.
-  # OpenRouter's artificial_analysis block carries intelligence_index 57.6 but
-  # coding_index null (checked 2026-10-02). 78.1 ranks it directly above Opus 5
-  # and below claude-fable-5-1 (81.6), which keeps the unbounded orchestrator.
-  claude-opus-5-5: 78.1
-  # Successor to claude-sonnet-5 (71.5) at the same $2/M in, worker's budget.
-  # intelligence_index 56.0, coding_index null (checked 2026-10-02).
-  claude-sonnet-5-5: 71.6
-  # Successor to claude-haiku-4-5 (43.9) at $0.10/M in, well under scout's $1 budget.
-  # OpenRouter's artificial_analysis block carries intelligence_index 43.4 but
-  # coding_index null (checked 2026-10-15). 44.0 ranks it directly above Haiku 4.5.
-  claude-haiku-5-5: 44.0
 
 # Deprecated models are skipped by role selection. Vendor lifecycle status,
 # checked 2026-10-30:
