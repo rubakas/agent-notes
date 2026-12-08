@@ -20,12 +20,14 @@ from typing import Optional
 def install_memory_hooks(
     settings_path: Path,
     memory_backend: str,
+    brain_hooks: bool = False,
 ) -> None:
-    """Install (or remove) the SessionStart and PreCompact memory-bridge hooks.
+    """Install (or remove) the memory hooks for the chosen backend.
 
-    If memory_backend is "obsidian", installs both hooks.
-    For any other backend, removes them so stale entries are cleaned up.
-    Also removes the now-stale PostToolUse memory-bridge from older versions.
+    "obsidian" installs the SessionStart and PreCompact memory-bridge hooks.
+    "brain" installs the three brain hooks when the CLI supports them and removes
+    the memory-bridge hooks. Any other backend removes both sets so stale entries
+    are cleaned up. Also removes the now-stale PostToolUse memory-bridge from older versions.
     """
     from ..services.settings_writer import install_hook, remove_hook
     from ..constants import Hooks
@@ -37,18 +39,38 @@ def install_memory_hooks(
         remove_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
         remove_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
 
+    if memory_backend == "brain" and brain_hooks:
+        install_hook(settings_path, "SessionStart", Hooks.BRAIN_SESSION_START,
+                     timeout=Hooks.BRAIN_FAST_TIMEOUT)
+        install_hook(settings_path, "UserPromptSubmit", Hooks.BRAIN_PROMPT,
+                     timeout=Hooks.BRAIN_FAST_TIMEOUT)
+        install_hook(settings_path, "SessionEnd", Hooks.BRAIN_SESSION_END,
+                     timeout=Hooks.BRAIN_SESSION_END_TIMEOUT)
+    else:
+        _remove_brain_hooks(settings_path)
+
     # Clean up stale PostToolUse hooks from previous versions
     remove_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
 
 
+def _remove_brain_hooks(settings_path: Path) -> None:
+    from ..services.settings_writer import remove_hook
+    from ..constants import Hooks
+
+    remove_hook(settings_path, "SessionStart", Hooks.BRAIN_SESSION_START)
+    remove_hook(settings_path, "UserPromptSubmit", Hooks.BRAIN_PROMPT)
+    remove_hook(settings_path, "SessionEnd", Hooks.BRAIN_SESSION_END)
+
+
 def uninstall_memory_hooks(settings_path: Path) -> None:
-    """Remove the SessionStart and PreCompact memory-bridge hooks."""
+    """Remove the memory-bridge and brain hooks."""
     from ..services.settings_writer import remove_hook
     from ..constants import Hooks
 
     remove_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
     remove_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
     remove_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
+    _remove_brain_hooks(settings_path)
 
 
 def install_memory_allow_entries(
@@ -62,7 +84,8 @@ def install_memory_allow_entries(
     Installs:
     - Bash(agent-notes memory *)  — always (for non-obsidian memory commands)
     - Bash(<MEMORY_BRIDGE>)       — only for obsidian backend
-    - Read/Write/Edit(<vault>/**) — only for obsidian backend
+    - Bash(agent-notes brain *)   — only for brain backend
+    - Read/Write/Edit(<vault>/**) — only for obsidian and brain backends
 
     Also removes stale vault path entries from the obsidian default path and
     any custom path from the previous state, before adding fresh entries.
@@ -78,6 +101,8 @@ def install_memory_allow_entries(
 
     if memory_backend == "obsidian":
         install_allow_entry(settings_path, f"Bash({Hooks.MEMORY_BRIDGE})")
+    if memory_backend == "brain":
+        install_allow_entry(settings_path, Hooks.BRAIN_ALLOW)
 
     # Remove memory path permissions for the obsidian default path so that
     # stale entries from previous installs are cleaned up before adding fresh ones.
@@ -89,7 +114,7 @@ def install_memory_allow_entries(
         remove_allow_entry(settings_path, f"Edit({p})")
 
     # Also remove any custom path recorded in old state
-    if current_state and current_state.memory.backend == "obsidian" and current_state.memory.path:
+    if current_state and current_state.memory.backend in ("obsidian", "brain") and current_state.memory.path:
         old_resolved = memory_dir_for_backend(
             current_state.memory.backend, current_state.memory.path
         )
@@ -100,7 +125,7 @@ def install_memory_allow_entries(
             remove_allow_entry(settings_path, f"Edit({old_pattern})")
 
     # Add read/write/edit permissions for the new memory vault path
-    if memory_backend == "obsidian":
+    if memory_backend in ("obsidian", "brain"):
         resolved_path = memory_dir_for_backend(memory_backend, memory_path)
         if resolved_path:
             path_pattern = str(resolved_path) + "/**"

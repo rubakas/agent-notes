@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
+from .constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 
 # Import UI from services for re-export
 from .services.ui import Color, ok, warn, fail, error, info, issue, linked, removed, skipped
@@ -43,6 +43,8 @@ def memory_dir_for_backend(backend: str, custom_path: str = "") -> Optional[Path
     """Return the root memory directory for the given backend and optional custom path."""
     if backend == "local":
         return Path(custom_path).expanduser() if custom_path else MEMORY_DIR
+    if backend == "brain":
+        return Path(custom_path).expanduser() if custom_path else Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME
     # obsidian is project-scoped
     if custom_path:
         root = Path(custom_path).expanduser()

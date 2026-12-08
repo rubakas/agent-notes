@@ -42,9 +42,22 @@ class ObsidianBackend(MemoryBackend):
         obsidian_regenerate_index(path)
 
 
+class BrainBackend(MemoryBackend):
+    def init(self, path: Path) -> None:
+        from ..brain import fs, index
+        fs.init_brain(path)
+        if not index.index_path().is_file():
+            index.reindex(path)
+
+    def regenerate_index(self, path: Path) -> None:
+        from ..brain import index
+        index.reindex(path)
+
+
 _REGISTRY: dict[str, MemoryBackend] = {
     "local": LocalBackend(),
     "obsidian": ObsidianBackend(),
+    "brain": BrainBackend(),
 }
 
 _REMOVED_BACKENDS = {"wiki"}

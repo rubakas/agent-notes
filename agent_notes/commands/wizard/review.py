@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ...constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
+from ...constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 from ...domain.capability import KIND_BACKEND, KIND_PROVIDER, KIND_TOGGLE
 from ...domain.state import MemoryConfig
 from ...services.tui.screen import DIM, YELLOW, elide_middle, tilde
@@ -205,7 +205,7 @@ def skills_row(ctx: ReviewContext) -> Row:
 
 # ── Memory and toggles (shared with config) ──────────────────────────────────
 
-MEMORY_OPTIONS = [("built-in", "local"), ("Obsidian", "obsidian")]
+MEMORY_OPTIONS = [("built-in", "local"), ("Obsidian", "obsidian"), ("Brain (preview)", "brain")]
 
 
 def memory_label(memory: MemoryConfig) -> str:
@@ -213,6 +213,8 @@ def memory_label(memory: MemoryConfig) -> str:
     if memory.backend == "obsidian":
         where = f" · {tilde(memory.path)}" if memory.path else ""
         return f"Obsidian · {memory.strategy}{where}"
+    if memory.backend == "brain":
+        return f"Brain (preview) · {tilde(memory.path or _default_brain())}"
     return "built-in"
 
 
@@ -222,16 +224,27 @@ def _default_vault() -> str:
     return str(candidates[0]) if candidates else str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME)
 
 
+def _default_brain() -> str:
+    return str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME)
+
+
 def memory_row(ui, memory: MemoryConfig) -> Row:
     def set_backend(value: str) -> None:
+        changed = value != memory.backend
         memory.backend = value
         if value == "obsidian":
-            if not memory.path:
+            if changed or not memory.path:
                 memory.path = str(Path(_default_vault()).expanduser() / Obsidian.SUBFOLDER)
+        elif value == "brain":
+            if changed or not memory.path:
+                memory.path = _default_brain()
+            memory.strategy = "single-brain"
         else:
             memory.path, memory.strategy = "", "single-brain"
 
     def lines() -> list[str]:
+        if memory.backend == "brain":
+            return [f"{cycle_text('Brain (preview)')}   {ui.style(tilde(memory.path or _default_brain()), DIM)}"]
         if memory.backend != "obsidian":
             return [cycle_text("built-in")]
         return [f"{cycle_text('Obsidian')}   {memory.strategy} · "
@@ -240,6 +253,8 @@ def memory_row(ui, memory: MemoryConfig) -> Row:
     def edit() -> None:
         if memory.backend == "obsidian":
             edit_obsidian(ui, memory)
+        elif memory.backend == "brain":
+            edit_brain(ui, memory)
 
     def line_edit() -> None:
         value = ui.pick("Memory", [PickItem(value, label) for label, value in MEMORY_OPTIONS],
@@ -280,6 +295,22 @@ def edit_obsidian(ui, memory: MemoryConfig) -> None:
 
     ui.form(ReviewForm("Memory · Obsidian", rows, hints="↑↓ move   ←→ change   ⏎ edit   esc done",
                        escape_closes=True, style=ui.style))
+
+
+def _validate_brain_path(text: str) -> str:
+    """Empty when the folder can be the brain: it may not exist yet, but it may not be a file."""
+    return "that path is a file, not a folder" if Path(text).expanduser().is_file() else ""
+
+
+def edit_brain(ui, memory: MemoryConfig) -> None:
+    """Brain folder (⏎). The folder is created at install and needs no .obsidian/."""
+    current = memory.path or _default_brain()
+    chosen = ui.text("Memory · Brain folder", "Folder", current,
+                     notes=["created when missing; open it in Obsidian as a vault if you like"],
+                     complete=complete_path,
+                     validate=lambda text: _validate_brain_path(text or current))
+    if chosen is not None:
+        memory.path = str(Path(chosen.strip() or current).expanduser())
 
 
 def toggle_row(ui, name: str, label: str, plugins: dict) -> Row:

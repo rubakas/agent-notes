@@ -4,6 +4,7 @@
 # Global defaults (shared across backends)
 DEFAULT_VAULT_DIR = "Obsidian"
 DEFAULT_VAULT_NAME = "agent-notes"
+DEFAULT_BRAIN_NAME = "agent-notes-brain"
 
 
 class Obsidian:
@@ -29,6 +30,13 @@ class Hooks:
     PRECOMPACT_MEMORY_BRIDGE = "agent-notes hook precompact-memory-bridge"
     COST_REPORT = "agent-notes cost-report"
     GUARD_CREDENTIALS = "agent-notes hook guard-credentials"
+    BRAIN_SESSION_START = "agent-notes hook brain-session-start"
+    BRAIN_PROMPT = "agent-notes hook brain-prompt"
+    BRAIN_SESSION_END = "agent-notes hook brain-session-end"
+    BRAIN_ALLOW = "Bash(agent-notes brain *)"
+    # Seconds. The prompt hook sits in the path of every prompt; a digest needs room on a large transcript.
+    BRAIN_FAST_TIMEOUT = 5
+    BRAIN_SESSION_END_TIMEOUT = 30
     # Matcher scopes the credential guard to Read, Bash, and Grep tool calls only.
     # Edit/Write/WebFetch are intentionally excluded — writing is not a read threat;
     # WebFetch is not path-based. Both are left to the prompt-level prose rule.

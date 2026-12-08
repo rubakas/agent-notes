@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_BRAIN_DIR = "~/Obsidian/agent-notes-brain"
 BRAIN_BACKEND = "brain"
 
 
@@ -16,11 +15,12 @@ class BrainSettings:
 
 def brain_settings() -> BrainSettings | None:
     """Settings when the brain backend is configured, else None."""
+    from ..config import memory_dir_for_backend
     from ..services.state_store import load_state
     state = load_state()
     if state is None or state.memory.backend != BRAIN_BACKEND:
         return None
-    root = Path(state.memory.path or DEFAULT_BRAIN_DIR).expanduser()
+    root = memory_dir_for_backend(BRAIN_BACKEND, state.memory.path)
     return BrainSettings(root=root, prompt_recall=state.memory.prompt_recall)
 
 

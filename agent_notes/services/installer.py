@@ -280,7 +280,7 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
 
     # Memory-bridge hooks — backends that support stop_hook
     if backend.supports("stop_hook"):
-        install_memory_hooks(settings_path, memory_backend)
+        install_memory_hooks(settings_path, memory_backend, brain_hooks=backend.supports("brain_hooks"))
 
     # PreToolUse credential guard — backends that support pretooluse_hooks
     if backend.supports("pretooluse_hooks"):

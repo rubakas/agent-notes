@@ -104,8 +104,12 @@ def _has_command(entries, command: str) -> bool:
                for entry in entries if _hooks_of(entry) is not None for h in _hooks_of(entry))
 
 
-def install_hook(settings_path: Path, hook_event: str, command: str, matcher: str = "") -> None:
-    """Add a hook entry to settings.json. Idempotent — does not duplicate."""
+def install_hook(settings_path: Path, hook_event: str, command: str, matcher: str = "",
+                 timeout: Optional[int] = None) -> None:
+    """Add a hook entry to settings.json. Idempotent — does not duplicate.
+
+    timeout (seconds) is written to the handler only when given.
+    """
     data = _load_settings(settings_path, consequence="the agent-notes hook was not installed")
     if data is None:
         return
@@ -117,9 +121,10 @@ def install_hook(settings_path: Path, hook_event: str, command: str, matcher: st
 
     hooks_dict = data.setdefault("hooks", {})
     event_list = hooks_dict.setdefault(hook_event, [])
-    event_list.append(
-        {"matcher": matcher, "hooks": [{"type": "command", "command": command}]}
-    )
+    handler = {"type": "command", "command": command}
+    if timeout is not None:
+        handler["timeout"] = timeout
+    event_list.append({"matcher": matcher, "hooks": [handler]})
     _write(settings_path, data)
 
 

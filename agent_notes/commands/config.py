@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
+from ..constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 
 
 def _load_state():
@@ -236,6 +236,7 @@ def _print_diff(before: str, after: str) -> None:
 
 def _apply_and_regenerate(state, before: str) -> None:
     """Show diff, prompt, then write + regenerate on Y."""
+    from ..memory.memory_router import init_brain_memory
     from ..services.state_store import record_install_state
     from ..config import Color
     from ..services.ui import _safe_input
@@ -261,6 +262,7 @@ def _apply_and_regenerate(state, before: str) -> None:
     # Regenerate
     from .regenerate import regenerate as _regen
     _regen()
+    init_brain_memory(state.memory)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
 
@@ -430,6 +432,13 @@ def _wizard_memory(state, before: str) -> bool:
         raw = _path_input(f"  Vault path [{default_vault}]: ", default_vault).strip()
         vault = raw or default_vault
         path = str(Path(vault) / subfolder)
+        print(f"  → {path}")
+
+    if backend == "brain":
+        default_brain = str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME)
+        print("  Press Tab to autocomplete paths")
+        raw = _path_input(f"  Brain folder [{default_brain}]: ", default_brain).strip()
+        path = str(Path(raw or default_brain).expanduser())
         print(f"  → {path}")
 
     state.memory.backend = backend
