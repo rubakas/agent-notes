@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import select
 import sys
-from typing import Callable, Optional, Protocol
+from typing import Callable, Optional
 
 UP, DOWN, LEFT, RIGHT = "up", "down", "left", "right"
 ENTER, SPACE, TAB, ESCAPE, BACKSPACE = "enter", "space", "tab", "escape", "backspace"
@@ -18,10 +18,6 @@ ENTER, SPACE, TAB, ESCAPE, BACKSPACE = "enter", "space", "tab", "escape", "backs
 ESC_TIMEOUT = 0.05
 
 _ARROWS = {"A": UP, "B": DOWN, "C": RIGHT, "D": LEFT}
-
-
-class KeySource(Protocol):
-    def read(self) -> str: ...
 
 
 def decode(read_char: Callable[[], str], has_more: Callable[[float], bool]) -> str:
