@@ -246,7 +246,7 @@ Sources: https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/
   - Final assistant text of each turn: the first 400 characters, up to 20 turns.
   - Files edited: unique `file_path` values from `Edit`, `Write` and `MultiEdit` tool uses, up to 50.
   - Commands run: unique `command` values from `Bash` tool uses, the first 120 characters each, up to 30.
-  - Whole body: at most 6,000 characters. Sections are cut in the order listed when it is over.
+  - Whole body: at most 6,000 characters, split into per-section budgets: prompts 1,800, outcomes 1,800, files edited 1,100, commands run 1,100, notes 200. A section's unused budget passes on to the sections after it, so long prompts cannot erase the others. Text is redacted before it is cut to its cap.
 - **8c. Output.** `<brain>/<project-slug>/session-<session-id>.md`, with `type: session`, `source: agent`, `scope: project`, `session` set to the id. `title` is the first user prompt cut to 120 characters, or `Session <first 8 chars of id>` when there is none.
   - A rerun for the same session replaces the file by temp file and `os.replace`. It keeps `created` and sets `updated`.
   - Each SessionEnd for a `session_id` rewrites that session's note (temp file plus `os.replace`), so repeated ends do not create duplicate notes. Whether `/clear` keeps the same `session_id` is TBD (verify) in B05. If the id changes, each segment gets its own note, which is acceptable in Phase 1.
@@ -264,7 +264,7 @@ Sources: https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/
   - Inline assignments: `(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+`, case-insensitive.
   - Redaction is pattern-based and incomplete. The owner reviews the first ten notes (Requirement 11a, step 11).
 - **9b. Duplicate check.** Before a create, compute SHA-256 of the body with whitespace collapsed and lowercased, together with `project` and `type`. On a match, return the existing id and write nothing (proposed).
-- **9c. External content.** A note with `source: external` (text copied from a web page, a file or a third party) is written to `<brain>/Review/`. It is excluded from `search`, `recall` and both hooks until a person moves it to a project or `_global` folder and runs `brain reindex`.
+- **9c. External content.** A note with `source: external` (text copied from a web page, a file or a third party) is written to `<brain>/Review/`. It is excluded from `search`, `recall` and both hooks until a person moves it to a project or `_global` folder, changes its `source` to `user` or `agent`, and runs `brain reindex`. A note whose `source` is still `external` is never recalled, wherever it sits.
   - Rationale: a fixed rule is simpler than a trust score. It applies the write-validation advice in research section 3F (OWASP ASI06) and Anthropic's warning on read-write memory.
 - **9d. Injection frame.** Every injected block has this form. Hook output is wrapped the same way.
 

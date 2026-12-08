@@ -13,12 +13,16 @@ Run the steps in order. Record each result as pass or fail, with a short note, i
 5. In repository B (a different remote), start a session. Expect the recall block at session start to contain no note from repository A.
 6. In repository A, start a new session and ask about the decision from step 4. Expect a `brain-recall` block containing that note. Also note whether the same fact appears twice, once from Claude Code auto memory and once from the brain.
 7. Run `agent-notes brain search "<term>" --all-projects`. Expect the repository A note.
-8. Run `agent-notes brain add "<title>" --source external --body-file -` with a body. Expect the file in `<brain>/Review/` and no match in `agent-notes brain search`.
+8. Run `agent-notes brain add "<title>" --source external --body-file -` with a body. Expect the file in `<brain>/Review/` and no match in `agent-notes brain search`. To make such a note recallable, move it to a project or `_global` folder, change `source: external` to `source: user` (or `agent`) in its frontmatter, and run `agent-notes brain reindex`. Moving it alone is not enough: a note whose `source` is still `external` is never recalled, wherever it sits.
 9. Open `<brain>` in Obsidian. Expect project folders and the Properties of the note schema on each note.
 10. Delete the index file (`agent-notes brain status` prints its path) and run `agent-notes brain search "<term>"`. Expect `brain index missing; run: agent-notes brain reindex` and exit 1. Run `agent-notes brain reindex` and expect the search to work again.
 11. Read the first ten notes and report any secret-like text left after redaction.
 
 Then fill in the recall evaluation: write at least 20 questions in `tests/eval/brain/questions.yaml` (at least 10 answered by a session digest, at least 10 by a `brain add` note) and run `uv run scripts/dev/brain-eval`. It prints hit@5 for the brain and for a keyword-grep baseline, and lists the brain's misses.
+
+### Index rebuilds
+
+A rebuild (`brain reindex`, or the first write after the index is missing or built for another brain folder) takes a lock file next to the index and waits for it up to 2 seconds; writes wait for a running rebuild too, then land in the new index. If another rebuild holds the lock longer than that, the command reports the index as busy. One narrow race remains: a note written in the instant a rebuild swaps the index in can miss its index row. The file is safe; `agent-notes brain reindex` repairs the row, and `brain status` shows the difference.
 
 ### Settings you may want
 

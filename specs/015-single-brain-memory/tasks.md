@@ -78,7 +78,9 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
   - `add` with a busy index exits 0, writes the file and prints the busy message.
   - A duplicate `add` exits 0 and prints the existing id.
 
-- [ ] **B05 Claude Code hooks and session digest** (Req 7, 8, 9c–9e)
+- [x] **B05 Claude Code hooks and session digest** (Req 7, 8, 9c–9e)
+
+  **Status**: built and tested against hand-written fixture transcripts. Two checks remain open owner steps with a real session: the real transcript content-block shape, and whether `session_id` stays the same across `/clear` (see `docs/BRAIN-DEMO.md`, Owner-only checks).
 
   **Files**:
   - `agent_notes/brain/digest.py`, `agent_notes/brain/recall.py` (new);

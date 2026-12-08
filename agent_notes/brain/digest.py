@@ -17,6 +17,8 @@ MAX_OUTCOMES, OUTCOME_CHARS = 20, 400
 MAX_FILES = 50
 MAX_COMMANDS, COMMAND_CHARS = 30, 120
 BODY_CAP = 6000
+SECTION_BUDGETS = (1800, 1800, 1100, 1100, 200)
+TRUNCATED_NOTE = "Only the end of a long transcript was read; the title is a fallback."
 INDEX_NOTE = "session note saved; index busy or unreadable, run: agent-notes brain reindex"
 TITLE_CHARS = 120
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
@@ -45,7 +47,9 @@ def read_tail(path: Path, limit: int = TAIL_BYTES) -> tuple[list[str], bool]:
         start = max(0, size - limit)
         fh.seek(start)
         data = fh.read()
-    lines = data.decode("utf-8", errors="replace").splitlines()
+    lines = data.decode("utf-8", errors="replace").split("\n")
+    if lines and not lines[-1]:
+        lines.pop()
     if start and lines:
         lines = lines[1:]
     return lines, start > 0
@@ -131,24 +135,36 @@ def _section(heading: str, items: list[str], code: bool = False) -> list[str]:
     return [f"## {heading}", *(fmt.format(i) for i in items), ""] if items else []
 
 
-def render_body(parsed: Parsed, truncated: bool, cap: int = BODY_CAP) -> str:
-    """Sections in priority order; whatever does not fit under the cap is cut from the end."""
+def _fit_section(lines: list[str], budget: int) -> list[str]:
+    """The heading and as many items as fit in the budget; nothing when not even one item fits."""
+    if len(lines) < 2:
+        return []
+    out: list[str] = []
+    used = 0
+    for line in lines:
+        if used + len(line) + 1 > budget:
+            break
+        out.append(line)
+        used += len(line) + 1
+    return out if len(out) > 1 else []
+
+
+def render_body(parsed: Parsed, truncated: bool) -> str:
+    """Each section gets its own budget, so long prompts cannot erase the files and commands.
+    Budget a section does not use passes on to the sections after it."""
     sections = [
         _section("Prompts", parsed.prompts),
         _section("Outcomes", parsed.outcomes),
         _section("Files edited", parsed.files),
         _section("Commands run", parsed.commands, code=True),
+        _section("Notes", [TRUNCATED_NOTE]) if truncated else [],
     ]
-    if truncated:
-        sections.append(_section("Notes", ["Only the end of a long transcript was read; the title is a fallback."]))
     out: list[str] = []
-    used = 0
-    for lines in sections:
-        for line in lines:
-            if used + len(line) + 1 > cap:
-                return "\n".join(out).rstrip()
-            out.append(line)
-            used += len(line) + 1
+    carried = 0
+    for lines, budget in zip(sections, SECTION_BUDGETS):
+        kept = _fit_section(lines, budget + carried)
+        carried = budget + carried - sum(len(line) + 1 for line in kept)
+        out.extend(kept)
     return "\n".join(out).rstrip()
 
 

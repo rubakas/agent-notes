@@ -48,7 +48,7 @@ def test_caps_hold_on_large_session(transcript_lines):
     assert len(parsed.outcomes) == 20 and all(len(o) <= 400 for o in parsed.outcomes)
     assert len(parsed.files) == 50
     assert len(parsed.commands) == 30 and all(len(c) <= 120 for c in parsed.commands)
-    assert len(digest.render_body(parsed, truncated=False)) <= 6000
+    assert len(digest.render_body(parsed, truncated=False)) <= digest.BODY_CAP
 
 
 def test_mixed_and_invalid_lines_are_skipped(transcript_lines):
@@ -161,3 +161,36 @@ def test_secret_cut_by_the_prompt_cap_is_still_redacted(transcript_lines):
     assert "sk-" not in parsed.prompts[0]
     assert "sk-q" not in parsed.outcomes[0]
     assert parsed.redactions == 2
+
+
+def test_long_prompts_cannot_erase_the_other_sections(transcript_lines):
+    t = transcript_lines
+    lines = []
+    for i in range(20):
+        lines.append(t.user(f"prompt {i} " + "p" * 400))
+        lines.append(t.assistant(f"outcome {i} " + "o" * 380, tools=[
+            ("Edit", {"file_path": f"/r/file{i}.py"}), ("Bash", {"command": f"run-{i} " + "c" * 100})]))
+    parsed = digest.parse_transcript(lines)
+    body = digest.render_body(parsed, truncated=True)
+    for heading in ("## Prompts", "## Outcomes", "## Files edited", "## Commands run", "## Notes"):
+        assert heading in body, heading
+    assert len(body) <= digest.BODY_CAP
+    assert "/r/file0.py" in body
+
+
+def test_unused_section_budget_flows_to_later_sections(transcript_lines):
+    t = transcript_lines
+    lines = [t.user("only prompt")] + [
+        t.assistant("x", tools=[("Bash", {"command": f"cmd-{i} " + "z" * 100}) for i in range(30)])]
+    body = digest.render_body(digest.parse_transcript(lines), truncated=False)
+    assert body.count("- `cmd-") > 1100 // 110
+
+
+def test_u2028_inside_a_json_string_does_not_split_the_line(brain_env, transcript_lines):
+    t = transcript_lines
+    path = t.write(brain_env.repo.parent / "t.jsonl", [
+        t.user("first half \u2028 second half of one prompt"), t.assistant("answer")])
+    path.write_text(path.read_text(encoding="utf-8").replace("\\u2028", "\u2028"), encoding="utf-8")
+    lines, _ = digest.read_tail(path)
+    assert len(lines) == 2
+    assert digest.parse_transcript(lines).prompts == ["first half second half of one prompt"]
