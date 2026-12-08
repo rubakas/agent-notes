@@ -52,7 +52,7 @@ from ..services.fs import (
 # docker-compose → group: docker).  There is no single source-of-truth
 # constant elsewhere in the codebase, so the full vocabulary is listed here.
 _VALID_GROUPS = {"process", "domain", "rails", "docker", "kamal"}
-_VALID_MEMORY_BACKENDS = {"obsidian", "local"}
+_VALID_MEMORY_BACKENDS = {"obsidian", "local", "brain"}
 
 
 def check_skill_frontmatter(scope: str, issues: list, fix_actions: list, profile_label: str = "") -> None:
@@ -154,6 +154,55 @@ def _check_session_hook(scope: str, issues: list) -> None:
                 str(settings_path),
                 "memory-bridge SessionStart hook not found — run: agent-notes install to re-add",
             ))
+    if state and state.memory.backend == "brain":
+        _check_brain(state, settings_path, issues)
+
+
+def _check_brain(state, settings_path, issues: list) -> None:
+    """Brain backend only: its hooks, its folder, and the health of its index."""
+    from ..config import memory_dir_for_backend
+    from ..constants import Hooks
+    from ..services.settings_writer import has_hook
+
+    wanted = (("SessionStart", Hooks.BRAIN_SESSION_START), ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
+              ("SessionEnd", Hooks.BRAIN_SESSION_END))
+    if settings_path.exists():
+        missing = [event for event, command in wanted if not has_hook(settings_path, event, command)]
+        if missing:
+            issues.append(Issue(
+                "missing_hook", str(settings_path),
+                f"brain hooks not found ({', '.join(missing)}) — run: agent-notes install to re-add",
+            ))
+
+    root = memory_dir_for_backend("brain", state.memory.path)
+    if not root.is_dir():
+        issues.append(Issue("missing_brain", str(root),
+                            "brain folder not found — run: agent-notes config memory to recreate it"))
+        return
+    problem = _brain_index_problem(root)
+    if problem:
+        issues.append(Issue("brain_index", str(root), problem))
+
+
+def _brain_index_problem(root) -> str:
+    from ..brain import fs, index
+
+    if not index.fts5_available():
+        return "SQLite FTS5 is not available in this Python — the brain cannot search"
+    try:
+        conn = index.connect()
+    except index.IndexMissing:
+        return "brain index missing — run: agent-notes brain reindex"
+    except (index.IndexBusy, index.IndexUnreadable):
+        return "brain index unreadable — run: agent-notes brain reindex"
+    try:
+        rows, _ = index.counts(conn)
+    finally:
+        conn.close()
+    files = sum(1 for _ in fs.note_files(root))
+    if rows != files:
+        return f"brain index differs from the files ({rows} rows, {files} files) — run: agent-notes brain reindex"
+    return ""
 
 
 def check_version_drift(scope: str, issues: list, fix_actions: list) -> None:
