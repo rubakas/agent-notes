@@ -9,9 +9,9 @@
 # Coverage rule (enforced by test_evals.py): every skill directory has at least
 # 3 should_trigger and 1 near_miss entry, and the file has at least 100 entries.
 #
-# USER-ONLY SKILLS. Thirteen skills set `disable-model-invocation: true`:
+# USER-ONLY SKILLS. Fourteen skills set `disable-model-invocation: true`:
 # grill-me, grill-with-docs, handoff, i-have-adhd, improve-codebase-architecture,
-# migrate-memory, rsi, security-audit, setup-agent-tracker, to-spec,
+# migrate-memory, review, rsi, security-audit, setup-agent-tracker, to-spec,
 # to-tickets, triage, wayfinder.
 # The model cannot auto-trigger them, so for these skills:
 #   - should_trigger prompts are SLASH INVOCATIONS (the user types /<skill> ...),
@@ -198,7 +198,7 @@
 - skill: git
   category: near_miss
   prompt: "review everything on the branch since main before I merge"
-  expected_behaviour: "Does not load git. Routes to code-review."
+  expected_behaviour: "Does not load git. The model does not run the user-only review skill itself; it may suggest the user run /review since main."
 - skill: git
   category: near_miss
   prompt: "what does git rebase --onto do?"
@@ -496,6 +496,32 @@
   prompt: "what's the difference between a mutex and a semaphore?"
   expected_behaviour: "Does not load research. A general knowledge question answered directly."
 
+# --------------------------------------------------------------------- review
+- skill: review
+  category: should_trigger
+  prompt: "/review"
+  expected_behaviour: "Runs the review skill in branch mode: captures the current branch against its derived base, runs the review dimensions with independent verification, and ends with a computed verdict line. Never edits code and never posts to GitHub."
+- skill: review
+  category: should_trigger
+  prompt: "/review 123"
+  expected_behaviour: "Runs the review skill in PR mode for pull request 123 of the session's repository, from the owner's per-repository config, and writes a report on disk. Nothing is posted to GitHub."
+- skill: review
+  category: should_trigger
+  prompt: "/review since main"
+  expected_behaviour: "Runs the review skill in range mode with main as the baseline, then reports the computed verdict."
+- skill: review
+  category: should_trigger
+  prompt: "/review loop"
+  expected_behaviour: "Runs the review skill's loop mode: creates one hourly job whose prompt is /review loop tick, and runs one tick now."
+- skill: review
+  category: near_miss
+  prompt: "quick quality pass on this file, does it look okay?"
+  expected_behaviour: "Does not run the review skill, which is user-only. Handled by the reviewer agent as a quick quality pass; may suggest /review for a full branch review."
+- skill: review
+  category: near_miss
+  prompt: "write the PR description for this branch"
+  expected_behaviour: "Does not run the review skill. Routes to the git skill (pull requests section)."
+
 # ------------------------------------------------------------------------ rsi
 - skill: rsi
   category: should_trigger
@@ -542,7 +568,7 @@
 - skill: security-audit
   category: near_miss
   prompt: "review my changes on this branch for security problems"
-  expected_behaviour: "Does not load security-audit. Routes to the security-auditor agent or the code-review skill (a diff review, not a codebase audit)."
+  expected_behaviour: "Does not load security-audit. Routes to the security-auditor agent, or suggests the user run /review (a diff review, not a codebase audit)."
 
 # ---------------------------------------------------------- setup-agent-tracker
 - skill: setup-agent-tracker

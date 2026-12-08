@@ -31,8 +31,8 @@ fewer than 100 entries.
 
 ### User-only skills
 
-Thirteen skills set `disable-model-invocation: true`: grill-me, grill-with-docs, handoff,
-i-have-adhd, improve-codebase-architecture, migrate-memory, rsi, security-audit, setup-agent-tracker,
+Fourteen skills set `disable-model-invocation: true`: grill-me, grill-with-docs, handoff,
+i-have-adhd, improve-codebase-architecture, migrate-memory, review, rsi, security-audit, setup-agent-tracker,
 to-spec, to-tickets, triage, wayfinder. The model cannot auto-trigger them. For these:
 
 - `should_trigger` prompts are slash invocations (`/to-tickets specs/012/spec.md`);
