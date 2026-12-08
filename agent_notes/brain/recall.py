@@ -18,12 +18,17 @@ def clamp_limit(limit: int | None) -> int:
     return max(1, min(limit, MAX_LIMIT))
 
 
+def _one_line(text: str) -> str:
+    """Whitespace collapsed, so a value can never start a new line of the frame."""
+    return " ".join(str(text).split())
+
+
 def hit_line(hit: Hit) -> str:
-    return f"{hit.id}  {hit.type}  {hit.project}  {hit.created[:10]}  {hit.title}"
+    return "  ".join(_one_line(v) for v in (hit.id, hit.type, hit.project, hit.created[:10], hit.title))
 
 
 def hit_block(hit: Hit) -> str:
-    snippet = " ".join(hit.snippet.split())[:SNIPPET_CHARS]
+    snippet = _one_line(hit.snippet)[:SNIPPET_CHARS]
     return hit_line(hit) + (f"\n  {snippet}" if snippet else "")
 
 
@@ -39,11 +44,14 @@ def with_snippets(conn: sqlite3.Connection, hits: list[Hit]) -> list[Hit]:
 
 
 def format_hits(hits: list[Hit], cap: int = OUTPUT_CAP) -> str:
-    """One block per hit, cut at the cap with a trailing count of the hits left out."""
+    """Hits inside the untrusted frame, cut at the cap with a trailing count of the hits left out."""
+    if not hits:
+        return ""
+    head = f"{FRAME_OPEN}\n{FRAME_NOTICE}"
+    used = len(head) + len(FRAME_CLOSE) + 2
     out: list[str] = []
-    used = 0
     for shown, hit in enumerate(hits):
-        block = hit_block(hit)
+        block = _escape(hit_block(hit))
         remaining = len(hits) - shown
         reserve = len(f"\n… {remaining} more hits not shown")
         if shown and used + len(block) + 1 + reserve > cap:
@@ -51,7 +59,7 @@ def format_hits(hits: list[Hit], cap: int = OUTPUT_CAP) -> str:
             break
         out.append(block)
         used += len(block) + 1
-    return "\n".join(out)
+    return "\n".join([head, *out, FRAME_CLOSE])
 
 
 def hits_json(hits: list[Hit]) -> str:
@@ -69,8 +77,8 @@ def _escape(text: str) -> str:
 
 
 def _framed_block(hit: Hit) -> str:
-    line = f"{hit.id} · {hit.type} · {hit.project} · {hit.created[:10]} · {hit.title}"
-    snippet = " ".join(hit.snippet.split())[:SNIPPET_CHARS]
+    line = " · ".join(_one_line(v) for v in (hit.id, hit.type, hit.project, hit.created[:10], hit.title))
+    snippet = _one_line(hit.snippet)[:SNIPPET_CHARS]
     return _escape(line + (f"\n  {snippet}" if snippet else ""))
 
 

@@ -27,6 +27,13 @@ class Parsed:
     outcomes: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
+    redactions: int = 0
+
+    def clean(self, text: str) -> str:
+        """Redact the whole text; callers truncate afterwards so a cut cannot leave half a secret."""
+        text, count = redact(text)
+        self.redactions += count
+        return text
 
 
 def read_tail(path: Path, limit: int = TAIL_BYTES) -> tuple[list[str], bool]:
@@ -71,12 +78,13 @@ def _record_tool_use(block: dict, parsed: Parsed) -> None:
     if name in EDIT_TOOLS and isinstance(tool_input.get("file_path"), str):
         _add_unique(parsed.files, tool_input["file_path"], MAX_FILES)
     elif name == "Bash" and isinstance(tool_input.get("command"), str):
-        _add_unique(parsed.commands, " ".join(tool_input["command"].split())[:COMMAND_CHARS], MAX_COMMANDS)
+        command = parsed.clean(" ".join(tool_input["command"].split()))
+        _add_unique(parsed.commands, command[:COMMAND_CHARS], MAX_COMMANDS)
 
 
 def _flush_outcome(parsed: Parsed, last_text: str) -> None:
     if last_text and len(parsed.outcomes) < MAX_OUTCOMES:
-        parsed.outcomes.append(last_text[:OUTCOME_CHARS])
+        parsed.outcomes.append(parsed.clean(last_text)[:OUTCOME_CHARS])
 
 
 def parse_transcript(lines: list[str]) -> Parsed:
@@ -102,7 +110,7 @@ def parse_transcript(lines: list[str]) -> Parsed:
                 if in_turn:
                     _flush_outcome(parsed, last_text)
                 if len(parsed.prompts) < MAX_PROMPTS:
-                    parsed.prompts.append(text[:PROMPT_CHARS])
+                    parsed.prompts.append(parsed.clean(text)[:PROMPT_CHARS])
                 in_turn, last_text = True, ""
         elif role == "assistant":
             for block in blocks:
@@ -163,7 +171,7 @@ def build_note(parsed: Parsed, truncated: bool, session_id: str, project: str) -
     return notemod.Note(
         id=notemod.new_id(created), created=created, project=project, scope="project",
         source="agent", type="session", title=title, body=body, session=session_id,
-        redactions=title_hits + body_hits,
+        redactions=parsed.redactions + title_hits + body_hits,
     )
 
 

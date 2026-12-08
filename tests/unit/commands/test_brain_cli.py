@@ -127,7 +127,9 @@ def test_output_stays_within_cap_and_reports_remainder(brain_env, monkeypatch, c
         cmd.brain(query_args(action, "needle", limit=20))
         out = capsys.readouterr().out
         assert len(out) <= 8000
-        assert "more hits not shown" in out.splitlines()[-1]
+        assert out.startswith('<brain-recall untrusted="true">')
+        assert out.splitlines()[-1] == "</brain-recall>"
+        assert "more hits not shown" in out.splitlines()[-2]
 
 
 def test_recall_shows_newest_and_snippet(brain_env, monkeypatch, capsys):
@@ -198,3 +200,10 @@ def test_add_refuses_a_title_over_200_characters(brain_env, monkeypatch, capsys)
     assert put("t" * 201, "body", monkeypatch) == 1
     assert "title is over 200" in capsys.readouterr().err
     assert put("t" * 200, "body", monkeypatch) == 0
+
+
+def test_json_output_is_not_framed(brain_env, monkeypatch, capsys):
+    put("n", "needle body", monkeypatch)
+    capsys.readouterr()
+    cmd.brain(query_args("search", "needle", json=True))
+    assert capsys.readouterr().out.startswith("[")

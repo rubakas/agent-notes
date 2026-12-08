@@ -119,7 +119,7 @@ def test_secrets_in_transcript_are_redacted(brain_env, transcript_lines):
     ])
     note = n.parse(run_digest(brain_env, path).read_text())
     assert "hunter-fake-2" not in note.body and "hunter-fake-2" not in note.title
-    assert note.redactions == 2
+    assert note.redactions == 1
 
 
 def test_read_tail_limits_bytes(tmp_path):
@@ -152,3 +152,12 @@ def test_large_transcript_is_digested_fast_from_the_tail(brain_env, transcript_l
     assert note.title == "Session big-1"
     assert "## Notes" in note.body
     print(f"digest of 50 MB transcript: {elapsed:.2f}s")
+
+
+def test_secret_cut_by_the_prompt_cap_is_still_redacted(transcript_lines):
+    t = transcript_lines
+    key = "sk-" + "q" * 30
+    parsed = digest.parse_transcript([t.user("a" * 285 + " " + key), t.assistant("ok " * 200 + key)])
+    assert "sk-" not in parsed.prompts[0]
+    assert "sk-q" not in parsed.outcomes[0]
+    assert parsed.redactions == 2

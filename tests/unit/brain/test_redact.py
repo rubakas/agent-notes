@@ -11,6 +11,11 @@ FIXTURES = {
     "provider-key-slack": "xoxb-" + "1234567890",
     "env-assignment": "MY_SERVICE_TOKEN=fake-value-123",
     "inline-assignment": "the password: hunter-fake-2",
+    "export-env": "export MY_API_KEY=fake-value-123",
+    "bearer": "Authorization: Bearer fake-value-123",
+    "url-credentials": "clone https://deploy:fake-value-123@example.com/repo.git",
+    "quoted-json-key": '{"client_secret": "fake-value-123"}',
+    "single-quoted-key": "{'password': 'fake-value-123'}",
 }
 
 
@@ -20,6 +25,24 @@ def test_each_pattern_is_redacted(name):
     assert count == 1
     assert "[REDACTED:" in text
     assert "FAKEFAKE" not in text and "hunter-fake" not in text and "fake-value" not in text
+
+
+def test_key_names_stay_readable():
+    assert redact("my_token=fake-value-123")[0] == "my_token=[REDACTED:inline-assignment]"
+    assert redact("export MY_API_KEY=fake-value-123")[0] == "export MY_API_KEY=[REDACTED:env-assignment]"
+    assert redact("https://deploy:fake-value-123@example.com")[0] == \
+        "https://deploy:[REDACTED:url-credentials]@example.com"
+
+
+@pytest.mark.parametrize("text", [
+    "KEY" * 20000, "a" * 20000, "password" * 5000, "token " * 5000 + "x", "\n".join(["KEY=x"] * 5000),
+    "-----BEGIN PRIVATE KEY-----" * 2000, "Bearer " * 3000, "://" + "a" * 20000,
+])
+def test_redaction_is_linear_on_hostile_input(text):
+    import time
+    start = time.perf_counter()
+    redact(text)
+    assert time.perf_counter() - start < 0.5
 
 
 def test_control_string_is_unchanged():
