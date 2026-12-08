@@ -1,0 +1,108 @@
+# 016 — Single Review Command: Tasks
+
+This is the ticket index for `spec.md`. Requirement and Success Criteria numbers refer to `spec.md`.
+
+- Paths are relative to the agent-notes repo root, unless they start with `~/code/claude/` (hand-maintained source; never edited or deleted by this work), `~/.claude/` or `~/.config/`.
+- Each ticket ends green: `uv run pytest tests/ -q`, `uv run python -m agent_notes build`, `uv run python -m agent_notes validate`.
+- No ticket opens `~/code/claude/skills/pr-review/repos/` or any per-repository file. `skills/branch-review/scripts/lib/credentialPatterns.mjs` is copied byte for byte and not read.
+- Owner steps (Requirement 15, steps 2 to 10) are done by the owner. No agent runs them.
+- Q1 to Q10 are resolved (owner, 2026-12-09; see `spec.md`, Resolved questions). Fork rule (decision 7) and effort (decision 8) are in T03 and T06.
+
+## Phase A — Preserve and move (T01–T04)
+
+- [ ] **T01 Preserve the engine in the branch** (Req 15 step 1; Risks)
+  - Files: `agent_notes/data/skills/review/` (new; copy target).
+  - Changes: copy every file of the Req 6 mapping from `~/code/claude/`, unedited. Skip `skills/pr-review/repos/` entirely. Record the SHA-256 of each copy in the ticket note.
+  - Acceptance: each SHA-256 equals its source (`shasum -a 256`). No copy of `repos/` exists under `agent_notes/`.
+
+- [ ] **T02 Skill tree and engine move** (Req 1, 4, 6)
+  - Files: `agent_notes/data/skills/review/` with `SKILL.md` (skeleton; body in T05), `references/` (new `capture.md`, `engine.md`, `report.md`, `pr-mode.md`, `loop-mode.md`, `standards-spec.md`; moved `prompts/` (8) and `schemas/` (2)), `scripts/` (`capture.mjs`, `check.mjs`, `lib/reviewCapture.mjs`, `lib/credentialPatterns.mjs`, `pr/*`), `engine/` (`review.template.js`, `build.mjs`, generated `review.js`), `SMELLS.md`; `tests/node/review/` (eight `*.test.mjs` and `fixtures/`).
+  - Changes: apply the Req 6 mapping. `/branch-review` becomes `/review`; af wording removed from the meta description (Req 4c). `build.mjs` writes `engine/review.js` (Req 4b). Remove the dangling `references/codex.md` reference at `check.mjs:8`.
+  - Acceptance: `node agent_notes/data/skills/review/engine/build.mjs --check` exits 0. `lib/credentialPatterns.mjs` SHA-256 equals the source. The equivalence test passes for the five af steps. `agent-notes build` copies `review/` to `dist/skills/`.
+
+- [ ] **T03 Standards and Spec steps** (Req 3; Q3)
+  - Files: `references/prompts/standards.md` and `spec.md` (new); `engine/review.template.js` (phases, `MODELS`, `SCHEMAS`, coverage loop); `scripts/check.mjs` (`AXES`, line 189, gains `standards` and `spec`); `tests/node/review/equivalence.test.mjs` (scoped to the five af steps); `tests/node/review/verdict.test.mjs` (new cases).
+  - Changes: both prompts emit the `findings.json` shape, so verify adjudicates them. Both run beside the review steps; verify waits for them. Verdict rules unchanged. Effort: Standards and Spec run at `high` (Req 7c). Check whether the Workflow tool accepts a per-step effort (TBD (verify)). If it does, pass `high`. If it does not, record the gap in the ticket note. The owner decides the next step. No agent copies are created.
+  - Acceptance: SC-009 (coverage names both axes). SC-008 (blocking fixture and failed-Standards fixture print their verdict lines). The af prompts are byte-identical to their T02 copies. The per-step effort result, pass or gap, is recorded in the ticket note.
+
+- [ ] **T04 The `review-step` agent** (Req 7)
+  - Files: `agent_notes/data/agents/review-step.md` (new; body from the hand copy, `review-step.md:8`); `agent_notes/data/agents/agents.yaml` (new entry: tools `Read, Grep, Glob`, `omitClaudeMd: true`; role proposed `scout`, TBD (verify) against model resolution).
+  - Changes: `reviewer` and `analyst` are unchanged and reused.
+  - Acceptance: `agent-notes build` places `review-step` once per Claude install. No file under `agent_notes/` defines `standards-reviewer` or `spec-analyst`. `agent-notes validate` passes.
+
+## Phase B — Modes, state and metadata (T05–T08)
+
+- [ ] **T05 Router and argument grammar** (Req 1b, 2, 5, 8a–8b)
+  - Files: `SKILL.md` (frontmatter from Req 1b; grammar table; pre-flight; shared rules; answer shape); `references/capture.md`, `engine.md`, `report.md`, `standards-spec.md` (content).
+  - Changes: grammar from Req 2, including `loop tick`. Pre-flight: `node` always, `gh` only for PR mode, the Workflow tool; each stop names the missing tool (Req 5a–5c). The read-only rule and the other-CLI stop (Req 5e) are stated in SKILL.md.
+  - Acceptance: `agent-notes validate` passes for `review`, SKILL.md at most 250 lines (SC-011). Each grammar row is exercised in T10.
+
+- [ ] **T06 PR mode and per-repository config** (Req 8c–8f; Q4, Q5)
+  - Files: `references/pr-mode.md`; `scripts/pr/state.mjs` (the `<skill dir>/repos/` lookup at line 181 is replaced by the `--config` value); `tests/node/review/state.test.mjs`.
+  - Changes: config is `~/.config/agent-notes/review/repos/<owner>__<repo>.json` (proposed), passed as `--config`. The rspec schema-drift step becomes config key `schemaCheck` (proposed). PR output paths unchanged (Q4). Fork rule (decision 7, Req 8c): detect a fork PR with `isCrossRepository` from `gh pr view --json` (TBD (verify) against the `gh` calls in `state.mjs`). For a fork PR, skip `suite` and `lint` unless the config sets `runChecksOnForks: true`, and write "checks skipped" with the reason into the report.
+  - Acceptance: `state.mjs scan` with a missing `--config` exits 2 and prints that path (`state.mjs:183`). No path under the repo is read for config. Fork-PR fixture (a PR whose head repository differs from its base): with no `runChecksOnForks` key, `suite` and `lint` do not run and the report shows the skip and its reason. With the key set to `true`, both run (SC-012). A same-repository fixture PR runs both with or without the key.
+
+- [ ] **T07 Loop mode** (Req 8g–8h)
+  - Files: `references/loop-mode.md`.
+  - Changes: `loop` creates one job with prompt `/review loop tick` at minute 7 of each hour and runs one tick now (`pr-review-loop/SKILL.md:14-17`). `loop stop` deletes only jobs with that prompt. `loop status` reads `tmp/pr-review/INDEX.md`.
+  - Acceptance (in a session): `/review loop` creates one job, and a second call reports it. `/review loop stop` removes that job only. `/review loop status` prints the index summary, or "no review has run yet" when the index is absent.
+
+- [ ] **T08 Provenance and eval prompts** (Req 9, 11b–11d; Q6, Q8)
+  - Files: `THIRD_PARTY_SKILLS.yaml` (lines 232-243 become the `review` entry); `tests/skill_evals/prompts.yaml` (lines 12, 14, 51-75, 201, 545 re-pointed; new `review` rows, at least 3 `should_trigger` and 1 `near_miss`); `tests/skill_evals/README.md` (lines 34-35, "Thirteen" becomes "Fourteen" if Q6 is accepted); `tests/skill_evals/test_runner_parse.py` (lines 55, 58, 84, 86).
+  - Changes: provenance per Req 9, after the owner confirms Q8.
+  - Acceptance: `uv run pytest tests/skill_evals -q` passes. `test_every_skill_has_a_provenance_decision` passes after T11.
+
+## Phase C — Tests and CI (T09–T10)
+
+- [ ] **T09 Node tests in pytest and CI** (Req 12; Q10)
+  - Files: `tests/integration/review/test_review_node.py` (new); `.github/workflows/validate.yml` (one `actions/setup-node` step before the pytest step).
+  - Changes: the module runs `node --test` over `tests/node/review/*.test.mjs` (quoted glob, `README.md:76`) and `node agent_notes/data/skills/review/engine/build.mjs --check`. It fails when `node` is missing and never skips. Node 24 (decision, Q10). Check that the runner image accepts it (TBD (verify)).
+  - Acceptance: `uv run pytest tests/integration/review -q` passes. A template edit without a rebuild fails the module (checked once, then reverted). TBD (verify): pytest collects the module under the current configuration.
+
+- [ ] **T10 Verification before removal** (SC-002, SC-003, SC-004, SC-007, SC-008, SC-009, SC-011; Q1, Q9)
+  - Files: `tests/fixtures/review/` (new; synthetic repositories for branch and range, plus a verdict fixture).
+  - Changes: run branch, range, PR and loop modes on fixtures. PR mode uses a private test repository and a PR the owner opens (same-repository, so the fork rule does not apply). Live precedence test (Q1, Req 10a): install a development build, type `/review`, record which entry runs. If another `/review` wins, apply the `agent-review` fallback (Req 10b) before T11. Remove `stability: wip` (Q9). Measure the cost of one full run.
+  - Acceptance: SC-002, SC-003, SC-004, SC-007, SC-008, SC-009, SC-011 and SC-012 pass. The Q1 result and the run cost are recorded in the ticket note.
+
+## Phase D — Removal, docs and migration (T11–T13)
+
+- [ ] **T11 Remove the old entries in the repo** (Req 9, 13d, 13e, 14)
+  - Files: delete `agent_notes/data/skills/code-review/` (after T02 moved `SMELLS.md`) and `agent_notes/data/commands/review.md`. Edit `agent_notes/data/plugin/claude.yaml` (line 6), `agent_notes/data/skills/rsi/SKILL.md` (lines 32, 43), `agent_notes/data/skills/refactoring-protocol/SKILL.md` (line 22), `.claude-plugin/README.md` (line 26, by hand). Regenerate `.claude-plugin/skills/` with `scripts/build-claude-plugin.sh`.
+  - Acceptance: SC-005 returns no hits outside the allowed paths. `test_every_skill_has_a_provenance_decision` passes. `.claude-plugin/skills/code-review/` does not exist. `agent-notes build` and `validate` pass.
+
+- [ ] **T12 Docs and changelog** (Req 13)
+  - Files: `README.md` (line 3, 20 becomes 21 subagents; lines 21 and 369, skill count checked; agent table row for `review-step`, lines 236-290); `CHANGELOG.md` (new entry under `## [Unreleased]`, line 5).
+  - Changes: counts come from `agent-notes list skills` and `agent-notes list agents`. The CHANGELOG entry names the removed entries and points to Req 15. Historical entries and `docs/PLAN-1.2.0.md` are not edited.
+  - Acceptance: README counts match the list commands.
+
+- [ ] **T13 Owner migration and final verification** (Req 15; SC-001, SC-006, SC-010)
+  - Files: none in the repo.
+  - Agent part: prepare the SC-010 sandbox upgrade test (pre-change release into a temporary HOME, upgrade, list dangling links under `~/.claude`; harness TBD (verify) against spec 007). Run the SC-006 client-name gate against the owner's list, which stays outside the repo.
+  - Owner part (Req 15, steps 2 to 10): install the release and check one `/review` entry (SC-001); remove the hand skill and agent links in the exact list; uninstall the `af` plugin; move the per-repository config files; archive `~/code/claude/` (not delete) once steps 2 and 3 pass.
+  - Acceptance: SC-001 in a new session. SC-010 in the sandbox. SC-006 passes. The owner confirms the archive location.
+
+## Dependencies
+
+| Ticket | Depends on |
+|---|---|
+| T01 | — |
+| T02 | T01 |
+| T03 | T02 |
+| T04 | T02 |
+| T05 | T02, T03 |
+| T06 | T02 |
+| T07 | T06 |
+| T08 | T02 |
+| T09 | T02, T03 |
+| T10 | T03, T05, T06, T07, T08, T09 |
+| T11 | T10 |
+| T12 | T11 |
+| T13 | T12 |
+
+**Order:**
+1. Owner answers Q1 and Q2. T01, then T02.
+2. T03, T04, T06 and T08 after T02, in any order. T08 waits for the owner's answers on Q6 and Q8.
+3. T05 after T03. T07 after T06. T09 after T03.
+4. T10 after all of the above. The Q1 result and the Q9 change happen here.
+5. T11 after T10. T12 after T11.
+6. T13 last. The owner runs the migration steps, then archives `~/code/claude/`.

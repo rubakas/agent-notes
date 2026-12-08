@@ -1,0 +1,457 @@
+# 016 — Single Review Command
+
+**Feature Branch**: `feat/single-review-command`, cut from `develop`
+**Created**: 2026-12-08
+**Status**: Approved 2026-12-09
+**Input**: The owner, 2026-12-08:
+- "I don't remember have we finished the code-review workflow, because now I see a few / commands similar to each other, and I don't like it. there should be 1 commands for codereview/prreview/branchreview"
+- "i guess af is dead since we migrated all to agent notes"
+
+## Owner decisions
+
+Proposed 2026-12-08, approved by the owner 2026-12-09.
+
+1. **One command.** `/review` replaces all ten review entries: `code-review`, `standards-review`, `branch-review`, `dual-review`, `pr-review`, `pr-review-loop`, the `/review` command, `af:review`, `af:dual-review` and `af:review-engine`.
+2. **The argument selects the mode.** No argument: the current branch against its base. A PR number or link: that PR. `since <ref>`: a range from a fixed point. `loop`: the hourly watcher over open PRs, with `loop stop` and `loop status`.
+3. **One pipeline, not "dual".** The ported engine's dimensions (correctness, security, blast radius, test falsifiability, delivery) with independent verification and a computed verdict, plus Standards and Spec as two further dimensions. No side-by-side comparison of two reviews.
+4. **The engine moves into agent-notes.** It moves from `/Users/en3e/code/claude/` into `agent_notes/data/skills/review/`, so it is versioned, tested and released. Per-repository config files move to a user-level folder outside the repo and are never committed.
+5. **Removed after the move.** The agent-notes `code-review` skill and old `/review` command; the hand-made symlinks into `~/.claude`; the duplicate agents (`standards-reviewer`, `spec-analyst`, and `review-step` as a separate install). The `af` plugin is uninstalled by the owner, not by an agent.
+6. **Review only.** The command never edits code and never posts to GitHub.
+7. **Fork PRs (added 2026-12-09).** In PR mode, `suite` and `lint` do not run when the PR's head repository differs from its base repository, unless the repository's config sets `runChecksOnForks: true`. The report says checks were skipped and why (Requirement 8c).
+8. **Effort (added 2026-12-09).** The Standards and Spec steps run at `high`, as the hand copies do (Requirement 7c).
+
+Items marked **(proposed)** in the requirements take the owner-approved default as written. Items marked TBD (verify) are not yet checked.
+
+## Resolved questions
+
+The owner approved each recommended default on 2026-12-09. Each entry below is a decision.
+
+- **Q1. Name collision.** Claude Code may resolve `/review` to a built-in command or to a plugin command before a user skill. Local files show an official `code-review` plugin command (`/code-review`) in the plugin cache, and no `review` command in the cache or marketplace (Investigation, "Name collisions"). Precedence is TBD (verify) in a live session.
+  - Decision: keep `review`. T10 runs a live precedence test. If another `/review` wins, the skill is renamed to `agent-review` in one change: directory, `name:`, eval prompts and docs.
+- **Q2. Agent for the workflow steps.** The engine starts each step with `agentType: 'review-step'` (`review.js:538`).
+  - Decision: ship one read-only agent `review-step` from agent-notes (one install).
+- **Q3. Spec and delivery overlap.** Both read the spec sources. The af `delivery` dimension classifies each requirement (`references/prompts/delivery.md`). The agent-notes Spec axis checks that "the code faithfully implements the originating issue" (`standards-review/SKILL.md:11`).
+  - Decision: run both, as the owner's decision 3 names two dimensions. The synthesis merges duplicate findings. The report labels which dimension produced each finding.
+- **Q4. Output of PR mode in the reviewed repo.** Today PR mode writes `tmp/`, `.worktrees/` and `refs/pr-review/*` into the reviewed repository (Investigation, "Output and state").
+  - Decision: keep the current paths. This spec does not change PR output locations.
+- **Q5. Config missing in PR mode.** Today the run stops and names the expected file (`state.mjs:183`).
+  - Decision: keep the stop. Suite and lint commands are arbitrary shell lines, so there is no safe default.
+- **Q6. Model invocation.** The skill runs a full pipeline and, in loop mode, creates a session cron job (`pr-review-loop/SKILL.md:15`).
+  - Decision: `disable-model-invocation: true`, so only `/review` starts it. This makes `review` a user-only skill, as `security-audit` is (`tests/skill_evals/README.md:34`).
+- **Q7. Other CLIs.** The Workflow tool is a Claude Code feature (Requirement 5).
+  - Decision: Claude Code only. On OpenCode, which installs skills (`opencode.yaml:12`), the skill stops with a message. Codex and Copilot receive no skill.
+- **Q8. Provenance record.** The skill contains the agent-flows engine (owner's project) and the `code-review` smell baseline and procedure (third-party, `THIRD_PARTY_SKILLS.yaml:232-243`).
+  - Decision: one third-party entry named `review`, with `upstream_path: skills/engineering/code-review` and the agent-flows origin in `local_modifications`.
+- **Q9. Staged release.** `stability: wip` hides a component from the build and listings unless `AGENT_NOTES_ENABLE_WIP` names it (`services/stability.py:4-6`).
+  - Decision: `stability: wip` during development, removed in the release commit after T10 passes.
+- **Q10. CI Node version.** The Node tests need Node on the runner, and `validate.yml` has no Node step.
+  - Decision: `actions/setup-node` with Node 24, the version the README names for the test run (`~/code/claude/README.md:76`). T09 checks that the runner image accepts it (TBD (verify)).
+
+## Investigation
+
+Checked 2026-12-08 against the files named. Hand-maintained paths are under `/Users/en3e/code/claude/` (abbreviated `~/code/claude/`). Repository paths are relative to the agent-notes root. Line numbers are as read on that date.
+
+### Today's review entries
+
+| Entry | Source | How it reaches the session | Calls |
+|---|---|---|---|
+| `/review` command | `agent_notes/data/commands/review.md` | agent-notes install (`cli/claude.yaml:9`, `build.py:96-111`) | the `code-review` skill |
+| `code-review` skill | `agent_notes/data/skills/code-review/` | agent-notes install | agents `reviewer` and `analyst` |
+| `standards-review` | `~/code/claude/skills/standards-review/` | hand symlink (`README.md:93`) | agents `standards-reviewer` and `spec-analyst` |
+| `branch-review` | `~/code/claude/skills/branch-review/` | hand symlink (`README.md:91`) | Workflow `workflows/review.js`, agent `review-step` |
+| `dual-review` | `~/code/claude/skills/dual-review/` | hand symlink (`README.md:92`) | `/branch-review` and `standards-review`; optional `security-auditor`, `database-specialist` (`dual-review/SKILL.md:71-74`) |
+| `pr-review` | `~/code/claude/skills/pr-review/` | hand symlink (`README.md:112`) | `dual-review` steps per PR |
+| `pr-review-loop` | `~/code/claude/skills/pr-review-loop/` | hand symlink (`README.md:113`) | `CronCreate` with `7 * * * *` (`pr-review-loop/SKILL.md:15`) |
+| `af:review`, `af:dual-review`, `af:reviewer`, `af:review-engine` | `~/.claude/plugins/cache/agent-flows/af/0.2.3/` | plugin | the same engine as `branch-review` |
+
+Decision 1 counts ten entries: seven rows for skills and the command, and three `af` entries (`af:review`, `af:dual-review`, `af:review-engine`). The `af:reviewer` agent is removed with the plugin (Requirement 15, step 7).
+
+Outside this repo, the official `code-review` plugin 1.0.1 is in the plugin cache (`~/.claude/plugins/cache/claude-plugins-official/code-review/1.0.1/commands/code-review.md`). Its command is `/code-review`, and its `allowed-tools` include `gh pr comment` (line 2). It is not part of this change.
+
+### Name collisions
+
+Verified from files:
+- `agent_notes/data/skills/review` and `agent_notes/data/commands/review.md` do not exist before this change (Glob).
+- The official plugin's command is `code-review` (cache path above).
+- `agent-notes validate` checks duplicate names across agents and skills only (`validate.py:81`, `validate.py:164`). A command and a skill with the same name are not flagged.
+
+TBD (verify): whether Claude Code resolves `/review` to a built-in or plugin command ahead of a user skill. The installed files do not show the precedence rule. Test in a live session during T10.
+
+### Findings in the current code
+
+1. `~/code/claude/skills/branch-review/scripts/check.mjs:8` says the Codex procedure is at `references/codex.md`. That file is not in the folder, and `~/code/claude/README.md:49` says Codex support was dropped. The reference is dangling.
+2. `scripts/lib/*.mjs` headers say "GENERATED FILE - DO NOT EDIT" and name a generator that was dropped (`~/code/claude/README.md:54-55`).
+3. `~/code/claude/skills/pr-review/SKILL.md:105` hard-codes a schema-drift check from one repository's CI workflow. A generic skill carries one repository's check. It moves to per-repository config.
+4. `~/code/claude/skills/pr-review/scripts/run-checks.sh:34` runs the config's `suite` and `lint` lines with `zsh -c` inside the PR worktree. The commands are the PR's own code, executed on the owner's machine. The "Never" list in `pr-review/SKILL.md:16-22` does not mention this.
+5. `state.mjs:181` looks up per-repository config at `<skill dir>/repos/`. Under a symlink install that is the source folder. Under a copy install it is inside `~/.claude`.
+6. `~/code/claude/README.md:116` requires `/add-dir` for the engine path. The rule is TBD (verify).
+7. `~/code/claude/workflows/review.js:5-7` names the engine `review` and says "Engine behind the af review skill ... run /branch-review". The text is generated from `engine/review-engine.template.js:2-5`.
+8. `~/code/claude/skills/branch-review/engine/build.mjs:11` writes `workflows/review.js` two directories above the skill. A copy install does not copy that sibling folder (`build.py:90` copies the skill directory only).
+
+### Ported copies compared with the originals
+
+- `SMELLS.md`: `~/code/claude/skills/standards-review/SMELLS.md` and `agent_notes/data/skills/code-review/SMELLS.md` are 17 lines each and read identically. A byte diff was not run (no shell). TBD (verify) in T01.
+- `standards-review/SKILL.md` and `code-review/SKILL.md`: the procedure is the same. Differences are the agent names (`standards-reviewer` and `spec-analyst` for `reviewer` and `analyst`), the description ("use the `standards-reviewer` agent"), and the phrase "`spec-analyst` has no Bash" in step 1.
+- `standards-reviewer.md` against agent-notes `reviewer` (`agents.yaml:33-41`): same description and tools. Model is pinned to `claude-sonnet-5-5` (role-based in agent-notes). Effort is `high` (`standards-reviewer.md:8`) against `medium` (`agents.yaml:38`).
+- `spec-analyst.md` against agent-notes `analyst` (`agents.yaml:248-256`): same description and tools. Model is pinned to `claude-haiku-5-5` (role `scout` in agent-notes). Effort is `high` (`spec-analyst.md:9`) against `low` (`agents.yaml:253`).
+- Agent bodies read the same as the rendered agent-notes templates. A byte comparison was not run. TBD (verify) in T04.
+
+Decision consequence: reusing agent-notes `reviewer` and `analyst` lowers the effort of the Standards and Spec axes (Risks).
+
+### Engine as it stands
+
+- Entry: `review.js:489-493` requires `args = {runDir, plan?, hasSpecs}`.
+- Models: `review.js:27-36` (`brief` haiku; `radius`, `falsifiability`, `delivery`, `correctness`, `security` sonnet; `verify`, `synthesis` opus).
+- Order: Brief (`:575`). Then `radius` runs first and is required; `correctness` and `security` start after it. `falsifiability` runs in parallel with that group. `delivery` runs only when `hasSpecs` (`:580-596`). Then `verify` (required) and `synthesis` (`:598-618`).
+- Failure: an optional step that fails leaves a marker and the run continues (`:547-560`). `radius` and `verify` end the run (`:567-573`).
+- Result: `{synthesis, verify, coverage, delivery?}` (`:621-638`). `coverage` lists `ran`, `failed` and `skipped` over five axes (`:626-632`).
+- Verdict: `check.mjs computeVerdict` (`check.mjs:255-298`) counts confirmed or partial defects with `kind: defect` and scope not pre-existing. It reads `AXES` (`check.mjs:189`), which lists the five axes.
+- Capture: `capture.mjs` writes `.af-review/<run-id>/` (`capture.mjs:66`, `:497-512`). The directory gets a `.gitignore` containing `*` (`:442-444`). A `.af-review` tracked by git is refused (`:422-431`).
+- Input files: `--spec-file` and `--plan-file` must sit inside the repo or the temp directory (`:371-392`). `--spec` takes a GitHub reference only (`:307-309`).
+- Baseline: with no `--base`, the merge-base with `origin/HEAD` is used, else `HEAD~1` (`reviewCapture.mjs:639-653`).
+- Size cap: 65,536 characters per artefact (`reviewCapture.mjs:53`).
+- `gh` runs only for `--spec` references (`reviewCapture.mjs:216`, `:333-336`). Timeouts come from `AF_REVIEW_GH_TIMEOUT_MS` (`:169`) and `AF_REVIEW_GIT_TIMEOUT_MS` (`:482`).
+
+### agent-notes mechanisms this change depends on
+
+- Skill assets: `build.py:88-91` copies each whole skill directory with `shutil.copytree`. Non-Markdown files ship, as `security-audit`'s `.cjs` files already do.
+- Skill limits (`services/skill_validation.py`): SKILL.md at most 500 lines (`:21`) and 5000 estimated tokens at 3.5 bytes per token (`:22-23`, `:184-194`). The description is at most 1024 characters (`:24`, `:201-205`), warns above 250 (`:25`, `:208-212`), and warns without a "Use when" clause (`:215-218`). Reference files over 100 lines need a `## Contents` heading within the first 20 lines (`:26-27`, `:243-251`). Relative links must resolve (`:287`).
+- Allowed frontmatter keys (`:29-35`): `name`, `description`, `argument-hint`, `disable-model-invocation`, `model`, `effort`, `group`, `requires_memory`, and others. Unknown keys are errors.
+- Reserved skill names: `synced` and dot names (`config.py:76-80`).
+- Provenance gate: `tests/plugins/test_skills.py:120-130` lists in-house skills. `:147-165` requires every skill directory to be in the manifest or in that list.
+- Eval gate: each skill directory needs at least 3 `should_trigger` and 1 `near_miss` entries, and the file needs at least 100 entries (`tests/skill_evals/README.md:20-24`). Schema test runs in the normal suite.
+- Commands: `cli/claude.yaml:9` maps `commands` to `commands/`. Install state records commands (`install_state_builder.py:196-203`) and cleanup covers them (`install_cleanup.py:24`). Stale command links after an upgrade rely on spec 007; TBD (verify) on an upgrade.
+- Ownership: a symlink is owned only when its target is under `dist/` or a legacy dist path (`install_ownership.py:155-162`). Hand symlinks into `~/code/claude` are therefore never removed by install.
+- CLI features: Claude Code has agents, skills and commands (`cli/claude.yaml:14-18`). Codex has agents only (`cli/codex.yaml:12-16`). Copilot has none (`cli/copilot.yaml`). OpenCode has agents and skills, no commands (`cli/opencode.yaml:11-14`).
+- Plugin build: `scripts/build-claude-plugin.sh:23-34` removes `.claude-plugin/skills` and copies every name listed in `agent_notes/data/plugin/claude.yaml:4-24`. That list contains `code-review` (line 6). `.claude-plugin/README.md:26` also names it.
+- CI: `.github/workflows/validate.yml:9-27`. Runner `ubuntu-latest`, Python 3.11 and 3.13, then `uv run pytest tests/ -v`, `uv run python -m agent_notes build` and `uv run python -m agent_notes validate`. No Node step.
+- User-level config convention: `catalog_loader.py:19` uses `~/.config/agent-notes/models.yaml`.
+- Counts in the README: 20 subagents (`README.md:3`), 27 skills (`README.md:21`, `:369`). The agent table is at `README.md:236-290`.
+
+### Output and state (today)
+
+- Branch and range mode: `<repo>/.af-review/<run-id>/` holds `material.md`, `diff.patch`, `commits.txt`, `changed-files.txt`, `history.txt`, `specs/`, `plan.md`, `tree-before.json`, `meta.json`, `out/` and `report.md`. The `.gitignore` inside the directory ignores all of it (`capture.mjs:163-168`, `:537-557`; `branch-review/SKILL.md:32-44`).
+- PR mode, per PR:
+  - state: `<repo>/tmp/pr-review/state.json` (`state.mjs:91-92`, `:14`);
+  - index: `<repo>/tmp/pr-review/INDEX.md` (`state.mjs:499`);
+  - worktree: `<repo>/.worktrees/<n>` (`state.mjs:281`; `pr-review/SKILL.md:56`);
+  - ref: `refs/pr-review/<n>` fetched from `pull/<n>/head` (`pr-review/SKILL.md:55`);
+  - review directory: `<repo>/tmp/<n>-review/<head8>/`, with `checks/` logs (`pr-review/SKILL.md:62`, `:102`);
+  - capture run directory inside the worktree (`pr-review/SKILL.md:87-90`).
+- The statement "nothing is written into the reviewed repo" is not true today. Branch mode writes a self-ignored `.af-review/`. PR mode writes `tmp/`, `.worktrees/` and refs, and runs the repo's suite. Whether `tmp/` is git-ignored in the reviewed repo is TBD (verify); the SKILL assumes it (`pr-review/SKILL.md:62`).
+- Per-repository config today: `<skill dir>/repos/`, which holds three files. Their contents are not read by this spec.
+
+### Hits to update (grep of the repo, excluding `specs/` and `.claude/`)
+
+| File | Lines | Action |
+|---|---|---|
+| `agent_notes/data/skills/code-review/` | all | removed (Requirement 14) |
+| `agent_notes/data/commands/review.md` | 3 | removed |
+| `agent_notes/data/plugin/claude.yaml` | 6 | `code-review` becomes `review` |
+| `THIRD_PARTY_SKILLS.yaml` | 232-243 | entry replaced (Requirement 9) |
+| `agent_notes/data/skills/rsi/SKILL.md` | 32, 43 | `code-review/SMELLS.md` becomes `review/SMELLS.md` |
+| `agent_notes/data/skills/refactoring-protocol/SKILL.md` | 22 | same |
+| `.claude-plugin/README.md` | 26 | hand edit |
+| `.claude-plugin/skills/code-review/` | all | regenerated by `scripts/build-claude-plugin.sh` (`:26-27`) |
+| `tests/skill_evals/prompts.yaml` | 12, 14, 51-75, 201, 545 | rows re-pointed to `review`; user-only comment updated |
+| `tests/skill_evals/README.md` | 34-35 | "Thirteen" becomes "Fourteen" if Q6 is accepted |
+| `tests/skill_evals/test_runner_parse.py` | 55, 58, 84, 86 | fixture name changed |
+| `README.md` | 3, 21, 236-290, 369 | counts and agent row (Requirement 13) |
+| `CHANGELOG.md` | 5 (`## [Unreleased]`) | new entry; historical entries (84, 107, 148, 149, 154, 186) not edited |
+| `docs/PLAN-1.2.0.md` | 258-769 | historical; not edited |
+
+The names `dual-review`, `branch-review`, `pr-review`, `standards-review`, `af:review` and `af:dual-review` have no hits in the repo outside `specs/`, `.claude/`, `CHANGELOG.md` and `docs/PLAN-1.2.0.md`.
+
+## Functional Requirements
+
+### Requirement 1 — One entry: a skill named `review` (decisions 1, 6)
+
+- **1a. Form.** The entry is a skill at `agent_notes/data/skills/review/`. No command file is added. The command `agent_notes/data/commands/review.md` is removed. A skill and a command with the same name risk two entries; how Claude Code lists them is TBD (verify) (Requirement 10c).
+- **1b. Frontmatter (proposed).**
+
+  ```yaml
+  ---
+  name: review
+  description: "Reviews a branch, a PR or the changes since a ref, with independently verified findings and a computed verdict. Use when asked to review code or to watch open PRs. Review only: never edits code, never posts to GitHub."
+  argument-hint: "[<PR number or URL> | since <ref> | loop [stop|status]]"
+  group: process
+  disable-model-invocation: true
+  ---
+  ```
+
+  The description is about 220 characters, under the 250 warning and the 1024 limit (`skill_validation.py:24-25`). It contains "Use when" (`:215-218`).
+- **1c. Model invocation.** `disable-model-invocation: true` (Q6).
+- **1d. Read-only.** The SKILL says the command never edits code and never posts. Enforcement today is prose only. Whether `allowed-tools` can restrict tools is TBD (verify). The af step agent `review-step` has no Write, Edit or Bash tool (`review-step.md:4`). The `reviewer` agent has Bash (`agents.yaml:40`), so its brief repeats the rule.
+- **1e. Development stability.** `stability: wip` is set during development (Q9). The release commit removes it.
+
+### Requirement 2 — Argument grammar (decision 2)
+
+| Input | Mode | Resolution |
+|---|---|---|
+| empty | branch | `capture.mjs` with no `--base`, so the baseline is derived (`reviewCapture.mjs:639-653`) |
+| `^[1-9][0-9]*$` | PR | PR number in the session's repository |
+| `https://github.com/<o>/<r>/pull/<n>` | PR | `<o>/<r>` must equal the session's repository, or the run stops and names the other repository (`pr-review/SKILL.md:28`) |
+| `since <ref>` | range | `<ref>` must match `^[A-Za-z0-9._/#:~^@+-]+$` (`branch-review/SKILL.md:20`); the diff is `<ref>...HEAD` (`standards-review/SKILL.md:23`) |
+| `loop` | loop start | Requirement 8 |
+| `loop stop`, `loop status` | loop control | Requirement 8 |
+| `loop tick` | scheduled tick | internal form written into the cron job prompt (Requirement 8h). Whether a typed `tick` can be told apart from the job's prompt is TBD (verify) |
+| anything else | refused | prints the grammar and stops |
+
+Ambiguity rules:
+- A bare word other than `since` or `loop` stops with "did you mean `/review since <word>`?". A bare word is never read as a branch.
+- A bare integer is always a PR number, even when a branch of that name exists (`pr-review/SKILL.md:28` accepts only a link or a bare number).
+- `#123` is refused. It may be an issue or a PR.
+- An issue link (`/issues/`) and a link to another host are refused.
+- `since` with no ref, or with more than one ref, is refused.
+- A ref starting with `-` is refused (`capture.mjs:298` relies on `rejectBaseline`).
+- Arguments split on spaces. Quoted arguments are not supported (proposed).
+
+### Requirement 3 — One pipeline (decision 3)
+
+| Dimension | Step | Agent | Verified |
+|---|---|---|---|
+| Correctness | `correctness` (af prompt) | `review-step` | yes |
+| Security | `security` (af prompt) | `review-step` | yes |
+| Blast radius | `radius` (af prompt, required) | `review-step` | yes |
+| Test falsifiability | `falsifiability` (af prompt) | `review-step` | yes |
+| Delivery | `delivery` (af prompt; only with spec sources) | `review-step` | yes |
+| Standards | `standards` (new prompt) | `reviewer` | yes |
+| Spec | `spec` (new prompt) | `analyst` | yes |
+
+Brief, verify and synthesis keep their af roles. The Brief step is `review-step` at haiku. Verify and synthesis are opus.
+
+- **3a. Standards and Spec are workflow steps.** Each gets a prompt in `references/prompts/`. Each emits findings in the `findings.json` schema, so verify adjudicates them like the other dimensions. `check.mjs` `AXES` (`:189`) and the `coverage` loop (`review.js:627`) gain `standards` and `spec`.
+- **3b. Standards brief.** The SKILL finds the repository's standards files as `standards-review/SKILL.md:36-38` does, and passes the list into the Standards prompt. The prompt pastes `SMELLS.md` in full, as `standards-review/SKILL.md:52` does today.
+- **3c. Agents.** The Standards and Spec steps use the agent-notes `reviewer` and `analyst`, with no copies (Requirement 7). Whether the Workflow tool accepts those agent types is TBD (verify).
+- **3d. Dropped.** The optional third agents in `dual-review/SKILL.md:71-74` (`security-auditor`, `database-specialist`) are not part of the pipeline. The five af dimensions cover security and data shape. The owner can still invoke those agents by hand (proposed).
+- **3e. Verdict.** `check.mjs verdict` keeps its rules. Its coverage now includes `standards` and `spec`. A failed Standards or Spec step makes the verdict "Readiness not established" (`check.mjs:271-278`).
+- **3f. No comparison.** The output has no side-by-side table of two reviews (decision 3).
+
+### Requirement 4 — Engine location and build (decision 4)
+
+- **4a. Location.** The engine moves under `agent_notes/data/skills/review/` (Requirement 6).
+- **4b. Output path.** `engine/build.mjs` writes `engine/review.js` inside the skill directory. The current output path is `workflows/review.js`, two directories above the skill (`build.mjs:11`). The new `scriptPath` is `<skill dir>/engine/review.js`. The engine then no longer needs a sibling `workflows/` folder, which a copy install does not provide (`build.py:90`). The current SKILL climbs two levels from its `realpath` (`branch-review/SKILL.md:32`); the new one does not.
+- **4c. Template rename.** `engine/review-engine.template.js` becomes `engine/review.template.js`, and its meta text names the skill `review` (`review-engine.template.js:2-5`). The rename keeps `review-engine` out of the names gate (SC-005).
+- **4d. Engine access.** The rule for Workflow access to a skill directory is TBD (verify). The README's `/add-dir` requirement (`README.md:116`) applies to the old path only.
+- **4e. Parity test.** `tests/node/review/equivalence.test.mjs` compares the five af steps to the original engine (`README.md:66-68`). Its comparison is scoped to those five steps. The added Standards and Spec prompts are checked by their own tests.
+- **4f. Build check.** `node engine/build.mjs --check` exits 1 when `engine/review.js` is stale (`README.md:63`). The check runs in the test wrapper (Requirement 12).
+
+### Requirement 5 — Runtime and CLI support (proposed unless noted)
+
+- **5a. Node.** `check.mjs` requires Node 18 or later (`check.mjs:3`). The tests are run as in `README.md:73-76`. Behaviour when `node` is missing is TBD (verify). Proposed: the SKILL's step 0 runs `command -v node` and stops with a message naming the install step.
+- **5b. gh.** `gh` is needed for PR mode (`state.mjs:64`, `:179`, `:286`, `:372`) and for `--spec` references (`reviewCapture.mjs:216`). Branch and range mode with no `--spec` does not call `gh`. Behaviour when `gh` is missing is TBD (verify). Proposed: step 0 checks `command -v gh` only when the mode is PR.
+- **5c. Workflow tool.** When the Workflow tool is absent, the SKILL stops and tells the user that workflows must be enabled. It does not review inline (`branch-review/SKILL.md:33`). Kept.
+- **5d. Shell.** `run-checks.sh` and `in-worktree.sh` start with `#!/bin/zsh` (`run-checks.sh:1`, `in-worktree.sh:1`). PR mode needs zsh.
+- **5e. Other CLIs (Q7).** Claude Code only. On OpenCode the skill stops at step 0 with a message naming the Workflow tool. Codex and Copilot get no skill. The agents `reviewer` and `analyst` are still installed for Codex by agent-notes (`cli/codex.yaml:13`).
+
+### Requirement 6 — File layout and size limits (decision 4)
+
+Target tree (proposed):
+
+```
+agent_notes/data/skills/review/
+  SKILL.md                       router: grammar, pre-flight, shared rules, answer shape
+  SMELLS.md                      moved, unedited
+  engine/
+    review.template.js           moved from engine/review-engine.template.js (renamed)
+    build.mjs                    moved; output path changed (Requirement 4b)
+    review.js                    generated and committed
+  references/
+    capture.md                   branch and range capture arguments and input rules
+    engine.md                    starting the Workflow, arguments, out/ files
+    report.md                    report sections, verdict line handling
+    pr-mode.md                   PR mode, steps 1-9
+    loop-mode.md                 loop start, stop and status
+    standards-spec.md            spec-source search and Standards sources
+    prompts/                     8 af prompts, moved; standards.md and spec.md, new
+    schemas/                     findings.json and delivery.json, moved
+  scripts/
+    capture.mjs, check.mjs       moved
+    lib/reviewCapture.mjs        moved, byte copy
+    lib/credentialPatterns.mjs   moved, byte copy (not read by this spec)
+    pr/state.mjs, pr/comments-digest.mjs, pr/run-checks.sh, pr/in-worktree.sh   moved
+```
+
+Tests live at `tests/node/review/` in the repo, not in the skill directory, so they are not copied by `build.py:90`. The original engine kept as a fixture moves to `tests/node/review/fixtures/`.
+
+Mapping, file by file:
+
+| Current path (`~/code/claude/…`) | New path (`agent_notes/data/skills/review/…` unless marked) | Status |
+|---|---|---|
+| `skills/branch-review/SKILL.md` | `SKILL.md` and `references/engine.md`, `references/capture.md` | merged |
+| `skills/dual-review/SKILL.md` | `references/report.md` (steps 8 and 9); steps 1-3 and 5 into `capture.md`, `pr-mode.md`; the comparison step dropped | merged, partly dropped |
+| `skills/standards-review/SKILL.md` | `references/standards-spec.md` | merged; agent names changed |
+| `skills/standards-review/SMELLS.md` | `SMELLS.md` | kept (identical on read) |
+| `skills/pr-review/SKILL.md` | `SKILL.md` (grammar, "Never") and `references/pr-mode.md` | merged; the rspec check moves to per-repository config |
+| `skills/pr-review-loop/SKILL.md` | `references/loop-mode.md` | merged |
+| `skills/branch-review/references/prompts/{brief,correctness,security,radius,falsifiability,delivery,verify,synthesis}.md` (8) | `references/prompts/` (same names) | kept; the `/branch-review` wording changed |
+| `skills/branch-review/references/schemas/{findings,delivery}.json` | `references/schemas/` | kept |
+| (new) | `references/prompts/standards.md`, `references/prompts/spec.md` | new |
+| `skills/branch-review/scripts/capture.mjs` | `scripts/capture.mjs` | kept |
+| `skills/branch-review/scripts/check.mjs` | `scripts/check.mjs` | kept; `AXES` extended; `codex.md` reference removed |
+| `skills/branch-review/scripts/lib/reviewCapture.mjs` | `scripts/lib/reviewCapture.mjs` | kept, byte copy |
+| `skills/branch-review/scripts/lib/credentialPatterns.mjs` | `scripts/lib/credentialPatterns.mjs` | kept, byte copy; not read |
+| `skills/branch-review/engine/review-engine.template.js` | `engine/review.template.js` | renamed; text changed |
+| `skills/branch-review/engine/build.mjs` | `engine/build.mjs` | kept; output path changed |
+| `workflows/review.js` (generated) | `engine/review.js` (generated) | regenerated |
+| `skills/branch-review/tests/*.test.mjs` (8 files) | `tests/node/review/` (repo level) | moved; paths changed |
+| `skills/branch-review/tests/fixtures/agent-flows-review-engine@d746331.js` | `tests/node/review/fixtures/` | moved, unedited |
+| `skills/pr-review/scripts/state.mjs` | `scripts/pr/state.mjs` | kept; config path becomes `--config` only |
+| `skills/pr-review/scripts/comments-digest.mjs` | `scripts/pr/comments-digest.mjs` | kept |
+| `skills/pr-review/scripts/run-checks.sh` | `scripts/pr/run-checks.sh` | kept |
+| `skills/pr-review/scripts/in-worktree.sh` | `scripts/pr/in-worktree.sh` | kept |
+| `skills/pr-review/tests/state.test.mjs`, `scripts.test.mjs` | `tests/node/review/` | moved |
+| `skills/pr-review/repos/` (three per-repository config files) | `~/.config/agent-notes/review/repos/` (outside the repo) | moved by the owner (Requirement 8); not opened by this spec |
+| `agents/review-step.md` | `agent_notes/data/agents/review-step.md` plus an `agents.yaml` entry | kept as one agent (Requirement 7) |
+| `agents/standards-reviewer.md` | none; agent-notes `reviewer` | dropped |
+| `agents/spec-analyst.md` | none; agent-notes `analyst` | dropped |
+| `README.md` | content moved into `SKILL.md` and this spec | dropped |
+| `workflows/` symlink for `~/.claude` | none | dropped |
+| agent-notes `data/skills/code-review/SKILL.md` | none | removed |
+| agent-notes `data/skills/code-review/SMELLS.md` | `SMELLS.md` | moved |
+| agent-notes `data/commands/review.md` | none | removed |
+
+Size rules:
+- **6a.** `SKILL.md` is at most 250 lines (proposed; the hard limit is 500, `skill_validation.py:21`) and well under 5000 estimated tokens (`:22`). The current five hand-made SKILL.md files total 422 lines. T02 measures the merged text.
+- **6b.** Each reference file over 100 lines starts with a `## Contents` heading in its first 20 lines (`:26-27`).
+- **6c.** Every relative link in `SKILL.md` and the references resolves (`:287`).
+
+### Requirement 7 — Agents (decision 5; Q2)
+
+- **7a. Installed agents after the change.** `reviewer` and `analyst` (existing), and `review-step` (new). `review-step` has the tools of the hand copy: `Read, Grep, Glob`, with `omitClaudeMd: true` (`review-step.md:4-5`). Its prompt is the one line in `review-step.md:8`.
+- **7b. No second install.** The hand copies `standards-reviewer.md`, `spec-analyst.md` and `review-step.md` are removed (Requirement 15).
+- **7c. Effort (decision 8).** The Standards and Spec steps run at `high`, as the hand copies do (`standards-reviewer.md:8`, `spec-analyst.md:9`). They use agent-notes `reviewer` and `analyst`, whose agent-level effort is `medium` and `low` (`agents.yaml:38`, `:253`). T03 checks whether the Workflow tool accepts a per-step effort (TBD (verify)) and passes `high` if it does. If it does not, T03 records the gap, and the owner decides (Risks).
+- **7d. Role.** Whether a workflow step's explicit `model` overrides the agent's role model is TBD (verify). `review.js:538` passes `model`.
+- **7e. Counts.** Agent count goes from 20 to 21 (`README.md:3`). Tests that count agents: TBD (verify) in T04.
+
+### Requirement 8 — Modes, state and output (decisions 2, 4; Q4, Q5)
+
+- **8a. Branch mode.** Capture, then the Workflow, then the checks and report (`branch-review/SKILL.md:12-56`). Output stays in `.af-review/<run-id>/` (Investigation).
+- **8b. Range mode.** Same as branch mode, with `--base <ref>` set to the `since` ref.
+- **8c. PR mode.** The steps of `pr-review/SKILL.md:24-126`, with these changes:
+  - config is read from `~/.config/agent-notes/review/repos/<owner>__<repo>.json`, and the notes file beside it. The lookup is passed as `--config` (`state.mjs:510-512`);
+  - the rspec schema-drift step is a per-repository config key, not text in the skill;
+  - the "Never" list adds: `suite` and `lint` commands run the PR's own code, they come only from the owner's config, and they do not run on a fork PR unless the config sets `runChecksOnForks: true`.
+  - **Fork rule (decision 7).** A fork PR is one whose head repository differs from its base repository. For such a PR, `suite` and `lint` are skipped unless `runChecksOnForks: true` is set in the per-repository config. The report then says that checks were skipped and why. Fork detection uses `isCrossRepository` from `gh pr view --json`, TBD (verify) against the `gh` calls in `state.mjs`.
+- **8d. Config location (proposed).** `~/.config/agent-notes/review/repos/` mirrors `catalog_loader.py:19`. The folder is outside every repo. No copy is written under any repo.
+- **8e. Missing config.** The run stops and prints the path it expected (`state.mjs:183`) (Q5).
+- **8f. PR output.** Unchanged paths (Q4): `tmp/<n>-review/<head8>/`, `.worktrees/<n>`, `refs/pr-review/<n>`, `tmp/pr-review/state.json`, `tmp/pr-review/INDEX.md`.
+- **8g. Loop mode.** `loop` runs the no-argument PR tick on the hourly schedule (`pr-review-loop/SKILL.md:15`) and runs one tick now (`:17`). `loop stop` deletes the job whose prompt is `/review loop tick`, and `loop status` reads `tmp/pr-review/INDEX.md` (`:26`). The job exists only in the session and expires after 30 days (`README.md:105`).
+- **8h. Scheduled prompt.** The cron prompt becomes `/review loop tick` (proposed), so the job is distinguishable from user jobs. A `tick` argument is added to the grammar as an internal form, refused for users (proposed).
+
+### Requirement 9 — Provenance (Q8)
+
+- **9a.** Remove the `code-review` entry (`THIRD_PARTY_SKILLS.yaml:232-243`). Add a `review` entry with the fields the other entries use (`upstream_path`, `upstream_applied`, `local_modifications`). `upstream_path` is `skills/engineering/code-review`. `local_modifications` records the agent-flows origin (commit `d746331`, plugin 0.2.3, `~/code/claude/README.md:30-31`) and each change in this spec.
+- **9b.** `tests/plugins/test_skills.py:147-165` passes only when `review` is in the manifest and `code-review` is not on disk or in the manifest.
+- **9c.** `review` is not added to `IN_HOUSE_SKILLS`. That set is for skills with no upstream (Q8).
+
+### Requirement 10 — Name and collision (Q1)
+
+- **10a.** The name is `review` (decision 1). T10 tests precedence against built-in and plugin commands in a live session (TBD (verify)).
+- **10b.** If precedence fails, the fallback `agent-review` applies (approved 2026-12-09). The rename touches the directory, `name:`, the eval prompts, the `claude.yaml` entry and the docs in Requirement 13.
+- **10c.** Commands are not in the duplicate-name check (`validate.py:81`, `:164`). The old command is removed in the same release as the skill is added, so the session never lists two `/review` entries after the release is installed.
+- **10d.** The engine's workflow name is also `review` (`review.js:5`). Whether the Workflow tool registers workflows by name in the same space as skills is TBD (verify).
+
+### Requirement 11 — Validation and evals
+
+- **11a.** `agent-notes validate` passes for `review`: frontmatter keys (Requirement 1b), size (Requirement 6), description (Requirement 1b).
+- **11b. Evals.** `tests/skill_evals/prompts.yaml` gets, for `review`:
+  - at least 3 `should_trigger` entries, as slash invocations: `/review`, `/review 123`, `/review since main` (`skill_evals/README.md:38`);
+  - at least 1 `near_miss` entry, a natural request routed elsewhere (proposed: "quick quality pass on this file" routes to the `reviewer` agent, as the current code-review near-miss does at `prompts.yaml:71`).
+- **11c.** The six current `code-review` rows (`prompts.yaml:51-75`), the `git` near-miss at `:201` and the `security-audit` near-miss at `:545` name `review` or the `reviewer` agent.
+- **11d.** The user-only list in `prompts.yaml:12` and `skill_evals/README.md:34` gains `review`.
+
+### Requirement 12 — Node tests in CI (decision; Q10)
+
+- **12a.** A new pytest module `tests/integration/review/test_review_node.py` runs `node --test` over `tests/node/review/*.test.mjs` (quoted glob, `README.md:76`) and `node engine/build.mjs --check`. It fails when `node` is absent; it does not skip.
+- **12b.** `.github/workflows/validate.yml` gains an `actions/setup-node` step with Node 24, before the pytest step. The other steps (`validate.yml:15-27`) are unchanged.
+- **12c.** Whether pytest collects the new module under the current configuration is TBD (verify) (`pyproject.toml` not read).
+
+### Requirement 13 — Docs and metadata (decision 1)
+
+- **13a. README.** Agent count 20 becomes 21 (`README.md:3`). Skill count stays 27 if one skill is added and one removed (`README.md:21`, `:369`), TBD (verify) with `agent-notes list skills`. The agent table gets a `review-step` row (`README.md:236-290`). The README has no `code-review` hit.
+- **13b. CHANGELOG.** A new entry under `## [Unreleased]` (`CHANGELOG.md:5`) names the removed entries, the new command and the migration steps (Requirement 15). Historical entries are not edited.
+- **13c. Skill evals README.** "Thirteen" becomes "Fourteen" and the list gains `review` (`tests/skill_evals/README.md:34-35`), if Q6 is accepted.
+- **13d. `.claude-plugin/README.md`.** Line 26 changes. `.claude-plugin/skills/code-review/` is removed by the plugin rebuild (`build-claude-plugin.sh:26-27`).
+- **13e. Other skills.** `rsi` and `refactoring-protocol` point to `review/SMELLS.md` (Requirement 14).
+
+### Requirement 14 — Removal in the repo (decision 5)
+
+- **14a.** Move `SMELLS.md` first, then delete `agent_notes/data/skills/code-review/`.
+- **14b.** Delete `agent_notes/data/commands/review.md`.
+- **14c.** `agent_notes/data/plugin/claude.yaml:6`: `code-review` becomes `review`.
+- **14d.** `rsi/SKILL.md:32, 43` and `refactoring-protocol/SKILL.md:22` point to `review/SMELLS.md`.
+- **14e.** `THIRD_PARTY_SKILLS.yaml` per Requirement 9.
+
+### Requirement 15 — Migration on the owner's machine (decision 5)
+
+The order keeps at most one `/review` entry at every step. Before step 3 the old command is the one entry. Step 3 installs the skill and removes the command in the same run (Requirement 10c). No other step creates a `/review`. The official plugin's command is `/code-review`, and the af entries are `af:`-prefixed.
+
+1. **Copy first (T01).** Before any deletion, the engine files in `~/code/claude/` are copied into the feature branch. `skills/pr-review/repos/` is not copied into the repo.
+2. **Install the release.** Run `agent-notes install` on the new release. This places the `review` skill, the `review-step` agent, and removes `~/.claude/commands/review.md` (stale cleanup, spec 007). Check: `~/.claude/commands/review.md` is absent and `~/.claude/skills/review` exists. TBD (verify) that the install renames a foreign symlink at `~/.claude/agents/review-step.md` to `.bak` (spec 007 FR-A09). If it does not, remove that one link before this step.
+3. **Verify.** Open a new session, check that one `/review` entry is listed, and run each mode on a fixture (SC-001, SC-002).
+4. **Remove the five hand skill links** (exact list):
+   - `~/.claude/skills/branch-review`
+   - `~/.claude/skills/dual-review`
+   - `~/.claude/skills/pr-review`
+   - `~/.claude/skills/pr-review-loop`
+   - `~/.claude/skills/standards-review`
+5. **Remove the hand agent links** (exact list):
+   - `~/.claude/agents/spec-analyst.md`
+   - `~/.claude/agents/standards-reviewer.md`
+   - and `~/.claude/agents/review-step.md`, if step 2 did not back it up.
+6. **Remove the workflow link, if present.** `~/.claude/workflows` is the optional link in `README.md:96`. TBD (verify) that it exists.
+7. **Uninstall the `af` plugin.** The owner does this. It removes `af:review`, `af:dual-review`, `af:reviewer` and `af:review-engine`. No agent runs it.
+8. **Move the per-repository config.** The owner moves the three files from `~/code/claude/skills/pr-review/repos/` to `~/.config/agent-notes/review/repos/`. No agent opens them.
+9. **Remove the `/add-dir` setting** for `~/code/claude` if it was set (`README.md:116`). TBD (verify) whether it is set.
+10. **Archive, do not delete.** `~/code/claude/` is moved to an archive location after step 3 and T13 pass. The owner decides where. The archive still contains the per-repository files, and it stays outside any repo.
+
+Rollback: reinstall the previous release. The hand links in steps 4-6 are removed only after step 3 passes, so the previous release works until then, except for the steps in step 2 that replace `review-step.md`.
+
+## Success Criteria
+
+- **SC-001 One entry.** After step 2 of Requirement 15, a new session lists exactly one review entry, `review`. `~/.claude/commands/review.md` and the five hand skill links are absent. A test of this fails if an entry is left behind.
+- **SC-002 Four modes.** On a fixture repository, branch, range and loop each produce a report under the documented paths. PR mode produces a report on a PR the owner opens in a private test repository (fixture: TBD (verify)). That PR is same-repository, so the fork rule (SC-012) does not apply to it. Loop mode starts, reports status, and stops.
+- **SC-003 Suite.** `uv run pytest tests/ -q` is green, including the Node wrapper (Requirement 12).
+- **SC-004 Build and validate.** `uv run python -m agent_notes build` and `uv run python -m agent_notes validate` exit 0.
+- **SC-005 Names gate.** `git grep -nE 'code-review|dual-review|branch-review|pr-review|standards-review|af:review|af:dual-review|review-engine'` in the repo returns no hits outside `specs/`, `.claude/`, `CHANGELOG.md` and `docs/PLAN-1.2.0.md`.
+- **SC-006 Client-name gate.** No client, organisation or repository name from the owner's list appears in the repo. The list is a file outside the repo (path chosen by the owner); the gate is `git grep -i -f <that file>` returning no hits, and `test ! -d agent_notes/data/skills/review/repos`. The spec does not name the clients.
+- **SC-007 Engine current.** `node agent_notes/data/skills/review/engine/build.mjs --check` exits 0.
+- **SC-008 Verdict.** A fixture with one confirmed blocking defect prints a "Not ready to merge" line (`check.mjs:264-270`). A fixture where the Standards step fails prints "Readiness not established" (`check.mjs:271-278`). Each fails if the verdict logic regresses.
+- **SC-009 Coverage.** A run's `coverage.json` lists `standards` and `spec` in `ran`, `failed` or `skipped`.
+- **SC-010 Upgrade.** A sandbox install of the pre-change release, upgraded to the new one, leaves no dangling link under `~/.claude` (`find -L ~/.claude -type l` lists none). The harness is TBD (verify) (spec 007 uses a sandbox harness).
+- **SC-011 Size.** `agent-notes validate` reports `review/SKILL.md` at or under 250 lines (Requirement 6a).
+- **SC-012 Fork rule.** On a fixture fork PR with no `runChecksOnForks` key, `suite` and `lint` do not run, and the report states that checks were skipped and why. With `runChecksOnForks: true`, they run. A same-repository PR runs them with or without the key. Fails if the rule regresses.
+
+## Risks
+
+- **Name collision (Q1).** `/review` may resolve to another command. Mitigation: T10 tests it in a live session; fallback `agent-review`.
+- **Loss of unversioned work.** `~/code/claude/` is not a git repository. Mitigation: T01 copies the engine into the branch before any deletion, and records a file list with hashes.
+- **Claude-only tooling.** The Workflow tool and the Agent tool are Claude Code features. Mitigation: Q7 stops with a message elsewhere; no review runs inline.
+- **Client names.** `pr-review/repos/` holds per-repository files, and `pr-review/SKILL.md:105` names one repository's CI workflow. Mitigation: copy excludes `repos/` (T01); the per-repository check moves to config (Requirement 8c); SC-006.
+- **Skill size.** The five hand SKILL.md files total 422 lines. The merged router must fit 250 lines (proposed) with the rules in references. Mitigation: Requirement 6; SC-011.
+- **Upgrade leaves stale links.** Command links rely on spec 007 cleanup (TBD (verify)). Hand links are foreign and are never removed by install (`install_ownership.py:155-162`). Mitigation: Requirement 15 steps 4-6 and SC-010.
+- **Effort on Standards and Spec.** Decision: both run at `high` (Requirement 7c). If the Workflow tool takes no per-step effort (T03), the agent-level `medium` and `low` apply. Mitigation: the T03 gap note, and the owner decides.
+- **Bash inside the Standards step.** `reviewer` has `Bash` (`agents.yaml:40`) and runs the project linter (`reviewer.md:5`). In PR mode that runs the PR's code, including on fork PRs, since the fork rule covers only `suite` and `lint`. Mitigation: none beyond the existing design; listed. The owner may ask for a fork skip on this step too.
+- **PR suite runs PR code.** `run-checks.sh:34` executes config commands in the PR worktree. Mitigation: commands come from the owner's config only, and the "Never" list says so. Fork PRs skip `suite` and `lint` unless `runChecksOnForks: true` (Requirement 8c, decision 7; SC-012). Same-repository PRs still run them, so the exposure there is unchanged.
+- **Spec and delivery overlap (Q3).** The synthesis may report one defect twice. Mitigation: synthesis merges duplicates and names both sources.
+- **Generated engine drift.** Prompts are embedded in `review.js`. Mitigation: SC-007 and the wrapper (Requirement 12).
+- **Stale command after install is invisible to validate.** Mitigation: SC-001 and SC-010.
+- **Official `code-review` plugin.** It is still installed; its command posts comments through `gh pr comment` (cache file, line 2). This change does not disable it. The owner decides (Out of scope).
+- **Cost.** The verify and synthesis steps run on opus. Per-run cost is TBD (measure in T10).
+- **Dangling references.** `check.mjs:8` names a file that does not exist (Investigation, finding 1). Mitigation: T02 removes the reference.
+
+## Out of Scope
+
+- Codex, OpenCode and Copilot review paths beyond the stop message in Requirement 5e.
+- Editing the eight af prompts beyond the `/branch-review` wording.
+- Changing verdict rules in `check.mjs` beyond adding the `standards` and `spec` axes.
+- Changing PR output paths (Q4).
+- Managing the official `code-review` plugin or the `af` plugin, except the owner's uninstall step.
+- Any GitHub write (decision 6).
+- Editing `specs/`, `CHANGELOG.md` history, or `docs/PLAN-1.2.0.md`.
+- Spec 015, which another writer is creating.
+
+## Tickets
+
+See `tasks.md`.
