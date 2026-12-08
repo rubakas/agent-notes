@@ -1,0 +1,27 @@
+{
+  "codeReviewFindings": [
+    {
+      "claim": "Spec: a bid placed after the extension is accepted when the lot's closing time has not moved",
+      "file": "app/models/bid.rb",
+      "line": 11,
+      "quote": "lot.open?(now) && amount.positive?",
+      "verdict": "CONFIRMED",
+      "citationAccurate": true,
+      "evidenceBasis": "file-content",
+      "remedyScope": "single-site",
+      "sites": [],
+      "scope": "introduced",
+      "kind": "defect",
+      "severity": "blocking",
+      "severityRationale": "The worker proposed blocking; the only caller is the public bidding endpoint, so a wrong answer is accepted money, and it stands.",
+      "probes": {
+        "guard": "no validator closes the case",
+        "reachability": "the bidding endpoint passes the request time",
+        "remedy": "compare against the extended closing time",
+        "callers": "one production caller",
+        "scope": "the diff adds the line"
+      },
+      "correctedWording": ""
+    }
+  ]
+}

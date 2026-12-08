@@ -44,6 +44,7 @@ The owner approved each recommended default on 2026-12-09. Each entry below is a
   - Decision: one third-party entry named `review`, with `upstream_path: skills/engineering/code-review` and the agent-flows origin in `local_modifications`.
 - **Q9. Staged release.** `stability: wip` hides a component from the build and listings unless `AGENT_NOTES_ENABLE_WIP` names it (`services/stability.py:4-6`).
   - Decision: `stability: wip` during development, removed in the release commit after T10 passes.
+  - Note (T02): `stability` was not an allowed SKILL.md frontmatter key in `skill_validation.py`, so `agent-notes validate` rejected it. The key was added to the allowed list. The registry already read it. The build still copies a wip skill to `dist/`.
 - **Q10. CI Node version.** The Node tests need Node on the runner, and `validate.yml` has no Node step.
   - Decision: `actions/setup-node` with Node 24, the version the README names for the test run (`~/code/claude/README.md:76`). T09 checks that the runner image accepts it (TBD (verify)).
 
@@ -90,7 +91,7 @@ TBD (verify): whether Claude Code resolves `/review` to a built-in or plugin com
 
 ### Ported copies compared with the originals
 
-- `SMELLS.md`: `~/code/claude/skills/standards-review/SMELLS.md` and `agent_notes/data/skills/code-review/SMELLS.md` are 17 lines each and read identically. A byte diff was not run (no shell). TBD (verify) in T01.
+- `SMELLS.md`: `~/code/claude/skills/standards-review/SMELLS.md` and `agent_notes/data/skills/code-review/SMELLS.md` are 17 lines each and read identically. `cmp` confirmed them byte-identical in T01.
 - `standards-review/SKILL.md` and `code-review/SKILL.md`: the procedure is the same. Differences are the agent names (`standards-reviewer` and `spec-analyst` for `reviewer` and `analyst`), the description ("use the `standards-reviewer` agent"), and the phrase "`spec-analyst` has no Bash" in step 1.
 - `standards-reviewer.md` against agent-notes `reviewer` (`agents.yaml:33-41`): same description and tools. Model is pinned to `claude-sonnet-5-5` (role-based in agent-notes). Effort is `high` (`standards-reviewer.md:8`) against `medium` (`agents.yaml:38`).
 - `spec-analyst.md` against agent-notes `analyst` (`agents.yaml:248-256`): same description and tools. Model is pinned to `claude-haiku-5-5` (role `scout` in agent-notes). Effort is `high` (`spec-analyst.md:9`) against `low` (`agents.yaml:253`).
@@ -194,7 +195,7 @@ The names `dual-review`, `branch-review`, `pr-review`, `standards-review`, `af:r
 | `since <ref>` | range | `<ref>` must match `^[A-Za-z0-9._/#:~^@+-]+$` (`branch-review/SKILL.md:20`); the diff is `<ref>...HEAD` (`standards-review/SKILL.md:23`) |
 | `loop` | loop start | Requirement 8 |
 | `loop stop`, `loop status` | loop control | Requirement 8 |
-| `loop tick` | scheduled tick | internal form written into the cron job prompt (Requirement 8h). Whether a typed `tick` can be told apart from the job's prompt is TBD (verify) |
+| `loop tick` | scheduled tick | internal form written into the cron job prompt (Requirement 8h). A typed `tick` cannot be told apart from the job's own prompt, so the skill runs it as the same read-only tick instead of refusing it (T07) |
 | anything else | refused | prints the grammar and stops |
 
 Ambiguity rules:
@@ -259,7 +260,7 @@ agent_notes/data/skills/review/
   references/
     capture.md                   branch and range capture arguments and input rules
     engine.md                    starting the Workflow, arguments, out/ files
-    report.md                    report sections, verdict line handling
+    output.md                    output file sections, verdict line handling, the answer
     pr-mode.md                   PR mode, steps 1-9
     loop-mode.md                 loop start, stop and status
     standards-spec.md            spec-source search and Standards sources
@@ -279,7 +280,7 @@ Mapping, file by file:
 | Current path (`~/code/claude/…`) | New path (`agent_notes/data/skills/review/…` unless marked) | Status |
 |---|---|---|
 | `skills/branch-review/SKILL.md` | `SKILL.md` and `references/engine.md`, `references/capture.md` | merged |
-| `skills/dual-review/SKILL.md` | `references/report.md` (steps 8 and 9); steps 1-3 and 5 into `capture.md`, `pr-mode.md`; the comparison step dropped | merged, partly dropped |
+| `skills/dual-review/SKILL.md` | `references/output.md` (steps 8 and 9); steps 1-3 and 5 into `capture.md`, `pr-mode.md`; the comparison step dropped | merged, partly dropped |
 | `skills/standards-review/SKILL.md` | `references/standards-spec.md` | merged; agent names changed |
 | `skills/standards-review/SMELLS.md` | `SMELLS.md` | kept (identical on read) |
 | `skills/pr-review/SKILL.md` | `SKILL.md` (grammar, "Never") and `references/pr-mode.md` | merged; the rspec check moves to per-repository config |
@@ -323,7 +324,7 @@ Size rules:
 - **7c. Effort (decision 8).** The Standards and Spec steps run at `high`, as the hand copies do (`standards-reviewer.md:8`, `spec-analyst.md:9`). They use agent-notes `reviewer` and `analyst`, whose agent-level effort is `medium` and `low` (`agents.yaml:38`, `:253`). T03 checks whether the Workflow tool accepts a per-step effort (TBD (verify)) and passes `high` if it does. If it does not, T03 records the gap, and the owner decides (Risks).
   - **Result (T03).** The step options the engine passes to `agent()` are `agentType`, `label`, `phase`, `model` and `schema` (`engine/review.template.js`), and no file of the engine or its README names an effort option. Standards and Spec therefore run at the agent-level effort (`medium` and `low`). No agent copy was made, and the owner decides (Risks).
 - **7d. Role.** Whether a workflow step's explicit `model` overrides the agent's role model is TBD (verify). `review.js:538` passes `model`.
-- **7e. Counts.** Agent count goes from 20 to 21 (`README.md:3`). Tests that count agents: TBD (verify) in T04.
+- **7e. Counts.** Agent count goes from 20 to 21 (`README.md:3`). No test counts agents by number; the full suite passes with 21 (T04). The rendered `review-step` carries the shared rules block, which a test requires of every Claude agent.
 
 ### Requirement 8 — Modes, state and output (decisions 2, 4; Q4, Q5)
 
@@ -333,7 +334,7 @@ Size rules:
   - config is read from `~/.config/agent-notes/review/repos/<owner>__<repo>.json`, and the notes file beside it. The lookup is passed as `--config` (`state.mjs:510-512`);
   - the rspec schema-drift step is a per-repository config key, not text in the skill;
   - the "Never" list adds: `suite` and `lint` commands run the PR's own code, they come only from the owner's config, and they do not run on a fork PR unless the config sets `runChecksOnForks: true`.
-  - **Fork rule (decision 7).** A fork PR is one whose head repository differs from its base repository. For such a PR, `suite` and `lint` are skipped unless `runChecksOnForks: true` is set in the per-repository config. The report then says that checks were skipped and why. Fork detection uses `isCrossRepository` from `gh pr view --json`, TBD (verify) against the `gh` calls in `state.mjs`.
+  - **Fork rule (decision 7).** A fork PR is one whose head repository differs from its base repository. For such a PR, `suite` and `lint` are skipped unless `runChecksOnForks: true` is set in the per-repository config. The report then says that checks were skipped and why. Fork detection uses `isCrossRepository`, a JSON field of both `gh pr list` and `gh pr view` (checked in `gh`'s own field list, T06); `state.mjs` reports it as `fork` on each PR to review, and `run-checks.sh --fork` applies the rule.
   - **Fork rule, Standards step (added 2026-12-09).** On a fork PR the Standards step's brief also tells the `reviewer` agent to run no command from the PR checkout, no linter and no tests, so the step is read-only. `references/pr-mode.md` states it, the Standards prompt carries it when the engine arg `noCommands` is true, and the SKILL passes `noCommands: true` when `fork` is true.
 - **8d. Config location (proposed).** `~/.config/agent-notes/review/repos/` mirrors `catalog_loader.py:19`. The folder is outside every repo. No copy is written under any repo.
 - **8e. Missing config.** The run stops and prints the path it expected (`state.mjs:183`) (Q5).
@@ -367,7 +368,7 @@ Size rules:
 
 - **12a.** A new pytest module `tests/integration/review/test_review_node.py` runs `node --test` over `tests/node/review/*.test.mjs` (quoted glob, `README.md:76`) and `node engine/build.mjs --check`. It fails when `node` is absent; it does not skip.
 - **12b.** `.github/workflows/validate.yml` gains an `actions/setup-node` step with Node 24, before the pytest step. The other steps (`validate.yml:15-27`) are unchanged.
-- **12c.** Whether pytest collects the new module under the current configuration is TBD (verify) (`pyproject.toml` not read).
+- **12c.** Whether pytest collects the new module under the current configuration Resolved (T09): `pyproject.toml` sets `testpaths = ["tests"]`, and pytest collects the module.
 
 ### Requirement 13 — Docs and metadata (decision 1)
 
