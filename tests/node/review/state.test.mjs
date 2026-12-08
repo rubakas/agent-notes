@@ -512,6 +512,36 @@ test("without a config for the repository the scan stops", (t) => {
   const r = env.run(["scan", "--repo-root", env.root]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /no config for this repository/);
+  assert.match(r.stderr, /~\/\.config\/agent-notes\/review\/repos\/<owner>__<repo>\.json/);
+});
+
+test("a config file that does not exist stops the scan and names its path", (t) => {
+  const env = makeEnv(t);
+  env.setList([]);
+  const missing = path.join(env.base, "repos", "o__r.json");
+  const r = env.run(["scan", "--repo-root", env.root, "--config", missing]);
+  assert.equal(r.status, 2);
+  assert.ok(r.stderr.includes(`no config for this repository: ${missing}`), r.stderr);
+});
+
+test("a fork PR is marked in the scan and in select, a same-repository PR is not", (t) => {
+  const env = makeEnv(t);
+  const head1 = env.commit(env.baseSha, "a1", 1);
+  const head2 = env.commit(env.baseSha, "b1", 2);
+  const head3 = env.commit(env.baseSha, "c1", 3);
+  env.setList([
+    pr(1, head1, { isCrossRepository: true }),
+    pr(2, head2, { isCrossRepository: false }),
+    pr(3, head3),
+  ]);
+  const scan = env.scan();
+  assert.equal(scan.status, 0, scan.stderr);
+  const forkOf = Object.fromEntries(scan.json.review.map((entry) => [entry.number, entry.fork]));
+  assert.deepEqual(forkOf, { 1: true, 2: false, 3: false });
+
+  env.setView(pr(1, head1, { isCrossRepository: true }));
+  const selected = env.cmd("select", "1");
+  assert.equal(selected.json.review[0].fork, true);
 });
 
 test("only read commands reach gh and git", (t) => {
@@ -525,11 +555,10 @@ test("only read commands reach gh and git", (t) => {
   env.setList([pr(1, head2)]);
   env.scan();
   env.cmd("select", "1");
-  env.run(["scan", "--repo-root", env.root]); // the config lookup path, via gh repo view
 
   const ghCalls = env.ghLog().map((l) => l.split(" ").slice(0, 2).join(" "));
   assert.ok(ghCalls.length > 0);
-  for (const call of ghCalls) assert.ok(["pr list", "pr view", "repo view"].includes(call), `unexpected gh call: ${call}`);
+  for (const call of ghCalls) assert.ok(["pr list", "pr view"].includes(call), `unexpected gh call: ${call}`);
   assert.ok(env.ghLog().every((l) => !/(^| )(-X|--method|-f|-F|--field|--raw-field)( |$)/.test(l)));
 
   const gitCalls = env.gitLog().map((l) => l.split(" ")[2]);

@@ -1,7 +1,7 @@
 // The helper scripts around state.mjs: comments-digest.mjs, run-checks.sh, in-worktree.sh.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -75,4 +75,54 @@ test("in-worktree.sh runs the command from the worktree root", (t) => {
   const r = spawnSync(path.join(SCRIPTS, "in-worktree.sh"), [dir, "pwd"], { encoding: "utf8" });
   assert.equal(r.stdout.trim(), dir);
   assert.equal(spawnSync(path.join(SCRIPTS, "in-worktree.sh"), [path.join(dir, "nope"), "pwd"]).status, 2);
+});
+
+test("run-checks.sh --fork runs nothing unless the config sets runChecksOnForks", (t) => {
+  const dir = tempDir(t);
+  const worktree = path.join(dir, "wt");
+  mkdirSync(worktree);
+  const marker = path.join(dir, "ran");
+  const commands = { suite: `touch '${marker}'; echo 'Summary: 1 examples, 0 failures'`, lint: [`touch '${marker}.lint'`] };
+  const write = (name, extra) => {
+    const file = path.join(dir, name);
+    writeFileSync(file, JSON.stringify({ ...commands, ...extra }));
+    return file;
+  };
+  const run = (config, logs, ...flags) =>
+    spawnSync(path.join(SCRIPTS, "run-checks.sh"), [...flags, worktree, logs, config], { encoding: "utf8" });
+
+  for (const [name, extra] of [["absent", {}], ["false", { runChecksOnForks: false }], ["string", { runChecksOnForks: "true" }]]) {
+    const logs = path.join(dir, `logs-${name}`);
+    const r = run(write(`${name}.json`, extra), logs, "--fork");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^checks skipped: this PR comes from a fork .* does not set runChecksOnForks: true$/m, name);
+    assert.deepEqual(readdirSync(logs), ["checks-skipped.txt"], name);
+    assert.match(readFileSync(path.join(logs, "checks-skipped.txt"), "utf8"), /checks skipped/);
+    assert.equal(existsSync(marker) || existsSync(`${marker}.lint`), false, `${name}: a command ran`);
+  }
+
+  const logs = path.join(dir, "logs-on");
+  const r = run(write("on.json", { runChecksOnForks: true }), logs, "--fork");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^Summary: 1 examples, 0 failures$/m);
+  const files = readdirSync(logs);
+  assert.equal(files.length, 2);
+  assert.ok(files.includes("suite.log") && files.some((f) => f.startsWith("lint-01")));
+  assert.equal(existsSync(marker) && existsSync(`${marker}.lint`), true);
+});
+
+test("run-checks.sh runs both halves for a same-repository PR with or without the key", (t) => {
+  const dir = tempDir(t);
+  const worktree = path.join(dir, "wt");
+  mkdirSync(worktree);
+  for (const [name, extra] of [["without", {}], ["with", { runChecksOnForks: false }]]) {
+    const config = path.join(dir, `${name}.json`);
+    writeFileSync(config, JSON.stringify({ suite: "echo 'Summary: 2 examples, 0 failures'", lint: ["echo ok"], ...extra }));
+    const logs = path.join(dir, `logs-${name}`);
+    const r = spawnSync(path.join(SCRIPTS, "run-checks.sh"), [worktree, logs, config], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^Summary: 2 examples, 0 failures$/m, name);
+    assert.equal(readdirSync(logs).includes("checks-skipped.txt"), false, name);
+    assert.equal(readdirSync(logs).length, 2, name);
+  }
 });

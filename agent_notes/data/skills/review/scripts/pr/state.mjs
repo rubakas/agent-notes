@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Review state for the pr-review skill: which PRs to review this tick, and the locks.
+// Review state for the review skill's PR mode: which PRs to review this tick, and the locks.
 // Node built-ins only. gh and git run through spawnSync with argv arrays, never a shell,
-// and only for reads: `gh pr list|view`, `gh repo view`, `git fetch|merge-base|cat-file`.
+// and only for reads: `gh pr list|view`, `git fetch|merge-base|cat-file`.
 //
-//   node state.mjs scan [--repo-root <dir>] [--config <file>]
+//   node state.mjs scan --config <file> [--repo-root <dir>]
 //   node state.mjs select <n> [--repo-root <dir>]
 //   node state.mjs begin <n> <head>
 //   node state.mjs done <n> <head> <report> <verdict>
@@ -29,16 +29,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NUM_RE = /^[1-9][0-9]{0,8}$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
-const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
 const PR_LIST_LIMIT = 100;
-const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,title,author,updatedAt";
+const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,isCrossRepository,title,author,updatedAt";
 
 class Fail extends Error {
   constructor(code, message) {
@@ -166,6 +163,7 @@ function normPr(raw) {
     base,
     headRef: REF_RE.test(headRef) ? headRef : "",
     isDraft: raw.isDraft === true,
+    fork: raw.isCrossRepository === true,
     title: typeof raw.title === "string" ? raw.title : "",
     author: typeof raw.author?.login === "string" ? raw.author.login : "",
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
@@ -174,11 +172,9 @@ function normPr(raw) {
 }
 
 function loadConfig(root, opts) {
-  let file = opts.config;
+  const file = opts.config;
   if (!file) {
-    const repo = ghJson(root, ["repo", "view", "--json", "nameWithOwner"]).nameWithOwner;
-    if (!REPO_RE.test(String(repo))) die(2, "gh repo view returned no usable nameWithOwner");
-    file = path.join(SCRIPT_DIR, "..", "repos", `${repo.replace("/", "__")}.json`);
+    die(2, "no config for this repository: pass --config <file>, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json");
   }
   if (!existsSync(file)) die(2, `no config for this repository: ${file}`);
   let cfg;
@@ -239,6 +235,7 @@ function plan(root, pr, entry) {
     headRef: pr.headRef,
     title: pr.title,
     author: pr.author,
+    fork: pr.fork,
     mode,
     kind,
     reviewBase,
