@@ -100,6 +100,37 @@ def make_repo():
 
 
 @pytest.fixture
+def transcript_lines():
+    """Builders for hand-written transcript lines in the shape the cost backend reads."""
+    import json
+    from types import SimpleNamespace
+
+    def user(text, blocks=False):
+        content = [{"type": "text", "text": text}] if blocks else text
+        return json.dumps({"type": "user", "timestamp": "2026-12-08T10:00:00Z",
+                           "message": {"role": "user", "content": content}})
+
+    def assistant(text="", tools=()):
+        content = [{"type": "text", "text": text}] if text else []
+        content += [{"type": "tool_use", "name": n, "input": i} for n, i in tools]
+        return json.dumps({"type": "assistant", "timestamp": "2026-12-08T10:00:01Z",
+                           "message": {"role": "assistant", "model": "m", "content": content,
+                                       "usage": {"input_tokens": 1, "output_tokens": 1}}})
+
+    def tool_result(text="ok"):
+        return json.dumps({"type": "user", "toolUseResult": {"stdout": text},
+                           "message": {"role": "user",
+                                       "content": [{"type": "tool_result", "content": text}]}})
+
+    def write(path, lines):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+    return SimpleNamespace(user=user, assistant=assistant, tool_result=tool_result, write=write)
+
+
+@pytest.fixture
 def brain_env(tmp_path, monkeypatch, make_repo):
     """A configured brain under tmp_path, an isolated index cache, and cwd inside a repository."""
     import json

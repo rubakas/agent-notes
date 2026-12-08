@@ -10,6 +10,7 @@ class MemoryConfig:
     backend: str = "local"        # "obsidian" | "local"
     path: str = ""                # vault root (obsidian) or memory dir (local). empty = use default
     strategy: str = "single-brain"  # obsidian-only: "single-brain" | "per-project"
+    prompt_recall: bool = True    # brain-only: inject matching notes on every prompt
 
 
 @dataclass
