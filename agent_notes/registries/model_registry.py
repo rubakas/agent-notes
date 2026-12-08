@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Optional
-from functools import lru_cache
 
 from ..config import DATA_DIR
 from ..domain.model import Model
@@ -109,9 +108,3 @@ def load_model_registry(models_dir: Optional[Path] = None) -> ModelRegistry:
 
     from .catalog_loader import load_catalog
     return ModelRegistry(load_catalog())
-
-
-@lru_cache(maxsize=1)
-def default_model_registry() -> ModelRegistry:
-    """Cached singleton."""
-    return load_model_registry()
