@@ -39,6 +39,44 @@ def test_copy_skills_copies_all_skill_dirs(tmp_path):
     assert "beta" in names
 
 
+def _copy_with_wip_skill(tmp_path, monkeypatch, enable=None):
+    skills_src = tmp_path / "skills"
+    for name, extra in (("stable", ""), ("wipped", "stability: wip\n")):
+        (skills_src / name).mkdir(parents=True)
+        (skills_src / name / "SKILL.md").write_text(f"---\nname: {name}\n{extra}---\n")
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    if enable is None:
+        monkeypatch.delenv("AGENT_NOTES_ENABLE_WIP", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_NOTES_ENABLE_WIP", enable)
+
+    import agent_notes.config as config_mod
+
+    def fake_find_skill_dirs():
+        return sorted(d for d in skills_src.iterdir() if d.is_dir() and (d / "SKILL.md").exists())
+
+    with patch.object(_build_mod, "DIST_DIR", dist_dir), \
+         patch.object(config_mod, "find_skill_dirs", fake_find_skill_dirs):
+        return {p.name for p in _build_mod.copy_skills()}
+
+
+def test_copy_skills_skips_wip_skills(tmp_path, monkeypatch):
+    assert _copy_with_wip_skill(tmp_path, monkeypatch) == {"stable"}
+
+
+def test_copy_skills_ships_a_wip_skill_the_override_names(tmp_path, monkeypatch):
+    assert _copy_with_wip_skill(tmp_path, monkeypatch, enable="wipped") == {"stable", "wipped"}
+
+
+def test_no_shipped_skill_is_wip_by_accident(monkeypatch):
+    from agent_notes.config import find_skill_dirs
+
+    monkeypatch.delenv("AGENT_NOTES_ENABLE_WIP", raising=False)
+    hidden = sorted(d.name for d in find_skill_dirs() if not _build_mod._skill_is_visible(d))
+    assert hidden == ["review"]
+
+
 def test_copy_global_files_returns_list_of_paths(tmp_path):
     """copy_global_files() should return a list of Path objects without error."""
     result = _build_mod.copy_global_files()

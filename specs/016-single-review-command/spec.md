@@ -44,7 +44,7 @@ The owner approved each recommended default on 2026-12-09. Each entry below is a
   - Decision: one third-party entry named `review`, with `upstream_path: skills/engineering/code-review` and the agent-flows origin in `local_modifications`.
 - **Q9. Staged release.** `stability: wip` hides a component from the build and listings unless `AGENT_NOTES_ENABLE_WIP` names it (`services/stability.py:4-6`).
   - Decision: `stability: wip` during development, removed in the release commit after T10 passes.
-  - Note (T02): `stability` was not an allowed SKILL.md frontmatter key in `skill_validation.py`, so `agent-notes validate` rejected it. The key was added to the allowed list. The registry already read it. The build still copies a wip skill to `dist/`.
+  - Note (T02): `stability` was not an allowed SKILL.md frontmatter key in `skill_validation.py`, so `agent-notes validate` rejected it. The key was added to the allowed list. The registry already read it. `copy_skills` in the build did not honour it, so a wip skill reached `dist/` and the install; it now skips a wip skill unless `AGENT_NOTES_ENABLE_WIP` names it. While `review` is wip, build with `AGENT_NOTES_ENABLE_WIP=review` to test the install.
 - **Q10. CI Node version.** The Node tests need Node on the runner, and `validate.yml` has no Node step.
   - Decision: `actions/setup-node` with Node 24, the version the README names for the test run (`~/code/claude/README.md:76`). T09 checks that the runner image accepts it (TBD (verify)).
 
