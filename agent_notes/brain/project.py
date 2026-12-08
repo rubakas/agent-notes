@@ -12,6 +12,13 @@ GIT_TIMEOUT = 2
 _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://")
 _USERINFO_RE = re.compile(r"^[^@/]*@")
 _UNSAFE_RE = re.compile(r"[^a-z0-9.-]")
+_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,79}")
+_RESERVED = frozenset({"review", "_global"})
+
+
+def valid_slug(slug: str) -> bool:
+    """A slug is one safe folder name: never a path, never `.` or `..`, never a layout folder."""
+    return bool(_SLUG_RE.fullmatch(slug)) and slug not in _RESERVED
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -31,10 +38,14 @@ def repo_root(cwd: Path) -> Path:
 
 
 def normalise_remote(url: str) -> str:
+    """Path separators become `--`; a remote the mapping would blur gets a hash so it stays distinct."""
     url = _SCHEME_RE.sub("", url.strip().lower())
     url = _USERINFO_RE.sub("", url)
     url = re.sub(r"\.git/?$", "", url)
-    return _UNSAFE_RE.sub("-", url).strip("-")
+    name = url.replace("/", "--").replace(":", "--")
+    lossy = "--" in url or bool(_UNSAFE_RE.search(name))
+    name = _UNSAFE_RE.sub("-", name).strip("-.")
+    return f"{name}-{_hash8(url)}" if name and lossy else name
 
 
 def _hash8(value: str) -> str:
@@ -50,7 +61,7 @@ def _fit(name: str, suffix_source: str) -> str:
 def project_slug(cwd: Path | str) -> str:
     root = repo_root(Path(cwd).resolve())
     remote = normalise_remote(_git(root, "config", "--get", "remote.origin.url"))
-    if remote:
+    if remote and valid_slug(_fit(remote, remote)):
         return _fit(remote, remote)
-    base = _UNSAFE_RE.sub("-", root.name.lower()).strip("-") or "project"
+    base = _UNSAFE_RE.sub("-", root.name.lower()).strip("-.") or "project"
     return _fit(f"{base}-{_hash8(str(root))}", str(root))

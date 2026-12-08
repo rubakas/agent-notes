@@ -88,3 +88,10 @@ def test_note_files_skips_review_hidden_and_non_md(tmp_path):
     (tmp_path / ".obsidian" / "o.md").write_text("x")
     (tmp_path / "_global" / "g.md").write_text("x")
     assert sorted(p.name for p in fs.note_files(tmp_path)) == ["a.md", "g.md"]
+
+
+def test_note_folder_refuses_to_leave_the_brain(tmp_path):
+    note = make()
+    note.project = "../../outside"
+    with pytest.raises(ValueError):
+        fs.note_folder(tmp_path / "brain", note)

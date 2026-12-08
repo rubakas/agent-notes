@@ -10,7 +10,7 @@
 # Example (delete when you add your own):
 #
 #   - question: "Why did we pick SQLite FTS5 for the demo search?"
-#     project: github.com-acme-widgets
+#     project: github.com--acme--widgets
 #     expect: "Use FTS5"
 #     keywords: [fts5, sqlite, search]
 []

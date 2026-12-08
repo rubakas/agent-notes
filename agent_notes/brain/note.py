@@ -9,12 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from ..services._memory_utils import _slug
+from .project import valid_slug
 
 SCOPES = ("project", "global", "private")
 SOURCES = ("user", "agent", "external")
 TYPES = ("pattern", "decision", "mistake", "context", "feedback", "session")
 REQUIRED_KEYS = ("id", "created", "project", "scope", "source", "type", "title")
 MAX_BODY_CHARS = 20_000
+MAX_TITLE_CHARS = 200
 
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9-]+")
 
@@ -59,6 +61,8 @@ def validate(note: Note) -> None:
     for key in REQUIRED_KEYS:
         if not str(getattr(note, key) or "").strip():
             raise NoteError(f"missing required key: {key}")
+    if not valid_slug(note.project):
+        raise NoteError(f"invalid project: {note.project!r}")
     if note.scope not in SCOPES:
         raise NoteError(f"invalid scope: {note.scope}")
     if note.source not in SOURCES:

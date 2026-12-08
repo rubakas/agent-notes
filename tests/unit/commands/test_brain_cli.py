@@ -184,3 +184,17 @@ def test_every_action_exits_0_or_1(brain_env, action, monkeypatch):
     args = {"add": add_args("t", body_file="-"), "search": query_args("search", "x"),
             "recall": query_args("recall")}.get(action, Namespace(action=action))
     assert cmd.brain(args) in (0, 1)
+
+
+@pytest.mark.parametrize("project", ["../../escaped", "/tmp/abs", "..", "a/b", "_global", "Review"])
+def test_add_refuses_a_project_that_is_not_a_slug(brain_env, monkeypatch, capsys, project, tmp_path):
+    assert put("t", "body", monkeypatch, project=project) == 1
+    assert "invalid project" in capsys.readouterr().err
+    assert not brain_env.root.exists() or not any(brain_env.root.rglob("*.md"))
+    assert not (tmp_path / "escaped").exists()
+
+
+def test_add_refuses_a_title_over_200_characters(brain_env, monkeypatch, capsys):
+    assert put("t" * 201, "body", monkeypatch) == 1
+    assert "title is over 200" in capsys.readouterr().err
+    assert put("t" * 200, "body", monkeypatch) == 0

@@ -6,7 +6,7 @@ from agent_notes.brain import note as n
 def make(**over):
     base = dict(
         id="20261208T101502Z-3fa9c1", created="2026-12-08T10:15:02Z",
-        project="github.com-acme-widgets", scope="project", source="agent",
+        project="github.com--acme--widgets", scope="project", source="agent",
         type="decision", title='Use "FTS5": for demo', body="Body text.",
     )
     base.update(over)
@@ -76,3 +76,9 @@ def test_body_hash_ignores_whitespace_and_case_but_not_project_or_type():
 
 def test_new_id_shape():
     assert n.new_id("2026-12-08T10:15:02Z").startswith("20261208T101502Z-")
+
+
+@pytest.mark.parametrize("project", ["../../x", "/abs/path", "..", ".", "a/b", "_global", "Review", ".hidden"])
+def test_project_that_is_not_a_slug_is_refused(project):
+    with pytest.raises(n.NoteError):
+        n.render(make(project=project))

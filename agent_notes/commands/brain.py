@@ -63,6 +63,8 @@ def add(args) -> int:
     root = brain_root()
     if root is None:
         return _err(NO_BRAIN)
+    if len(args.title.strip()) > notemod.MAX_TITLE_CHARS:
+        return _err(f"title is over {notemod.MAX_TITLE_CHARS} characters")
     title, title_hits = redact(args.title.strip())
     try:
         body = _read_body(args.body_file)

@@ -15,10 +15,14 @@ REVIEW_DIR = "Review"
 
 def note_folder(brain: Path, note: notemod.Note) -> Path:
     if note.source == "external":
-        return brain / REVIEW_DIR
-    if note.scope == "global":
-        return brain / GLOBAL_DIR
-    return brain / note.project
+        folder = brain / REVIEW_DIR
+    elif note.scope == "global":
+        folder = brain / GLOBAL_DIR
+    else:
+        folder = brain / note.project
+    if not folder.resolve().is_relative_to(brain.resolve()):
+        raise ValueError(f"refusing to write outside the brain: {folder}")
+    return folder
 
 
 def init_brain(brain: Path) -> None:

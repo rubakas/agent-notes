@@ -125,7 +125,7 @@ Sources: https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/
   ---
   id: "20261208T101502Z-3fa9c1"
   created: "2026-12-08T10:15:02Z"
-  project: "github.com-acme-widgets"
+  project: "github.com--acme--widgets"
   scope: project
   source: agent
   type: decision
@@ -151,7 +151,7 @@ Sources: https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/
 
 - **3a. Repository root.** `git -C <cwd> rev-parse --show-toplevel`, with a 2-second timeout. If git fails, the root is `<cwd>`. No git lookup exists in the repo today (Investigation).
 - **3b. Slug.** The first rule that applies:
-  1. An `origin` remote exists. Lowercase the URL, remove the scheme, user information and a trailing `.git`, then replace each character outside `[a-z0-9.-]` with `-`. Example: `git@github.com:acme/widgets.git` gives `github.com-acme-widgets`.
+  1. An `origin` remote exists. Lowercase the URL, remove the scheme, user information and a trailing `.git`, then replace `/` and `:` with `--` and each other character outside `[a-z0-9.-]` with `-`. When the mapping could blur two remotes (the URL already held `--` or a replaced character), an 8-hex hash of the cleaned URL is appended, so distinct remotes never share a slug. Example: `git@github.com:acme/widgets.git` gives `github.com--acme--widgets`. A slug must match `^[a-z0-9][a-z0-9.-]{0,79}$` and may not be `review` or `_global`; a remote that yields no valid slug (for example `https://..`) uses rule 2 instead. `--project` and every note's `project` key are held to the same rule.
   2. Otherwise `<basename of root>-<first 8 hex of SHA-256 of the absolute root path>`. Example: `scratch-tool-3fa9c1d2`.
 - **3c. Length.** At most 80 characters. A longer name part is shortened and the hash suffix is kept.
 - **3d. Same name, different repositories.** Two repositories with the same basename and different remotes never share a slug. SC-003 tests this.
