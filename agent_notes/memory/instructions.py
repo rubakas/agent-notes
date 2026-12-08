@@ -25,11 +25,19 @@ def _resolve_memory_path(st) -> Optional[str]:
     return str(resolved)
 
 
-def _memory_path(st) -> str:
+def _effective_backend(st, cli_backend=None) -> str:
+    """The memory backend a CLI actually gets: the brain text is only for CLIs that run the brain hooks."""
+    name = st.memory.backend
+    if name == "brain" and cli_backend is not None and not cli_backend.supports("brain_hooks"):
+        return "local"
+    return name
+
+
+def _memory_path(st, cli_backend=None) -> str:
     """Return the vault/memory path string for {{MEMORY_PATH}} substitution in agent prompts."""
     # For the local provider, agent-notes steps aside — there is no agent-notes
     # store to point at; the AI CLI handles memory natively.
-    if st is not None and st.memory.backend not in ("obsidian", "brain"):
+    if st is not None and _effective_backend(st, cli_backend) not in ("obsidian", "brain"):
         return "your AI CLI's native memory"
     resolved = _resolve_memory_path(st)
     if resolved is None:
@@ -37,14 +45,14 @@ def _memory_path(st) -> str:
     return resolved
 
 
-def _memory_reading_guide(st) -> str:
+def _memory_reading_guide(st, cli_backend=None) -> str:
     """Return backend-appropriate reading instructions for {{MEMORY_READING_GUIDE}} substitution."""
     from ..constants import Obsidian
 
     if st is None:
         return "Memory is not configured. Proceed without reading any shared state."
 
-    backend = st.memory.backend
+    backend = _effective_backend(st, cli_backend)
 
     resolved = _resolve_memory_path(st)
     if resolved is None:
@@ -82,7 +90,7 @@ def _memory_reading_guide(st) -> str:
     )
 
 
-def _memory_instructions(st) -> str:
+def _memory_instructions(st, cli_backend=None) -> str:
     """Return memory instructions text based on the configured backend."""
     if st is None:
         return (
@@ -91,7 +99,7 @@ def _memory_instructions(st) -> str:
             "Types: `pattern`, `decision`, `mistake`, `context`. Agent: `lead`."
         )
 
-    backend = st.memory.backend
+    backend = _effective_backend(st, cli_backend)
 
     resolved = _resolve_memory_path(st)
     if resolved is None:

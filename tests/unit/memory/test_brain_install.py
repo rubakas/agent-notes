@@ -189,3 +189,18 @@ def test_old_memory_commands_point_to_brain(brain_env, capsys):
         notes.do_add("t", "b")
     assert exc.value.code == 1
     assert "agent-notes brain add" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cli,gets_brain_text", [("claude", True), ("codex", False), ("opencode", False)])
+def test_brain_text_only_renders_for_clis_with_the_brain_hooks(cli, gets_brain_text):
+    from agent_notes.memory.instructions import _memory_instructions, _memory_path, _memory_reading_guide
+    from agent_notes.registries.cli_registry import load_registry
+
+    backend = load_registry().get(cli)
+    state = State(memory=MemoryConfig(backend="brain", path="/x/brain"))
+    rendered = (_memory_instructions(state, backend), _memory_reading_guide(state, backend))
+    assert any("agent-notes brain" in text for text in rendered) is gets_brain_text
+    assert (_memory_path(state, backend) == "/x/brain") is gets_brain_text
+    if not gets_brain_text:
+        assert "native memory" in _memory_path(state, backend)
+        assert "handled locally by your AI CLI" in rendered[0]

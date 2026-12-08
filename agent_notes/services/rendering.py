@@ -462,11 +462,6 @@ def generate_agent_files(agents_config: Dict[str, Any],
             _agent_include_skip = _agent_include_skip | {"discoveries"}
         prompt_content = expand_includes(prompt_content, AGENTS_DIR / "shared", skip=_agent_include_skip)
 
-        # Substitute {{MEMORY_PATH}} with the configured vault/memory path.
-        prompt_content = prompt_content.replace("{{MEMORY_PATH}}", _memory_path(_st))
-        prompt_content = prompt_content.replace("{{MEMORY_READING_GUIDE}}", _memory_reading_guide(_st))
-        prompt_content = prompt_content.replace("{{MEMORY_INSTRUCTIONS}}", _memory_instructions(_st))
-
         # Generate for each backend that supports agents
         for backend in registry.available():
             if not backend.supports("agents"):
@@ -522,7 +517,10 @@ def generate_agent_files(agents_config: Dict[str, Any],
             }
             
             # Apply post-processing transformation (e.g., strip memory section)
-            body = template.post_process(_substitute_tool_names(prompt_content, backend.name), ctx)
+            per_cli = prompt_content.replace("{{MEMORY_PATH}}", _memory_path(_st, backend))
+            per_cli = per_cli.replace("{{MEMORY_READING_GUIDE}}", _memory_reading_guide(_st, backend))
+            per_cli = per_cli.replace("{{MEMORY_INSTRUCTIONS}}", _memory_instructions(_st, backend))
+            body = template.post_process(_substitute_tool_names(per_cli, backend.name), ctx)
 
             # Apply user patch if present
             patch = get_patch(agent_name, user_config)
