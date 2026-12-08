@@ -145,7 +145,7 @@ def reindex(brain: Path, index: Path | None = None) -> tuple[int, list[tuple[Pat
     """Rebuild the index from files. Returns (indexed count, skipped files with reasons)."""
     index = index or index_path()
     index.parent.mkdir(parents=True, exist_ok=True)
-    tmp = index.with_name(index.name + ".tmp")
+    tmp = index.with_name(f"{index.name}.{os.getpid()}.tmp")
     for stale in (tmp, tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm")):
         stale.unlink(missing_ok=True)
     conn = sqlite3.connect(tmp)
