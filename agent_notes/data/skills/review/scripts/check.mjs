@@ -4,8 +4,7 @@
 //
 // This is a deliberately small JSON-schema checker: it supports exactly the keywords
 // those schemas use and THROWS on any other keyword, so a future schema edit cannot
-// be silently left unchecked. Codex has no subagent-side schema validation, so this
-// is the gate its procedure (references/codex.md) runs on verify and delivery output.
+// be silently left unchecked. It is the gate the review runs on verify and delivery output.
 //
 //   node check.mjs <findings|delivery> <file.json>
 //   node check.mjs verdict <runDir>

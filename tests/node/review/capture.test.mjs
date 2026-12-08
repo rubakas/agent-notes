@@ -27,7 +27,7 @@ import { join, isAbsolute } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const SCRIPT = fileURLToPath(new URL("../scripts/capture.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../../agent_notes/data/skills/review/scripts/capture.mjs", import.meta.url));
 
 // The script is plain ESM outside tsconfig's program, so its surface is declared
 // here and the module is loaded by a computed specifier rather than a static import.

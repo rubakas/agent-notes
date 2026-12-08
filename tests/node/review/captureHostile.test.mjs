@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const SCRIPT = join(root, "scripts", "capture.mjs");
 
 const mjsCore = await import(pathToFileURL(join(root, "scripts", "lib", "reviewCapture.mjs")).href);

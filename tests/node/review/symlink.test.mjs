@@ -1,4 +1,4 @@
-// The skill is linked into ~/.claude/skills, so the scripts run through a symlinked path.
+// The skill can be linked into ~/.claude/skills, so the scripts run through a symlinked path.
 // import.meta.url is symlink-resolved and process.argv[1] is not: the main-module guard must
 // resolve argv[1] too, or the script exits 0 having done nothing.
 
@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const realSkill = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
+const realSkill = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review"));
 let root;
 let linkSkill;
 let missingDir;
@@ -18,7 +18,7 @@ let missingDir;
 before(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "af-symlink-")));
   mkdirSync(join(root, "skills"));
-  linkSkill = join(root, "skills", "branch-review");
+  linkSkill = join(root, "skills", "review");
   symlinkSync(realSkill, linkSkill);
   missingDir = join(root, "nonexistent");
 });

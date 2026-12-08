@@ -1,7 +1,7 @@
 // The built engine must behave exactly like the agent-flows engine it was ported from
 // (the fixture, never edited): same agent calls in the same order, same result or error.
 // The only allowed differences are the agentType name, meta.name and meta.description,
-// and the "start it through /branch-review" message.
+// and the "start it through /review" message.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import vm from "node:vm";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OLD_PATH = join(here, "fixtures", "agent-flows-review-engine@d746331.js");
-const NEW_PATH = join(here, "..", "..", "..", "workflows", "review.js");
+const NEW_PATH = join(here, "..", "..", "..", "agent_notes", "data", "skills", "review", "engine", "review.js");
 
 const OLD_SRC = readFileSync(OLD_PATH, "utf8");
 const NEW_SRC = readFileSync(NEW_PATH, "utf8");
@@ -154,7 +154,10 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     assert.equal(before.calls.length, 0);
     assert.equal(after.calls.length, 0);
     assert.match(before.outcome.error, /start it through \/af:review$/);
-    assert.equal(after.outcome.error, before.outcome.error.replace("/af:review", "/branch-review"));
+    assert.equal(
+      after.outcome.error,
+      before.outcome.error.replace("/af:review", "/review").replace("review-engine requires", "review requires")
+    );
   });
 
   it("carries PROMPTS, MODELS and SCHEMAS unchanged", () => {
@@ -172,7 +175,10 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     const after = tablesOf(NEW_SRC).meta;
     assert.equal(before.name, "review-engine");
     assert.equal(after.name, "review");
-    assert.equal(after.description, before.description.replace("/af:review", "/branch-review"));
+    assert.equal(
+      after.description,
+      before.description.replace("the af review skill", "the review skill").replace("/af:review", "/review")
+    );
     assert.deepEqual(after.phases, before.phases);
   });
 });

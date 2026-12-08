@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const SCRIPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts");
+const SCRIPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review", "scripts", "pr");
 
 function tempDir(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "pr-review-scripts-")));

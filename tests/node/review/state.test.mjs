@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const STATE = process.env.STATE_SCRIPT ?? path.join(HERE, "..", "scripts", "state.mjs");
+const STATE = process.env.STATE_SCRIPT ?? path.join(HERE, "..", "..", "..", "agent_notes", "data", "skills", "review", "scripts", "pr", "state.mjs");
 const REAL_GIT = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 
 const GH_STUB = `#!/bin/sh

@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const checkScript = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "check.mjs");
+const checkScript = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review", "scripts", "check.mjs");
 
 const AXES = ["falsifiability", "correctness", "security", "radius", "delivery"];
 
@@ -539,9 +539,10 @@ describe("check.mjs verdict (spec 049)", () => {
   });
 });
 
-describe("the procedures run the verdict (spec 049 D6)", () => {
+describe("the procedure runs the verdict", () => {
   const skillDir = join(dirname(checkScript), "..");
-  const skill = readFileSync(join(skillDir, "SKILL.md"), "utf8");
+  const engineDoc = readFileSync(join(skillDir, "references", "engine.md"), "utf8");
+  const outputDoc = readFileSync(join(skillDir, "references", "output.md"), "utf8");
 
   /** The text between two anchors; both must exist, or the slice would be silently empty. */
   function between(text, from, to) {
@@ -562,8 +563,8 @@ describe("the procedures run the verdict (spec 049 D6)", () => {
     }
   }
 
-  it("SKILL.md step 3 checks the findings, then computes the verdict, then checks the tree", () => {
-    const check = between(skill, "## 3. Check", "## 4. Report");
+  it("the check step checks the findings, then computes the verdict, then checks the tree", () => {
+    const check = between(engineDoc, "## Check");
     inOrder(check, [
       "check.mjs' findings '<runDir>/out/verify.json'",
       "check.mjs' verdict '<runDir>'",
@@ -571,18 +572,18 @@ describe("the procedures run the verdict (spec 049 D6)", () => {
     ]);
   });
 
-  it("SKILL.md writes the engine's coverage to out/coverage.json, verbatim", () => {
-    assert.match(skill, /`coverage` object VERBATIM to `<runDir>\/out\/coverage\.json`/);
+  it("the engine step writes the engine's coverage to out/coverage.json, verbatim", () => {
+    assert.match(engineDoc, /`coverage` object VERBATIM to `<runDir>\/out\/coverage\.json`/);
   });
 
-  it("SKILL.md says what happens when the engine result has no coverage", () => {
-    const engine = between(skill, "## 2. Run the engine", "## 3. Check");
+  it("the engine step says what happens when the engine result has no coverage", () => {
+    const engine = between(engineDoc, "## Run the engine", "## Check");
     assert.match(engine, /has no `coverage`.*verdict.*will refuse/s);
   });
 
-  it("SKILL.md orders the report: refusal, warnings, verdict, synthesis, pointer", () => {
-    const report = between(skill, "## 4. Report", "## 5. Answer");
-    inOrder(report, [
+  it("the output file orders: refusal, warnings, verdict, synthesis, pointer", () => {
+    const output = between(outputDoc, "## Write the output file", "## Answer");
+    inOrder(output, [
       "Verdict not established",
       "`changed` is non-empty",
       "check.mjs reported errors",
@@ -590,12 +591,12 @@ describe("the procedures run the verdict (spec 049 D6)", () => {
       "The synthesis, exactly as produced",
       "verify.json",
     ]);
-    assert.match(report, /very first line of the report/);
-    assert.match(report, /unverified and is not a readiness claim/);
+    assert.match(output, /very first line of the file/);
+    assert.match(output, /unverified and is not a readiness claim/);
   });
 
-  it("SKILL.md answers with the computed line first, or the refusal, and calls it authoritative", () => {
-    const answer = between(skill, "## 5. Answer");
+  it("the answer gives the computed line first, or the refusal, and calls it authoritative", () => {
+    const answer = between(outputDoc, "## Answer");
     assert.match(answer, /computed verdict line verbatim first/);
     assert.match(answer, /Verdict not established: <why>/);
     assert.match(answer, /unverified and not a readiness claim/);

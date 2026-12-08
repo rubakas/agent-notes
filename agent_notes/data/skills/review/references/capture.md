@@ -1,0 +1,22 @@
+# Capture
+
+Collect the inputs below, then run the capture script. It gathers the change deterministically: diff, commits, history and spec sources, with no shell and no daemon.
+
+User-supplied text never goes on a command line.
+
+- Literal ticket or spec text: write each one to its own file with the Write tool, under a fresh directory made with `mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX"`, and pass `--spec-file '<that file>'` (repeat per text).
+- The change description (the plan): write it to a file there too and pass `--plan-file '<that file>'`. The plan decides the quality of the run: give one line per commit saying what it was meant to do, explicit acceptance criteria, and the repository's known traps.
+- Only GitHub references go to `--spec '<ref>'` (repeatable): `#12`, `owner/repo#12` or a GitHub URL. The base ref goes to `--base '<ref>'`. Single-quote each, and only when it matches `^[A-Za-z0-9._/#:~^@+-]+$`. If a value does not match, stop and ask the user for a different one.
+- `--spec-file` and `--plan-file` must sit inside the repository or the temp directory.
+
+```
+node '<skill dir>/scripts/capture.mjs' [--base '<ref>'] [--spec '<ref>']... [--spec-file '<file>']... [--plan-file '<file>']
+```
+
+With no `--base`, the baseline is the merge-base with `origin/HEAD`, else `HEAD~1`.
+
+It prints one line of JSON. If it has `"ok":false`, report `reason` to the user and stop. Otherwise keep `runDir` and `hasSpecs`; `withheld` lists paths excluded by credential policy and `truncated` flags capped artefacts. Mention either in the final answer when non-empty.
+
+If you passed any `--spec` or `--spec-file` and `hasSpecs` is false, no spec source resolved: tell the user the delivery and spec dimensions were not run for that reason.
+
+The run directory is `<repo>/.af-review/<run-id>/`. It holds its own `.gitignore` containing `*`, and a repository that tracks `.af-review` is refused.

@@ -2,7 +2,7 @@
 export const meta = {
   name: 'review',
   description:
-    'Engine behind the af review skill: brief, parallel review dimensions, independent verification, synthesis. Do not start it directly - run /branch-review, which captures the change first and passes {runDir, plan, hasSpecs}.',
+    'Engine behind the review skill: brief, parallel review dimensions, independent verification, synthesis. Do not start it directly - run /review, which captures the change first and passes {runDir, plan, hasSpecs}.',
   phases: [
     { title: 'Brief', detail: 'what the change is and what it is for' },
     { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security' },
@@ -39,7 +39,7 @@ const ARGS =
     : args
 
 if (!ARGS || !ARGS.runDir) {
-  throw new Error('review-engine requires args {runDir, plan?, hasSpecs} - start it through /branch-review')
+  throw new Error('review requires args {runDir, plan?, hasSpecs} - start it through /review')
 }
 const runDir = String(ARGS.runDir)
 const hasSpecs = ARGS.hasSpecs === true
@@ -113,7 +113,7 @@ async function optional(name, phaseTitle, model, vars, extra) {
 
 const worker = (name, vars, extra) => optional(name, 'Review', MODELS[name], vars, extra)
 
-// radius and verify are required, as in af: radius feeds correctness and security, and verify
+// radius and verify are required, as in the original engine: radius feeds correctness and security, and verify
 // has no placeholder through which a marker for radius could reach it, so a failed radius
 // would vanish silently. A null result or a thrown agent() ends the run.
 async function required(name, phaseTitle, model, vars, extra) {

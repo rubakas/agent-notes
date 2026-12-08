@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const checkScript = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "check.mjs");
+const checkScript = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review", "scripts", "check.mjs");
 
 // check.mjs is plain JavaScript outside tsconfig's program: load it by a computed specifier
 // and describe it here, so no declaration file has to ship inside the plugin.
