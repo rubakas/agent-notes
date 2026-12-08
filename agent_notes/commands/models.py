@@ -102,7 +102,6 @@ def _warn(message: str) -> None:
 
 def _print_diff(old: dict, new_catalog: dict, providers: list[str]) -> None:
     """Print a human-readable diff of model changes per provider."""
-    any_change = False
     for provider in providers:
         old_entries = {e["id"]: e for e in old.get("providers", {}).get(provider, [])}
         new_entries = {e["id"]: e for e in new_catalog.get("providers", {}).get(provider, [])}
@@ -118,7 +117,6 @@ def _print_diff(old: dict, new_catalog: dict, providers: list[str]) -> None:
             print(f"  {provider}: no changes")
             continue
 
-        any_change = True
         for eid in added:
             label = new_entries[eid].get("display_name") or eid
             print(f"  + {provider}/{eid}  ({label})")
