@@ -185,12 +185,12 @@ def _check_brain(state, settings_path, issues: list) -> None:
 
 
 def _brain_index_problem(root) -> str:
-    from ..brain import fs, index
+    from ..brain import index
 
     if not index.fts5_available():
         return "SQLite FTS5 is not available in this Python — the brain cannot search"
     try:
-        conn = index.connect()
+        conn = index.connect(root=root)
     except index.IndexMissing:
         return "brain index missing — run: agent-notes brain reindex"
     except (index.IndexBusy, index.IndexUnreadable):
@@ -199,7 +199,7 @@ def _brain_index_problem(root) -> str:
         rows, _ = index.counts(conn)
     finally:
         conn.close()
-    files = sum(1 for _ in fs.note_files(root))
+    files = len(index.scan(root)[0])
     if rows != files:
         return f"brain index differs from the files ({rows} rows, {files} files) — run: agent-notes brain reindex"
     return ""

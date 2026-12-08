@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ...constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
+from ...config import default_brain_dir
+from ...constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 from ...domain.capability import KIND_BACKEND, KIND_PROVIDER, KIND_TOGGLE
 from ...domain.state import MemoryConfig
 from ...services.tui.screen import DIM, YELLOW, elide_middle, tilde
@@ -225,7 +226,7 @@ def _default_vault() -> str:
 
 
 def _default_brain() -> str:
-    return str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME)
+    return str(default_brain_dir())
 
 
 def memory_row(ui, memory: MemoryConfig) -> Row:

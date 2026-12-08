@@ -4,7 +4,7 @@ from argparse import Namespace
 
 import pytest
 
-from agent_notes.brain import index
+from agent_notes.brain import fs, index, note as notemod
 from agent_notes.commands import brain as cmd
 
 
@@ -170,7 +170,23 @@ def test_status_healthy_then_drifted(brain_env, monkeypatch, capsys):
     assert cmd.brain(Namespace(action="status")) == 0
     out = capsys.readouterr().out
     assert "note files:   1" in out and "index rows:   1" in out and "fts5:         ok" in out
-    (brain_env.root / brain_env.slug / "extra.md").write_text("x")
+    (brain_env.root / brain_env.slug / "Welcome.md").write_text("an Obsidian welcome note")
+    assert cmd.brain(Namespace(action="status")) == 0
+    assert "skipped:      1 files" in capsys.readouterr().out
+    note = notemod.Note(id="20261208T101502Z-abcdef", created="2026-12-08T10:15:02Z", project=brain_env.slug,
+                        scope="project", source="agent", type="context", title="by hand", body="x")
+    fs.create_note(brain_env.root, note)
+    assert cmd.brain(Namespace(action="status")) == 1
+
+
+def test_search_on_an_index_of_another_brain_folder_says_missing(brain_env, monkeypatch, capsys, tmp_path):
+    put("n", "needle body", monkeypatch)
+    other = tmp_path / "other-brain"
+    other.mkdir()
+    index.reindex(other)
+    capsys.readouterr()
+    assert cmd.brain(query_args("search", "needle")) == 1
+    assert "brain index missing" in capsys.readouterr().err
     assert cmd.brain(Namespace(action="status")) == 1
 
 

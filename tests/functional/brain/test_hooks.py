@@ -134,3 +134,12 @@ def test_forced_digest_error_is_reported_on_stderr(brain_env, monkeypatch, capsy
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload(brain_env, session_id="s", transcript_path="/x"))))
     hooks.session_end()
     assert "disk" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["brain-session-start", "brain-prompt"])
+def test_hooks_are_silent_when_the_index_belongs_to_another_folder(brain_env, name, tmp_path):
+    add(brain_env, "Chose sqlite", "because stdlib")
+    state = Path(brain_env.env["XDG_CONFIG_HOME"]) / "agent-notes" / "state.json"
+    state.write_text(json.dumps({"memory": {"backend": "brain", "path": str(tmp_path / "another")}}))
+    result = hook(brain_env, name, payload(brain_env, prompt="sqlite"))
+    assert (result.returncode, result.stdout) == (0, "")

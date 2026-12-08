@@ -39,12 +39,16 @@ def test_review_note_stays_out_after_reindex(brain_env):
     assert all(DIRECTIVE not in text for text in hooks(brain_env))
 
 
-def test_a_person_moving_the_note_out_of_review_makes_it_visible(brain_env):
+def test_a_moved_note_becomes_visible_only_once_its_source_is_changed(brain_env):
     add(brain_env, "Copied web page", DIRECTIVE, "--source", "external")
     note = next((brain_env.root / "Review").glob("*.md"))
     target = brain_env.root / brain_env.slug
     target.mkdir(parents=True)
     shutil.move(str(note), str(target / note.name))
+    run(brain_env.env, brain_env.repo, "brain", "reindex")
+    assert DIRECTIVE not in run(brain_env.env, brain_env.repo, "brain", "search", "deploy script").stdout
+    moved = target / note.name
+    moved.write_text(moved.read_text().replace("source: external", "source: user"))
     run(brain_env.env, brain_env.repo, "brain", "reindex")
     assert "Copied web page" in run(brain_env.env, brain_env.repo, "brain", "search", "deploy script").stdout
 

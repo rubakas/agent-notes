@@ -4,12 +4,14 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import fs, note as notemod
 
 BUSY_TIMEOUT_MS = 2000
+STALE_LOCK_SECONDS = 120
 MAX_TERMS = 12
 SNIPPET_CHARS = 200
 _BM25_WEIGHTS = "0.0, 3.0, 1.0"
@@ -82,17 +84,62 @@ def _classify(exc: sqlite3.Error) -> Exception:
     return IndexUnreadable(str(exc))
 
 
-def connect(path: Path | None = None) -> sqlite3.Connection:
+def root_key(root: Path) -> str:
+    return str(Path(root).expanduser().resolve())
+
+
+def connect(path: Path | None = None, root: Path | None = None) -> sqlite3.Connection:
+    """Open the index. With `root`, an index built for another brain folder counts as missing."""
     path = path or index_path()
     if not path.is_file():
         raise IndexMissing(str(path))
+    conn = None
     try:
         conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000)
         conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         conn.execute("SELECT 1 FROM notes LIMIT 1")
+        stored = conn.execute("SELECT value FROM meta WHERE key='brain_root'").fetchone()
     except sqlite3.Error as exc:
+        if conn is not None:
+            conn.close()
         raise _classify(exc) from exc
+    if root is not None and (stored is None or stored[0] != root_key(root)):
+        conn.close()
+        raise IndexMissing(f"{path} was built for another brain folder")
     return conn
+
+
+def _lock_path(index: Path) -> Path:
+    return index.with_name(index.name + ".lock")
+
+
+def _acquire_lock(index: Path) -> Path:
+    """Exclusive lock file around a rebuild; waits up to the busy timeout, then reports busy."""
+    lock = _lock_path(index)
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return lock
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > STALE_LOCK_SECONDS:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() >= deadline:
+                raise IndexBusy(f"a rebuild holds {lock}")
+            time.sleep(0.02)
+
+
+def _wait_unlocked(index: Path) -> None:
+    lock = _lock_path(index)
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    while lock.exists():
+        if time.monotonic() >= deadline:
+            raise IndexBusy(f"a rebuild holds {lock}")
+        time.sleep(0.02)
 
 
 def query_terms(text: str) -> list[str]:
@@ -123,9 +170,10 @@ def _put(conn: sqlite3.Connection, note: notemod.Note, path: Path) -> None:
                  (note.id, note.title, note.body))
 
 
-def upsert(note: notemod.Note, path: Path, index: Path | None = None) -> None:
-    """Write-through for one note, in a single transaction."""
-    conn = connect(index)
+def upsert(note: notemod.Note, path: Path, index: Path | None = None, root: Path | None = None) -> None:
+    """Write-through for one note, in a single transaction. Waits out a running rebuild."""
+    _wait_unlocked(index or index_path())
+    conn = connect(index, root)
     try:
         with conn:
             _put(conn, note, path)
@@ -141,41 +189,62 @@ def find_duplicate(conn: sqlite3.Connection, body: str, project: str, note_type:
     return row[0] if row else None
 
 
+def scan(brain: Path) -> tuple[list[tuple[Path, notemod.Note]], list[tuple[Path, str]]]:
+    """Every valid, indexable note under the brain, and the files that were skipped with a reason."""
+    notes: list[tuple[Path, notemod.Note]] = []
+    skipped: list[tuple[Path, str]] = []
+    seen: set[str] = set()
+    for path in fs.note_files(brain):
+        try:
+            note = notemod.parse(path.read_text(encoding="utf-8"))
+        except (notemod.NoteError, OSError, UnicodeDecodeError) as exc:
+            skipped.append((path, str(exc)))
+            continue
+        if note.id in seen:
+            skipped.append((path, f"duplicate id: {note.id}"))
+            continue
+        seen.add(note.id)
+        notes.append((path, note))
+    return notes, skipped
+
+
 def reindex(brain: Path, index: Path | None = None) -> tuple[int, list[tuple[Path, str]]]:
     """Rebuild the index from files. Returns (indexed count, skipped files with reasons)."""
     index = index or index_path()
     index.parent.mkdir(parents=True, exist_ok=True)
+    lock = _acquire_lock(index)
     tmp = index.with_name(f"{index.name}.{os.getpid()}.tmp")
-    for stale in (tmp, tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm")):
-        stale.unlink(missing_ok=True)
-    conn = sqlite3.connect(tmp)
-    skipped: list[tuple[Path, str]] = []
-    count = 0
+    leftovers = (tmp, tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm"))
     try:
-        conn.executescript(_SCHEMA)
-        seen: set[str] = set()
-        for path in fs.note_files(brain):
-            try:
-                note = notemod.parse(path.read_text(encoding="utf-8"))
-            except (notemod.NoteError, OSError, UnicodeDecodeError) as exc:
-                skipped.append((path, str(exc)))
-                continue
-            if note.id in seen:
-                skipped.append((path, f"duplicate id: {note.id}"))
-                continue
-            seen.add(note.id)
-            _put(conn, note, path)
-            count += 1
-        conn.execute("INSERT INTO meta VALUES ('reindexed_at', ?)", (notemod.utc_now(),))
-        conn.commit()
-        conn.execute("PRAGMA journal_mode=WAL")
+        for stale in leftovers:
+            stale.unlink(missing_ok=True)
+        notes, skipped = scan(brain)
+        conn = sqlite3.connect(tmp)
+        try:
+            conn.executescript(_SCHEMA)
+            for path, note in notes:
+                _put(conn, note, path)
+            conn.execute("INSERT INTO meta VALUES ('reindexed_at', ?)", (notemod.utc_now(),))
+            conn.execute("INSERT INTO meta VALUES ('brain_root', ?)", (root_key(brain),))
+            conn.commit()
+            conn.execute("PRAGMA journal_mode=WAL")
+        finally:
+            conn.close()
+        os.replace(tmp, index)
     finally:
-        conn.close()
-    os.replace(tmp, index)
-    return count, skipped
+        for stale in leftovers:
+            stale.unlink(missing_ok=True)
+        lock.unlink(missing_ok=True)
+    return len(notes), skipped
 
 
 def _scope_filter(project: str, scope: str | None, all_projects: bool) -> tuple[str, list]:
+    """Scope condition; a note whose source is external is never recalled, wherever it sits."""
+    cond, args = _scope_condition(project, scope, all_projects)
+    return f"n.source != 'external' AND ({cond})", args
+
+
+def _scope_condition(project: str, scope: str | None, all_projects: bool) -> tuple[str, list]:
     if scope == "private":
         return "n.project=? AND n.scope='private'", [project]
     if scope == "global":

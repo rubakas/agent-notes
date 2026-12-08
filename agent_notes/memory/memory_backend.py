@@ -46,7 +46,9 @@ class BrainBackend(MemoryBackend):
     def init(self, path: Path) -> None:
         from ..brain import fs, index
         fs.init_brain(path)
-        if not index.index_path().is_file():
+        try:
+            index.connect(root=path).close()
+        except (index.IndexMissing, index.IndexUnreadable):
             index.reindex(path)
 
     def regenerate_index(self, path: Path) -> None:

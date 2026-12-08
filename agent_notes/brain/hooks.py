@@ -44,9 +44,9 @@ def _cwd(payload: dict) -> Path:
     return Path(raw) if isinstance(raw, str) and raw else Path(os.getcwd())
 
 
-def _connect():
+def _connect(root: Path):
     try:
-        return index.connect()
+        return index.connect(root=root)
     except (index.IndexMissing, index.IndexBusy, index.IndexUnreadable):
         return None
 
@@ -54,9 +54,10 @@ def _connect():
 @_safely
 def session_start() -> None:
     payload = _payload()
-    if brain_settings() is None:
+    settings = brain_settings()
+    if settings is None:
         return
-    conn = _connect()
+    conn = _connect(settings.root)
     if conn is None:
         return
     try:
@@ -75,7 +76,7 @@ def prompt() -> None:
     text = payload.get("prompt")
     if settings is None or not settings.prompt_recall or not isinstance(text, str):
         return
-    conn = _connect()
+    conn = _connect(settings.root)
     if conn is None:
         return
     try:

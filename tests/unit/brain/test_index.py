@@ -187,3 +187,108 @@ def test_corrupt_index_raises_unreadable(idx):
     idx.write_bytes(b"not a database" * 100)
     with pytest.raises(index.IndexUnreadable):
         index.connect(idx)
+
+
+def test_external_note_outside_review_is_never_recalled(brain, idx):
+    note = add(brain, "moved but still external", "needle", source="external")
+    review = next((brain / "Review").glob("*.md"))
+    target = brain / "proj-a"
+    target.mkdir()
+    review.rename(target / review.name)
+    index.reindex(brain, idx)
+    conn = index.connect(idx)
+    assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 1
+    assert index.search(conn, "needle", "proj-a") == []
+    assert index.search(conn, "needle", "proj-a", all_projects=True) == []
+    assert index.recall(conn, "proj-a") == []
+    assert note.source == "external"
+
+
+def test_index_of_another_brain_folder_counts_as_missing(brain, idx, tmp_path):
+    add(brain, "a", "body")
+    index.reindex(brain, idx)
+    index.connect(idx, root=brain).close()
+    with pytest.raises(index.IndexMissing):
+        index.connect(idx, root=tmp_path / "elsewhere")
+
+
+def test_brain_backend_init_rebuilds_for_a_new_folder(tmp_path, monkeypatch):
+    from agent_notes.memory.memory_backend import get_backend
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    first, second = tmp_path / "first", tmp_path / "second"
+    fs.init_brain(first)
+    add(first, "only in first", "needle")
+    get_backend("brain").init(first)
+    fs.init_brain(second)
+    get_backend("brain").init(second)
+    conn = index.connect(root=second)
+    assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 0
+    assert index.search(conn, "needle", "proj-a", all_projects=True) == []
+
+
+def test_scan_separates_valid_notes_from_skipped_files(brain):
+    add(brain, "good", "body")
+    (brain / "proj-a" / "Welcome.md").write_text("no frontmatter")
+    notes, skipped = index.scan(brain)
+    assert len(notes) == 1 and [p.name for p, _ in skipped] == ["Welcome.md"]
+
+
+def test_reindex_holds_an_exclusive_lock_and_reports_busy(brain, idx, monkeypatch):
+    monkeypatch.setattr(index, "BUSY_TIMEOUT_MS", 100)
+    idx.parent.mkdir(parents=True)
+    (idx.parent / (idx.name + ".lock")).write_text("")
+    with pytest.raises(index.IndexBusy):
+        index.reindex(brain, idx)
+    assert (idx.parent / (idx.name + ".lock")).exists()
+
+
+def test_stale_lock_is_taken_over(brain, idx, monkeypatch):
+    import os
+    idx.parent.mkdir(parents=True)
+    lock = idx.parent / (idx.name + ".lock")
+    lock.write_text("")
+    os.utime(lock, (0, 0))
+    index.reindex(brain, idx)
+    assert not lock.exists()
+
+
+def test_failed_rebuild_cleans_tmp_files_and_lock(brain, idx, monkeypatch):
+    add(brain, "good", "body")
+
+    def boom(*a, **k):
+        raise RuntimeError("swap failed")
+
+    monkeypatch.setattr(index.os, "replace", boom)
+    with pytest.raises(RuntimeError):
+        index.reindex(brain, idx)
+    assert list(idx.parent.iterdir()) == []
+
+
+def test_write_through_waits_for_a_running_rebuild(brain, idx, monkeypatch):
+    note = add(brain, "title", "body")
+    index.reindex(brain, idx)
+    monkeypatch.setattr(index, "BUSY_TIMEOUT_MS", 100)
+    (idx.parent / (idx.name + ".lock")).write_text("")
+    with pytest.raises(index.IndexBusy):
+        index.upsert(note, next(fs.note_files(brain)), idx)
+
+
+def test_concurrent_rebuilds_all_succeed(brain, idx):
+    import threading
+
+    for i in range(20):
+        add(brain, f"n{i}", f"body {i}")
+    errors = []
+
+    def run():
+        try:
+            index.reindex(brain, idx)
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert errors == []
+    assert index.connect(idx, root=brain).execute("SELECT count(*) FROM notes").fetchone()[0] == 20

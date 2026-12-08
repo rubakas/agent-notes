@@ -39,12 +39,16 @@ MEMORY_DIR = Path.home() / ".claude" / "agent-memory"  # Keep claude-specific fo
 BACKUP_DIR = Path.home() / ".agent-notes" / "memory-backup"
 
 
+def default_brain_dir() -> Path:
+    return Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME
+
+
 def memory_dir_for_backend(backend: str, custom_path: str = "") -> Optional[Path]:
     """Return the root memory directory for the given backend and optional custom path."""
     if backend == "local":
         return Path(custom_path).expanduser() if custom_path else MEMORY_DIR
     if backend == "brain":
-        return Path(custom_path).expanduser() if custom_path else Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME
+        return Path(custom_path).expanduser() if custom_path else default_brain_dir()
     # obsidian is project-scoped
     if custom_path:
         root = Path(custom_path).expanduser()

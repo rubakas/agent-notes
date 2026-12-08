@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ..constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
+from ..config import default_brain_dir
+from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 
 
 def _load_state():
@@ -435,7 +436,7 @@ def _wizard_memory(state, before: str) -> bool:
         print(f"  → {path}")
 
     if backend == "brain":
-        default_brain = str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME)
+        default_brain = str(default_brain_dir())
         print("  Press Tab to autocomplete paths")
         raw = _path_input(f"  Brain folder [{default_brain}]: ", default_brain).strip()
         path = str(Path(raw or default_brain).expanduser())

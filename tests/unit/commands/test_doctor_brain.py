@@ -72,8 +72,10 @@ def test_a_missing_index_is_one_issue(healthy):
 
 
 def test_drift_between_files_and_index_is_one_issue(healthy):
-    (healthy.root / healthy.slug).mkdir()
-    (healthy.root / healthy.slug / "stray.md").write_text("x")
+    from agent_notes.brain import fs, note as notemod
+    fs.create_note(healthy.root, notemod.Note(
+        id="20261208T101502Z-abcdef", created="2026-12-08T10:15:02Z", project=healthy.slug,
+        scope="project", source="agent", type="context", title="by hand", body="x"))
     found = brain_issues(run_check())
     assert [i.type for i in found] == ["brain_index"] and "differs" in found[0].message
 
@@ -92,3 +94,9 @@ def test_other_backends_get_no_brain_checks(healthy):
 
 def test_brain_is_a_valid_requires_memory_token():
     assert "brain" in doctor._VALID_MEMORY_BACKENDS
+
+
+def test_a_stray_markdown_file_is_not_an_issue(healthy):
+    (healthy.root / healthy.slug).mkdir(exist_ok=True)
+    (healthy.root / healthy.slug / "Welcome.md").write_text("an Obsidian welcome note")
+    assert brain_issues(run_check()) == []

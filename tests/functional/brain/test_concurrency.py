@@ -34,6 +34,10 @@ def test_four_writers_lose_no_note(brain_env):
     titles = {notemod.parse(f.read_text()).title for f in files}
     assert len(titles) == WORKERS * PER_WORKER
 
+    conn = index.connect(root=brain_env.root)
+    assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == WORKERS * PER_WORKER
+    conn.close()
+
     count, skipped = index.reindex(brain_env.root)
     assert (count, skipped) == (WORKERS * PER_WORKER, [])
     conn = index.connect()

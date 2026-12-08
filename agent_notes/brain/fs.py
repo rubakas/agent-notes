@@ -1,6 +1,7 @@
 """Atomic note file operations and brain folder layout."""
 
 from __future__ import annotations
+import errno
 import os
 import secrets
 import sys
@@ -9,6 +10,10 @@ from typing import Iterator
 
 from . import note as notemod
 
+_NO_HARD_LINKS = frozenset(
+    getattr(errno, name) for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EMLINK")
+    if hasattr(errno, name)
+)
 GLOBAL_DIR = "_global"
 REVIEW_DIR = "Review"
 
@@ -60,7 +65,9 @@ def _publish(temp: Path, final: Path) -> None:
         os.link(temp, final)
     except FileExistsError:
         raise
-    except OSError:
+    except OSError as exc:
+        if exc.errno not in _NO_HARD_LINKS:
+            raise
         print("warning: hard links unavailable; using an existence check", file=sys.stderr)
         if final.exists():
             raise FileExistsError(str(final))

@@ -1,3 +1,4 @@
+import errno
 import os
 
 import pytest
@@ -47,7 +48,7 @@ def test_clash_twice_raises(tmp_path, monkeypatch):
 
 def test_link_failure_falls_back_to_replace(tmp_path, monkeypatch, capsys):
     def no_link(src, dst):
-        raise OSError("links unsupported")
+        raise OSError(errno.EPERM, "links unsupported")
 
     monkeypatch.setattr(os, "link", no_link)
     path = fs.create_note(tmp_path, make())
@@ -60,7 +61,7 @@ def test_fallback_still_refuses_existing_file(tmp_path, monkeypatch):
     fs.create_note(tmp_path, make())
 
     def no_link(src, dst):
-        raise OSError("links unsupported")
+        raise OSError(errno.EPERM, "links unsupported")
 
     monkeypatch.setattr(os, "link", no_link)
     monkeypatch.setattr(n, "new_id", lambda created: "20261208T101502Z-3fa9c1")
@@ -95,3 +96,13 @@ def test_note_folder_refuses_to_leave_the_brain(tmp_path):
     note.project = "../../outside"
     with pytest.raises(ValueError):
         fs.note_folder(tmp_path / "brain", note)
+
+
+def test_other_link_errors_are_not_swallowed(tmp_path, monkeypatch):
+    def broken(src, dst):
+        raise OSError(errno.EIO, "disk error")
+
+    monkeypatch.setattr(os, "link", broken)
+    with pytest.raises(OSError):
+        fs.create_note(tmp_path, make())
+    assert list((tmp_path / "proj-a").iterdir()) == []

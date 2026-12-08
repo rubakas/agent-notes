@@ -32,10 +32,10 @@ def _read_body(body_file: str | None) -> str:
 def _open_index_for_write(root: Path):
     """Connection for write-through; builds the index first when it does not exist yet."""
     try:
-        return index.connect()
+        return index.connect(root=root)
     except index.IndexMissing:
         index.reindex(root)
-        return index.connect()
+        return index.connect(root=root)
 
 
 def _duplicate_of(root: Path, note: notemod.Note) -> str | None:
@@ -94,7 +94,7 @@ def add(args) -> int:
     print(f"Note saved: {path}")
     if note.source != "external":
         try:
-            index.upsert(note, path)
+            index.upsert(note, path, root=root)
         except (index.IndexBusy, index.IndexMissing, index.IndexUnreadable):
             print(BUSY_NOTE)
     return 0
@@ -102,7 +102,7 @@ def add(args) -> int:
 
 def _open_index_for_read():
     try:
-        return index.connect(), ""
+        return index.connect(root=brain_root()), ""
     except index.IndexMissing:
         return None, MISSING_INDEX
     except (index.IndexBusy, index.IndexUnreadable):
@@ -142,16 +142,19 @@ def reindex(args) -> int:
         return _err(NO_BRAIN)
     if not root.is_dir():
         return _err(f"brain folder missing: {root}")
-    count, skipped = index.reindex(root)
+    try:
+        count, skipped = index.reindex(root)
+    except index.IndexBusy:
+        return _err("brain index busy; another rebuild is running, try again")
     for path, reason in skipped:
         print(f"skipped {path}: {reason}", file=sys.stderr)
     print(f"indexed {count} notes ({len(skipped)} skipped)")
     return 0
 
 
-def _index_counts() -> tuple[int | None, str]:
+def _index_counts(root: Path) -> tuple[int | None, str]:
     try:
-        conn = index.connect()
+        conn = index.connect(root=root)
     except (index.IndexMissing, index.IndexBusy, index.IndexUnreadable):
         return None, ""
     try:
@@ -165,11 +168,13 @@ def status(args) -> int:
     if root is None:
         return _err(NO_BRAIN)
     fts5 = index.fts5_available()
-    files = sum(1 for _ in fs.note_files(root))
-    rows, reindexed = _index_counts()
+    notes, skipped = index.scan(root)
+    files = len(notes)
+    rows, reindexed = _index_counts(root)
     print(f"brain:        {root}")
     print(f"index:        {index.index_path()}")
     print(f"note files:   {files}")
+    print(f"skipped:      {len(skipped)} files that are not valid notes (see: agent-notes brain reindex)")
     print(f"index rows:   {'-' if rows is None else rows}")
     print(f"last reindex: {reindexed or '-'}")
     print(f"fts5:         {'ok' if fts5 else 'unavailable'}")

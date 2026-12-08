@@ -3,6 +3,7 @@
 from __future__ import annotations
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +17,7 @@ MAX_OUTCOMES, OUTCOME_CHARS = 20, 400
 MAX_FILES = 50
 MAX_COMMANDS, COMMAND_CHARS = 30, 120
 BODY_CAP = 6000
+INDEX_NOTE = "session note saved; index busy or unreadable, run: agent-notes brain reindex"
 TITLE_CHARS = 120
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
 _INJECTED_PREFIXES = ("<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook")
@@ -196,6 +198,15 @@ def write_digest(brain: Path, session_id: str, transcript: Path, cwd: Path) -> P
 
 def _index(brain: Path, note: notemod.Note, path: Path) -> None:
     try:
-        index.upsert(note, path)
+        index.upsert(note, path, root=brain)
     except index.IndexMissing:
+        _reindex_or_report(brain)
+    except (index.IndexBusy, index.IndexUnreadable):
+        print(INDEX_NOTE, file=sys.stderr)
+
+
+def _reindex_or_report(brain: Path) -> None:
+    try:
         index.reindex(brain)
+    except (index.IndexBusy, index.IndexUnreadable):
+        print(INDEX_NOTE, file=sys.stderr)
