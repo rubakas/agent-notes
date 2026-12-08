@@ -1,0 +1,186 @@
+import io
+import json
+from argparse import Namespace
+
+import pytest
+
+from agent_notes.brain import index
+from agent_notes.commands import brain as cmd
+
+
+def add_args(title, **over):
+    base = dict(action="add", title=title, type="context", scope="project", source="agent",
+                project="", session="", description="", body_file=None)
+    base.update(over)
+    return Namespace(**base)
+
+
+def query_args(action, query="", **over):
+    base = dict(action=action, query=query, limit=None, all_projects=False, scope=None, json=False)
+    base.update(over)
+    return Namespace(**base)
+
+
+def put(title, body, monkeypatch, **over):
+    monkeypatch.setattr("sys.stdin", io.StringIO(body))
+    return cmd.brain(add_args(title, body_file="-", **over))
+
+
+def test_add_saves_file_and_index_row(brain_env, monkeypatch, capsys):
+    assert put("Use FTS5", "decided on sqlite", monkeypatch, type="decision") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Note saved: ")
+    files = list((brain_env.root / brain_env.slug).glob("*.md"))
+    assert len(files) == 1
+    assert cmd.brain(query_args("search", "sqlite")) == 0
+    assert "Use FTS5" in capsys.readouterr().out
+
+
+def test_add_without_brain_configured_exits_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert put("t", "body", monkeypatch) == 1
+    assert "no brain configured" in capsys.readouterr().err
+
+
+def test_add_empty_body_exits_1(brain_env, monkeypatch, capsys):
+    assert put("t", "   \n", monkeypatch) == 1
+    assert "body is empty" in capsys.readouterr().err
+
+
+def test_add_oversize_body_exits_1(brain_env, monkeypatch, capsys):
+    assert put("t", "x" * 20_001, monkeypatch) == 1
+    assert "over 20000" in capsys.readouterr().err
+
+
+def test_add_session_type_needs_session(brain_env, monkeypatch, capsys):
+    assert put("t", "body", monkeypatch, type="session") == 1
+    assert "session" in capsys.readouterr().err
+
+
+def test_add_redacts_before_writing(brain_env, monkeypatch, capsys):
+    put("t", "login with password: hunter-fake-2 today", monkeypatch)
+    written = next((brain_env.root / brain_env.slug).glob("*.md")).read_text()
+    assert "hunter-fake-2" not in written
+    assert "[REDACTED:" in written
+    assert "redactions: 1" in written
+
+
+def test_duplicate_add_exits_0_and_names_existing_id(brain_env, monkeypatch, capsys):
+    put("first", "Same body text", monkeypatch)
+    capsys.readouterr()
+    assert put("second", "same   body TEXT", monkeypatch) == 0
+    assert capsys.readouterr().out.startswith("Duplicate of ")
+    assert len(list((brain_env.root / brain_env.slug).glob("*.md"))) == 1
+
+
+def test_external_note_goes_to_review_and_is_not_searchable(brain_env, monkeypatch, capsys):
+    put("web fact", "needleword", monkeypatch, source="external")
+    assert len(list((brain_env.root / "Review").glob("*.md"))) == 1
+    capsys.readouterr()
+    cmd.brain(query_args("search", "needleword"))
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_global_note_goes_to_global_folder(brain_env, monkeypatch):
+    put("shared", "body", monkeypatch, scope="global")
+    assert len(list((brain_env.root / "_global").glob("*.md"))) == 1
+
+
+def test_search_without_index_exits_1(brain_env, capsys):
+    assert cmd.brain(query_args("search", "anything")) == 1
+    assert "brain index missing; run: agent-notes brain reindex" in capsys.readouterr().err
+
+
+def test_recall_without_index_exits_1(brain_env, capsys):
+    assert cmd.brain(query_args("recall")) == 1
+    assert "brain index missing" in capsys.readouterr().err
+
+
+def test_add_with_busy_index_still_writes_file(brain_env, monkeypatch, capsys):
+    put("seed", "seed body", monkeypatch)
+    capsys.readouterr()
+
+    def busy(*a, **k):
+        raise index.IndexBusy("locked")
+
+    monkeypatch.setattr(index, "upsert", busy)
+    assert put("second", "different body", monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Note saved:" in out
+    assert "note saved; index busy, run: agent-notes brain reindex" in out
+    assert len(list((brain_env.root / brain_env.slug).glob("*.md"))) == 2
+
+
+def test_search_json_and_limit_cap(brain_env, monkeypatch, capsys):
+    for i in range(30):
+        put(f"note {i}", f"needle body {i}", monkeypatch)
+    capsys.readouterr()
+    cmd.brain(query_args("search", "needle", json=True, limit=99))
+    assert len(json.loads(capsys.readouterr().out)) == 20
+
+
+def test_output_stays_within_cap_and_reports_remainder(brain_env, monkeypatch, capsys):
+    for i in range(300):
+        put(f"Note {i} " + "long title words " * 9, f"needle {i} " + "filler text " * 40, monkeypatch)
+    capsys.readouterr()
+    for action in ("search", "recall"):
+        cmd.brain(query_args(action, "needle", limit=20))
+        out = capsys.readouterr().out
+        assert len(out) <= 8000
+        assert "more hits not shown" in out.splitlines()[-1]
+
+
+def test_recall_shows_newest_and_snippet(brain_env, monkeypatch, capsys):
+    put("first", "alpha body", monkeypatch)
+    capsys.readouterr()
+    cmd.brain(query_args("recall"))
+    out = capsys.readouterr().out
+    assert "first" in out and "alpha body" in out
+
+
+def test_all_projects_flag_crosses_projects(brain_env, monkeypatch, capsys):
+    put("other project note", "needle", monkeypatch, project="someone-else")
+    capsys.readouterr()
+    cmd.brain(query_args("search", "needle"))
+    assert capsys.readouterr().out.strip() == ""
+    cmd.brain(query_args("search", "needle", all_projects=True))
+    assert "other project note" in capsys.readouterr().out
+
+
+def test_reindex_reports_skipped_files(brain_env, monkeypatch, capsys):
+    put("good", "body", monkeypatch)
+    (brain_env.root / brain_env.slug / "bad.md").write_text("nothing")
+    capsys.readouterr()
+    assert cmd.brain(Namespace(action="reindex")) == 0
+    captured = capsys.readouterr()
+    assert "indexed 1 notes (1 skipped)" in captured.out
+    assert "bad.md" in captured.err
+
+
+def test_reindex_missing_folder_exits_1(brain_env, capsys):
+    assert cmd.brain(Namespace(action="reindex")) == 1
+    assert "brain folder missing" in capsys.readouterr().err
+
+
+def test_status_healthy_then_drifted(brain_env, monkeypatch, capsys):
+    put("n", "body", monkeypatch)
+    capsys.readouterr()
+    assert cmd.brain(Namespace(action="status")) == 0
+    out = capsys.readouterr().out
+    assert "note files:   1" in out and "index rows:   1" in out and "fts5:         ok" in out
+    (brain_env.root / brain_env.slug / "extra.md").write_text("x")
+    assert cmd.brain(Namespace(action="status")) == 1
+
+
+def test_status_without_index_exits_1(brain_env, monkeypatch, capsys):
+    brain_env.root.mkdir()
+    assert cmd.brain(Namespace(action="status")) == 1
+    assert "index missing" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("action", ["add", "search", "recall", "reindex", "status"])
+def test_every_action_exits_0_or_1(brain_env, action, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("body"))
+    args = {"add": add_args("t", body_file="-"), "search": query_args("search", "x"),
+            "recall": query_args("recall")}.get(action, Namespace(action=action))
+    assert cmd.brain(args) in (0, 1)

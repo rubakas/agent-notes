@@ -85,3 +85,34 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(config, "CLAUDE_HOME", home / ".claude")
     monkeypatch.setattr(config, "OPENCODE_HOME", home / ".config" / "opencode")
     monkeypatch.setattr(config, "GITHUB_HOME", home / ".github")
+
+
+@pytest.fixture
+def make_repo():
+    """Create a git repository, with an origin remote when one is given."""
+    def _make(path, remote=None):
+        path.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
+        if remote:
+            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+        return path
+    return _make
+
+
+@pytest.fixture
+def brain_env(tmp_path, monkeypatch, make_repo):
+    """A configured brain under tmp_path, an isolated index cache, and cwd inside a repository."""
+    import json
+    from types import SimpleNamespace
+
+    from agent_notes.brain.project import project_slug
+
+    root = tmp_path / "brain"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    state = Path(os.environ["XDG_CONFIG_HOME"]) / "agent-notes" / "state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps({"memory": {"backend": "brain", "path": str(root)}}))
+    repo = make_repo(tmp_path / "repo-a", "git@github.com:acme/alpha.git")
+    monkeypatch.chdir(repo)
+    env = dict(os.environ, PYTHONPATH=str(REPO_ROOT))
+    return SimpleNamespace(root=root, repo=repo, slug=project_slug(repo), env=env)
