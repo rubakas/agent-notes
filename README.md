@@ -321,6 +321,8 @@ Agents accumulate knowledge across sessions. Choose a backend during `agent-note
 - **`local`** (default) — Plain markdown in `~/.claude/agent-memory/<agent>/`. No external tools. Simple, portable.
 - **`obsidian`** — Notes in an external Obsidian vault, with categories: `Patterns/`, `Decisions/`, `Mistakes/`, `Context/`, `Feedback/`, `Sessions/`. Includes YAML frontmatter and `[[wikilinks]]`. Choose a storage strategy at setup: `single-brain` (one shared vault across all projects, default) or `per-project` (notes organized under `<vault>/<project-name>/`).
 
+- **`brain`** (preview, Claude Code only) — One folder of Markdown notes for all projects, with a local search index and automatic session digests. Choose `Brain (preview)` in the Memory row; the default folder is `~/Obsidian/agent-notes-brain`. See `docs/BRAIN-DEMO.md`.
+
 **To reconfigure after install:**
 ```bash
 agent-notes install                      # review screen on existing install; replaces configuration
@@ -340,6 +342,18 @@ agent-notes memory size               # disk usage
 agent-notes memory reset [agent]      # clear memory (confirmation required)
 agent-notes memory export             # back up to memory-backup/
 agent-notes memory import             # restore from memory-backup/
+```
+
+### Brain (preview)
+
+**Storage:** `<brain>/<project>/` for each project, `<brain>/_global/` for global notes. The index is `~/.cache/agent-notes/brain/index.sqlite` and can be rebuilt from the notes.
+
+```bash
+agent-notes brain add <title> [--type T] [--scope S] [--source S] --body-file -   # body on stdin
+agent-notes brain search <query> [--all-projects] [--limit N] [--json]
+agent-notes brain recall              # newest notes for this project
+agent-notes brain reindex             # rebuild the index from the files
+agent-notes brain status              # paths, counts and index health
 ```
 
 ### Obsidian

@@ -1,0 +1,16 @@
+# Recall evaluation questions for `scripts/dev/brain-eval`. The owner writes at least 20 entries from
+# real past work: at least 10 whose answer is a session digest note and at least 10 whose answer was
+# saved with `agent-notes brain add`. Each entry:
+#
+#   - question: the question as you would ask it in a new session
+#     project:  the project slug whose notes should answer it (see `agent-notes brain status`)
+#     expect:   a substring of the answer note's title
+#     keywords: words for the keyword-grep baseline
+#
+# Example (delete when you add your own):
+#
+#   - question: "Why did we pick SQLite FTS5 for the demo search?"
+#     project: github.com-acme-widgets
+#     expect: "Use FTS5"
+#     keywords: [fts5, sqlite, search]
+[]

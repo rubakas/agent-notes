@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Brain (preview): one memory folder for every project and session.** A third Memory choice in the install review and in `agent-notes config memory` keeps plain Markdown notes in a single folder (default `~/Obsidian/agent-notes-brain`), `<project>/` per project, `_global/` for notes you mark global and `Review/` for notes from outside sources. A rebuildable SQLite FTS5 index in `~/.cache/agent-notes/brain/` serves recall; it needs no new dependency. Claude Code gets three hooks: a recall block at session start, matching notes with each prompt (switch off with `prompt_recall: false` in `state.json`), and a digest written when a session ends, with no model call and with secret patterns redacted. The `agent-notes brain` command has `add`, `search`, `recall`, `reindex` and `status`, and `doctor` checks the brain's hooks, folder and index. The Obsidian backend is unchanged. `docs/BRAIN-DEMO.md` is the script for trying it, and `scripts/dev/brain-eval` scores recall against a keyword baseline.
+
 - **The third-party `i-have-adhd` skill is vendored (MIT) and runs only when invoked with `/i-have-adhd`.** Once turned on, the Output discipline line in the shared instructions shapes responses by it.
 
 - **A pin naming a model that is not in the catalog now warns.** The build falls back as before and prints the role, the pinned id and the model it used instead.

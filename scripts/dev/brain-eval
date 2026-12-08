@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Recall evaluation for the brain: hit@5 of `brain search` against a keyword-grep baseline.
+
+Usage:
+  uv run scripts/dev/brain-eval [--questions PATH] [--brain PATH] [--limit 5]
+
+Each question in the YAML list has `question`, `project` (a project slug), `expect` (a substring of the
+answer note's title) and `keywords` (for the baseline). The brain run searches the project's notes plus
+global ones, as `agent-notes brain search --limit 5` does. The baseline runs `grep -rilF` over the whole
+brain folder once per keyword and ranks files by how many keywords matched.
+"""
+
+from __future__ import annotations
+import argparse
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from agent_notes.brain import index, note as notemod  # noqa: E402
+from agent_notes.brain.settings import brain_root  # noqa: E402
+
+DEFAULT_QUESTIONS = REPO / "tests" / "eval" / "brain" / "questions.yaml"
+MIN_QUESTIONS = 20
+
+
+def load_questions(path: Path) -> list[dict]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    required = ("question", "project", "expect", "keywords")
+    for number, entry in enumerate(data, 1):
+        missing = [key for key in required if not entry.get(key)]
+        if missing:
+            raise SystemExit(f"question {number}: missing {', '.join(missing)}")
+    return data
+
+
+def title_of(path: Path) -> str:
+    try:
+        return notemod.parse(path.read_text(encoding="utf-8")).title
+    except (OSError, notemod.NoteError):
+        return ""
+
+
+def brain_hit(conn, entry: dict, limit: int) -> bool:
+    hits = index.search(conn, entry["question"], entry["project"], limit=limit)
+    return any(entry["expect"].lower() in hit.title.lower() for hit in hits)
+
+
+def baseline_files(brain: Path, keywords: list[str], limit: int) -> list[Path]:
+    matched: Counter[str] = Counter()
+    for keyword in keywords:
+        out = subprocess.run(["grep", "-rilF", "--include=*.md", keyword, str(brain)],
+                             capture_output=True, text=True)
+        matched.update(line for line in out.stdout.splitlines() if line)
+    ranked = sorted(matched, key=lambda p: (-matched[p], p))
+    return [Path(p) for p in ranked[:limit]]
+
+
+def baseline_hit(brain: Path, entry: dict, limit: int) -> bool:
+    files = baseline_files(brain, entry["keywords"], limit)
+    return any(entry["expect"].lower() in title_of(f).lower() for f in files)
+
+
+def evaluate(questions: list[dict], brain: Path, limit: int) -> tuple[list[bool], list[bool]]:
+    conn = index.connect()
+    try:
+        return ([brain_hit(conn, q, limit) for q in questions],
+                [baseline_hit(brain, q, limit) for q in questions])
+    finally:
+        conn.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    parser.add_argument("--brain", type=Path, default=None)
+    parser.add_argument("--limit", type=int, default=5)
+    args = parser.parse_args(argv)
+
+    questions = load_questions(args.questions)
+    if not questions:
+        print(f"no questions in {args.questions}", file=sys.stderr)
+        return 1
+    brain = args.brain or brain_root()
+    if brain is None:
+        print("no brain configured; pass --brain or run: agent-notes config memory", file=sys.stderr)
+        return 1
+    try:
+        brain_hits, base_hits = evaluate(questions, brain, args.limit)
+    except index.IndexMissing:
+        print("brain index missing; run: agent-notes brain reindex", file=sys.stderr)
+        return 1
+
+    total = len(questions)
+    if total < MIN_QUESTIONS:
+        print(f"warning: {total} questions; the demo gate needs at least {MIN_QUESTIONS}", file=sys.stderr)
+    print(f"questions:        {total}")
+    print(f"brain hit@{args.limit}:     {sum(brain_hits) / total:.2f}")
+    print(f"baseline hit@{args.limit}:  {sum(base_hits) / total:.2f}")
+    misses = [q["question"] for q, hit in zip(questions, brain_hits) if not hit]
+    print(f"brain misses ({len(misses)}):")
+    for question in misses:
+        print(f"  - {question}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
