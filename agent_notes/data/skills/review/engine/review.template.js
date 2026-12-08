@@ -5,7 +5,7 @@ export const meta = {
     'Engine behind the review skill: brief, parallel review dimensions, independent verification, synthesis. Do not start it directly - run /review, which captures the change first and passes {runDir, plan, hasSpecs}.',
   phases: [
     { title: 'Brief', detail: 'what the change is and what it is for' },
-    { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security' },
+    { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security, standards, spec' },
     { title: 'Verify', detail: 'an independent check of every claim against the files' },
     { title: 'Synthesis', detail: 'one prioritised report from the verified findings only' },
   ],
@@ -20,11 +20,15 @@ const MODELS = {
   "delivery": "sonnet",
   "correctness": "sonnet",
   "security": "sonnet",
+  "standards": "sonnet",
+  "spec": "haiku",
   "verify": "opus",
   "synthesis": "opus"
 }
 
 const SCHEMAS = @@SCHEMAS@@
+
+const SMELLS = @@SMELLS@@
 
 // args may arrive as the caller's raw JSON string; accept both.
 const ARGS =
@@ -44,7 +48,28 @@ if (!ARGS || !ARGS.runDir) {
 const runDir = String(ARGS.runDir)
 const hasSpecs = ARGS.hasSpecs === true
 
+// Standards and Spec run as the project's reviewer and analyst agents, not as review-step.
+const AGENTS = { standards: 'reviewer', spec: 'analyst' }
+
+const STANDARDS_SOURCES =
+  Array.isArray(ARGS.standards) && ARGS.standards.length > 0
+    ? ARGS.standards.map((file) => '- ' + String(file)).join('\n')
+    : '(no standards files were found in this repository; apply the baseline smells only)'
+const COMMAND_RULE =
+  ARGS.noCommands === true
+    ? 'Run no command at all: no linter, no tests, nothing from the checkout under review. Read files only, because this change comes from a fork and its code must not run on this machine.'
+    : 'You may run the repository\u0027s linter on the changed files when it is configured, as long as the command writes no file and contacts no host.'
+
 const NO_SPECS = '{"specSourcesProvided":false,"codeReviewDelivery":[]}'
+const NO_SPEC_FINDINGS =
+  'The spec step did not run: no spec sources were provided. This is not a pass, and it carries no finding to adjudicate.'
+
+// The af prompts stay byte for byte as they were ported; the two added dimensions reach the
+// verifier and the synthesis through these sections, appended when the prompt is rendered.
+const VERIFY_EXTRA =
+  '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
+const SYNTHESIS_EXTRA =
+  '\n\nTwo further dimensions are covered beyond the five named above: standards (whether the change follows the repository\u0027s documented standards and the baseline smells) and spec (whether the code implements what the originating spec asked). Give each its own line in the "Searched and not found" section, on the same terms as the other dimensions. Label every finding with the dimension that produced it: a claim that begins `Standards:` or `Spec:` came from that dimension. When two dimensions report the same defect, merge them into one finding and name both.'
 
 // The pointers below are substituted for EVERY occurrence of their placeholder, prose
 // mentions included, so each reads as a noun phrase.
@@ -87,7 +112,8 @@ function text(value) {
 }
 
 function options(name, phaseTitle, model, extra) {
-  return Object.assign({ agentType: 'review-step', label: name, phase: phaseTitle, model: model }, extra)
+  const agentType = AGENTS[name] || 'review-step'
+  return Object.assign({ agentType: agentType, label: name, phase: phaseTitle, model: model }, extra)
 }
 
 // Why each step that degraded to a marker failed, kept for the coverage the caller gets back.
@@ -116,8 +142,8 @@ const worker = (name, vars, extra) => optional(name, 'Review', MODELS[name], var
 // radius and verify are required, as in the original engine: radius feeds correctness and security, and verify
 // has no placeholder through which a marker for radius could reach it, so a failed radius
 // would vanish silently. A null result or a thrown agent() ends the run.
-async function required(name, phaseTitle, model, vars, extra) {
-  const out = await agent(render(PROMPTS[name], vars), options(name, phaseTitle, model, extra))
+async function required(name, phaseTitle, model, vars, extra, suffix) {
+  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars), options(name, phaseTitle, model, extra))
   if (out === null || out === undefined) {
     throw new Error(name + ' returned no output - the review cannot continue without it')
   }
@@ -131,9 +157,10 @@ const brief = text(
 
 phase('Review')
 const base = { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
+const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOURCES, smells: SMELLS, commandRule: COMMAND_RULE })
 
 // correctness and security wait for radius only, never for falsifiability or delivery.
-const [blast, falsifiabilityOut, deliveryOut] = await parallel([
+const [blast, falsifiabilityOut, deliveryOut, standardsOut, specOut] = await parallel([
   async () => {
     const radiusOut = await required('radius', 'Review', MODELS.radius, base)
     const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
@@ -145,6 +172,8 @@ const [blast, falsifiabilityOut, deliveryOut] = await parallel([
   },
   () => worker('falsifiability', base),
   () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
+  () => worker('standards', standardsVars),
+  () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
 ])
 
 phase('Verify')
@@ -153,19 +182,22 @@ const verify = await required(
   'Verify',
   MODELS.verify,
   Object.assign({}, base, {
+    standards: text(standardsOut),
+    spec: text(specOut),
     radius: text(blast.radiusOut),
     correctness: text(blast.correctnessOut),
     security: text(blast.securityOut),
     falsifiability: text(falsifiabilityOut),
     delivery: text(deliveryOut),
   }),
-  { schema: SCHEMAS.verify }
+  { schema: SCHEMAS.verify },
+  VERIFY_EXTRA
 )
 
 // Synthesis is handed the verifier's output and nothing else, by construction.
 phase('Synthesis')
 const synthesis = await agent(
-  render(PROMPTS.synthesis, { verify: text(verify) }),
+  render(PROMPTS.synthesis + SYNTHESIS_EXTRA, { verify: text(verify) }),
   options('synthesis', 'Synthesis', MODELS.synthesis)
 )
 if (synthesis === null || synthesis === undefined) log('synthesis returned no output')
@@ -176,8 +208,8 @@ const result = { synthesis: synthesis, verify: verify }
 // merge verdict (check.mjs verdict) never has to guess it from prose. radius is required: had it
 // failed, the run would have ended above. The brief is not a dimension.
 const coverage = { ran: [], failed: [], skipped: [] }
-for (const axis of ['falsifiability', 'correctness', 'security', 'radius', 'delivery']) {
-  if (axis === 'delivery' && !hasSpecs) coverage.skipped.push({ step: axis, reason: 'no spec sources' })
+for (const axis of ['falsifiability', 'correctness', 'security', 'radius', 'delivery', 'standards', 'spec']) {
+  if ((axis === 'delivery' || axis === 'spec') && !hasSpecs) coverage.skipped.push({ step: axis, reason: 'no spec sources' })
   else if (Object.prototype.hasOwnProperty.call(FAILED, axis)) coverage.failed.push({ step: axis, reason: FAILED[axis] })
   else coverage.ran.push(axis)
 }

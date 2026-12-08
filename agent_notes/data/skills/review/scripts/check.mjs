@@ -184,8 +184,8 @@ export function loadSchema(name) {
   );
 }
 
-/** The review's worker axes, as the engine and the Codex procedure name them. */
-export const AXES = ["falsifiability", "correctness", "security", "radius", "delivery"];
+/** The review's worker axes, as the engine names them. */
+export const AXES = ["falsifiability", "correctness", "security", "radius", "delivery", "standards", "spec"];
 
 const oneLine = (text) => clean(text).replace(/\s+/g, " ").trim();
 

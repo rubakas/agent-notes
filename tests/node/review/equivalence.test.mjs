@@ -1,7 +1,9 @@
 // The built engine must behave exactly like the agent-flows engine it was ported from
 // (the fixture, never edited): same agent calls in the same order, same result or error.
 // The only allowed differences are the agentType name, meta.name and meta.description,
-// and the "start it through /review" message.
+// the "start it through /review" message, and the two added dimensions (standards and spec),
+// which the comparison leaves out: their calls, their coverage entries and the extra input
+// the verify and synthesis prompts carry for them.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,6 +21,8 @@ const NEW_SRC = readFileSync(NEW_PATH, "utf8");
 
 const OLD_AGENT_TYPE = "af:reviewer";
 const NEW_AGENT_TYPE = "review-step";
+const ADDED_STEPS = ["standards", "spec"];
+const APPENDED_PROMPTS = ["verify", "synthesis"];
 
 // The tables and meta are plain data above the engine body; evaluate just that part.
 function tablesOf(source) {
@@ -107,6 +111,26 @@ function renameAgentType(calls, from, to) {
   });
 }
 
+// Every call the original engine made; verify and synthesis are compared on the part the
+// original wrote, since the added input is appended after it.
+const inheritedCalls = (calls) => calls.filter((call) => !ADDED_STEPS.includes(call.opts.label));
+
+function withoutAddedSteps(outcome) {
+  if (!outcome.value) return outcome;
+  const { coverage } = outcome.value;
+  const keep = (entry) => !ADDED_STEPS.includes(typeof entry === "string" ? entry : entry.step);
+  return {
+    value: {
+      ...outcome.value,
+      coverage: {
+        ran: coverage.ran.filter(keep),
+        failed: coverage.failed.filter(keep),
+        skipped: coverage.skipped.filter(keep),
+      },
+    },
+  };
+}
+
 describe("the built engine is equivalent to the agent-flows engine at d746331", () => {
   for (const scenario of SCENARIOS) {
     it(scenario.name, async () => {
@@ -114,13 +138,23 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       const after = await run(NEW_RUN, scenario.args, scenario.answer);
 
       assert.ok(before.calls.length > 0, "the old engine made no agent calls");
+      const inherited = renameAgentType(inheritedCalls(after.calls), NEW_AGENT_TYPE, OLD_AGENT_TYPE);
+      const original = renameAgentType(before.calls, OLD_AGENT_TYPE, OLD_AGENT_TYPE);
       assert.deepEqual(
-        renameAgentType(after.calls, NEW_AGENT_TYPE, OLD_AGENT_TYPE),
-        renameAgentType(before.calls, OLD_AGENT_TYPE, OLD_AGENT_TYPE)
+        inherited.map((call) => call.opts),
+        original.map((call) => call.opts)
       );
+      for (const [index, call] of inherited.entries()) {
+        const expected = original[index].prompt;
+        if (APPENDED_PROMPTS.includes(call.opts.label)) {
+          assert.ok(call.prompt.startsWith(expected), `${call.opts.label}: the original prompt is not carried first`);
+        } else {
+          assert.equal(call.prompt, expected, `${call.opts.label}: prompt differs`);
+        }
+      }
       assert.deepEqual(after.phases, before.phases);
       assert.deepEqual(after.logs, before.logs);
-      assert.deepEqual(after.outcome, before.outcome);
+      assert.deepEqual(withoutAddedSteps(after.outcome), before.outcome);
       if (scenario.errors) assert.ok("error" in before.outcome, "expected the run to throw");
       else assert.ok("value" in before.outcome, `expected a result, got ${before.outcome.error}`);
     });
@@ -130,12 +164,12 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     const withSpecs = await run(NEW_RUN, ARGS_SPECS, same);
     assert.deepEqual(
       withSpecs.calls.map((call) => call.opts.label),
-      ["brief", "radius", "correctness", "security", "falsifiability", "delivery", "verify", "synthesis"]
+      ["brief", "radius", "correctness", "security", "falsifiability", "delivery", "standards", "spec", "verify", "synthesis"]
     );
     const without = await run(NEW_RUN, ARGS_NO_SPECS, same);
     assert.deepEqual(
       without.calls.map((call) => call.opts.label),
-      ["brief", "radius", "correctness", "security", "falsifiability", "verify", "synthesis"]
+      ["brief", "radius", "correctness", "security", "falsifiability", "standards", "verify", "synthesis"]
     );
   });
 
@@ -163,11 +197,13 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
   it("carries PROMPTS, MODELS and SCHEMAS unchanged", () => {
     const before = tablesOf(OLD_SRC);
     const after = tablesOf(NEW_SRC);
-    assert.deepEqual(after.PROMPTS, before.PROMPTS);
-    assert.deepEqual(after.MODELS, before.MODELS);
+    const inheritedKeys = Object.keys(before.PROMPTS);
+    for (const key of inheritedKeys) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
+    for (const key of Object.keys(before.MODELS)) assert.equal(after.MODELS[key], before.MODELS[key], `${key}: model differs`);
     assert.deepEqual(after.SCHEMAS, before.SCHEMAS);
-    assert.deepEqual(Object.keys(after.PROMPTS), Object.keys(before.PROMPTS));
     assert.deepEqual(Object.keys(after.SCHEMAS), Object.keys(before.SCHEMAS));
+    assert.deepEqual(Object.keys(after.PROMPTS).filter((key) => !inheritedKeys.includes(key)).sort(), ADDED_STEPS.slice().sort());
+    assert.deepEqual(Object.keys(after.MODELS).filter((key) => !(key in before.MODELS)).sort(), ADDED_STEPS.slice().sort());
   });
 
   it("differs in meta only by name and the skill it names", () => {
@@ -179,6 +215,9 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       after.description,
       before.description.replace("the af review skill", "the review skill").replace("/af:review", "/review")
     );
-    assert.deepEqual(after.phases, before.phases);
+    assert.deepEqual(
+      after.phases.map((phase) => phase.title),
+      before.phases.map((phase) => phase.title)
+    );
   });
 });

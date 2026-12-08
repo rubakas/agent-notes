@@ -321,6 +321,7 @@ Size rules:
 - **7a. Installed agents after the change.** `reviewer` and `analyst` (existing), and `review-step` (new). `review-step` has the tools of the hand copy: `Read, Grep, Glob`, with `omitClaudeMd: true` (`review-step.md:4-5`). Its prompt is the one line in `review-step.md:8`.
 - **7b. No second install.** The hand copies `standards-reviewer.md`, `spec-analyst.md` and `review-step.md` are removed (Requirement 15).
 - **7c. Effort (decision 8).** The Standards and Spec steps run at `high`, as the hand copies do (`standards-reviewer.md:8`, `spec-analyst.md:9`). They use agent-notes `reviewer` and `analyst`, whose agent-level effort is `medium` and `low` (`agents.yaml:38`, `:253`). T03 checks whether the Workflow tool accepts a per-step effort (TBD (verify)) and passes `high` if it does. If it does not, T03 records the gap, and the owner decides (Risks).
+  - **Result (T03).** The step options the engine passes to `agent()` are `agentType`, `label`, `phase`, `model` and `schema` (`engine/review.template.js`), and no file of the engine or its README names an effort option. Standards and Spec therefore run at the agent-level effort (`medium` and `low`). No agent copy was made, and the owner decides (Risks).
 - **7d. Role.** Whether a workflow step's explicit `model` overrides the agent's role model is TBD (verify). `review.js:538` passes `model`.
 - **7e. Counts.** Agent count goes from 20 to 21 (`README.md:3`). Tests that count agents: TBD (verify) in T04.
 

@@ -45,7 +45,22 @@ function unverifiable(overrides = {}) {
   return finding({ verdict: "UNVERIFIABLE", evidenceBasis: "none", ...overrides });
 }
 
-const fullCoverage = { ran: AXES, failed: [], skipped: [] };
+const ADDED_AXES = ["standards", "spec"];
+const fullCoverage = { ran: [...AXES, ...ADDED_AXES], failed: [], skipped: [] };
+
+/** Accounts for the two later axes in a coverage the case wrote with the first five only. */
+function accountedFor(coverage) {
+  const lists = ["ran", "failed", "skipped"];
+  if (coverage === null || typeof coverage !== "object" || !lists.every((key) => Array.isArray(coverage[key]))) {
+    return coverage;
+  }
+  const named = new Set([
+    ...coverage.ran,
+    ...coverage.failed.map((entry) => entry.step),
+    ...coverage.skipped.map((entry) => entry.step),
+  ]);
+  return { ...coverage, ran: [...coverage.ran, ...ADDED_AXES.filter((axis) => !named.has(axis))] };
+}
 const validDelivery = { specSourcesProvided: true, codeReviewDelivery: [] };
 const ESC = String.fromCharCode(27);
 
@@ -55,7 +70,8 @@ describe("check.mjs verdict (spec 049)", () => {
   let counter = 0;
 
   /** A fresh run dir; a null part is left unwritten. */
-  function runDir(verify, coverage = fullCoverage, delivery = validDelivery) {
+  function runDir(verify, coverageIn = fullCoverage, delivery = validDelivery) {
+    const coverage = accountedFor(coverageIn);
     const dir = join(root, `run${String(counter++)}`);
     mkdirSync(join(dir, "out"), { recursive: true });
     const text = (value) => (typeof value === "string" ? value : JSON.stringify(value));
@@ -107,6 +123,47 @@ describe("check.mjs verdict (spec 049)", () => {
       assert.match(line, /^Not ready to merge: 0 blocking and 1 major/);
     });
 
+    it("a confirmed blocking standards finding is not ready", () => {
+      const line = established(
+        runDir(withFindings(finding({ claim: "Standards: the new service skips the repository's naming rule", severity: "blocking" })))
+      );
+      assert.match(line, /^Not ready to merge: 1 blocking and 0 major finding\(s\) introduced/);
+    });
+
+    it("a failed standards step is readiness not established", () => {
+      const coverage = {
+        ran: ["falsifiability", "correctness", "security", "radius", "delivery", "spec"],
+        failed: [{ step: "standards", reason: "the step returned no output" }],
+        skipped: [],
+      };
+      const line = established(runDir(withFindings(), coverage));
+      assert.equal(line, "Readiness not established: standards did not run (the step returned no output).");
+    });
+
+    it("a failed spec step is readiness not established", () => {
+      const coverage = {
+        ran: ["falsifiability", "correctness", "security", "radius", "delivery", "standards"],
+        failed: [{ step: "spec", reason: "boom" }],
+        skipped: [],
+      };
+      const line = established(runDir(withFindings(), coverage));
+      assert.equal(line, "Readiness not established: spec did not run (boom).");
+    });
+
+    it("a skipped spec step is named as not checked", () => {
+      const coverage = {
+        ran: ["falsifiability", "correctness", "security", "radius", "standards"],
+        failed: [],
+        skipped: [
+          { step: "delivery", reason: "no spec sources" },
+          { step: "spec", reason: "no spec sources" },
+        ],
+      };
+      const line = established(runDir(withFindings(), coverage, null));
+      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /spec not checked: no spec sources/);
+    });
+
     it("a failed axis plus a major is still not ready, and says what was not examined", () => {
       const coverage = {
         ran: ["falsifiability", "correctness", "radius", "delivery"],
@@ -155,7 +212,7 @@ describe("check.mjs verdict (spec 049)", () => {
     it("empty findings with full coverage is ready and names every axis that ran", () => {
       const line = established(runDir(withFindings()));
       assert.match(line, /^Ready to merge: no blocking or major defect introduced; examined /);
-      for (const axis of AXES) assert.ok(line.includes(axis), `${axis} missing from: ${line}`);
+      for (const axis of [...AXES, ...ADDED_AXES]) assert.ok(line.includes(axis), `${axis} missing from: ${line}`);
       assert.doesNotMatch(line, /minor|pre-existing|question|not checked/);
     });
 
