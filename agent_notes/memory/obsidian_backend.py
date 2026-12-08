@@ -18,7 +18,6 @@ from ..services._memory_utils import _slug, _now_iso, _today, _now_hhmmss, _pars
 from ..constants import Obsidian  # noqa: F401
 
 OBSIDIAN_CATEGORIES = Obsidian.CATEGORIES
-OBSIDIAN_INDEX = Obsidian.INDEX
 
 _SESSIONS_FOLDER = "Sessions"
 

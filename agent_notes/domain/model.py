@@ -29,9 +29,6 @@ class Model:
         """
         return tuple(int(n) for n in re.findall(r"\d+", self.id))
 
-    def has_alias_for(self, provider: str) -> bool:
-        return provider in self.aliases
-
     def resolve_for_providers(self, providers: list[str]) -> Optional[tuple[str, str]]:
         """Given a CLI's ordered accepted_providers list, return (provider, resolved_id)
         for the first provider that has an alias for this model. None if no compat."""

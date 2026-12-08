@@ -27,7 +27,7 @@ Resolution precedence (in order):
 Role resolution:
   Before any of the above, the effective agent role is determined by
   user_config["agent_roles"][agent_name] (override) falling back to
-  agent_config["role"] (declared). This mirrors resolve_agent_role().
+  agent_config["role"] (declared).
 
 Note: select_model_for_role() below is the single implementation of "which
 model does this role get" — Branch 3 and the install wizard both call it, so

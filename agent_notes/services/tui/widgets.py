@@ -38,13 +38,6 @@ class Row:
     line_edit: Optional[Callable[[], None]] = None
     focusable: bool = True
 
-    def option_label(self) -> str:
-        current = self.get() if self.get else None
-        for label, value in self.options:
-            if value == current:
-                return label
-        return "" if current is None else str(current)
-
     def cycle(self, delta: int) -> None:
         if not self.options or self.get is None or self.set is None:
             return

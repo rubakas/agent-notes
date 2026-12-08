@@ -609,7 +609,7 @@ def render_globals(memory=None, enabled_plugins: Optional[Dict[str, bool]] = Non
     # Claude, opencode, and copilot are handled explicitly above; skip them here.
     _handled = {"claude", "opencode", "copilot"}
     from ..registries.cli_registry import load_registry as _load_cli_registry
-    from ..config import global_template_path, global_output_path, DATA_DIR as _DATA_DIR
+    from ..config import global_template_path, global_output_path
     for _backend in _load_cli_registry().all():
         if _backend.name in _handled:
             continue

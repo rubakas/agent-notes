@@ -36,16 +36,6 @@ def load_user_config(path: Optional[Path] = None) -> dict:
     return data
 
 
-def resolve_agent_role(agent_name: str, default_role: str, config: dict) -> str:
-    """Return effective role, applying user override if present."""
-    return config.get("agent_roles", {}).get(agent_name, default_role)
-
-
-def resolve_role_model(role: str, backend_name: str, config: dict) -> Optional[str]:
-    """Return user-specified model ID for a role+backend, or None."""
-    return config.get("role_models", {}).get(backend_name, {}).get(role)
-
-
 def get_patch(agent_name: str, config: dict) -> Optional[str]:
     """Return patch text to append to agent prompt, or None."""
     return config.get("patches", {}).get(agent_name)
