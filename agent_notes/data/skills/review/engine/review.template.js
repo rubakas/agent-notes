@@ -63,6 +63,10 @@ const hasSpecs = ARGS.hasSpecs === true
 // A change that comes from a fork is read, never run: Standards and Spec then use the read-only
 // review-step agent, which has no Bash. Any other change gets the project's reviewer and analyst.
 const NO_COMMANDS = ARGS.noCommands === true
+// The profile of the repository and of this change (scripts/profile.mjs, written by capture) and the directory of the
+// security-audit skill: the security step goes deep on the classes the profile says apply.
+const SURFACE = ARGS.surface && typeof ARGS.surface === 'object' && ARGS.surface.signals ? ARGS.surface : null
+const SECURITY_SKILL = ARGS.securitySkill ? String(ARGS.securitySkill) : ''
 const AGENTS = NO_COMMANDS ? {} : { standards: 'reviewer', spec: 'analyst' }
 
 const STANDARDS_SOURCES =
@@ -88,6 +92,7 @@ const PART_FILES = [].concat(...PARTS.map((part) => part.files.map(String)))
 const SCHEMA_STEPS = ['delivery', 'verify', 'writeup']
 const READS_LINE = 'READS OUTSIDE ROOT:'
 function confinement(name) {
+  const skill = name === 'security' && SURFACE ? ' You may also open the checklist files of the security-audit skill that the security profile names: they are not a read outside the repository and are not reported.' : ''
   const base =
     '\n\n<repository-root>\nThe repository under review is at \x60' + ROOT + '\x60. Every path you pass to Read, Grep or Glob MUST be absolute and under \x60' + ROOT +
     '\x60 or under the run directory \x60' + runDir + '\x60; a relative path is forbidden. The paths in the material files are relative to the root: prefix them with \x60' + ROOT +
@@ -98,7 +103,7 @@ function confinement(name) {
   const verifier = name === 'verify'
     ? ' An entry whose \x60file\x60 is not under the root, or whose \x60quote\x60 you can find only in a file outside the root, is \x60DECLINED\x60 with \x60citationAccurate\x60 false and a \x60severityRationale\x60 that begins \x60outside-root:\x60.'
     : ''
-  return base + report + verifier + '\n</repository-root>'
+  return base + skill + report + verifier + '\n</repository-root>'
 }
 
 // What a step says it read outside the root: the `readsOutsideRoot` field of an object, or the last
@@ -107,6 +112,7 @@ function confinement(name) {
 // another checkout: it is ignored by its path, whatever the step says about it (a trailing note in
 // parentheses is not part of the path).
 const isHarnessFile = (item) => /\/tool-results\/toolu_[^/]*$/.test(item.replace(/\s*\(.*$/, '').trim())
+const isSkillFile = (item) => SECURITY_SKILL_FILE.test(item.replace(/\s*\(.*$/, '').trim())
 // Splits a reported list at the commas outside parentheses.
 function splitReported(value) {
   const items = []
@@ -125,14 +131,14 @@ function splitReported(value) {
 }
 function outsideReads(out) {
   if (out && typeof out === 'object' && !Array.isArray(out)) {
-    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '' && !isHarnessFile(item)) : []
+    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '' && !isHarnessFile(item) && !isSkillFile(item)) : []
   }
   if (typeof out !== 'string') return []
   const lines = out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) === 0)
   if (lines.length === 0) return []
   const value = lines[lines.length - 1].trim().slice(READS_LINE.length).trim().replace(/\x60/g, '')
   if (value === '' || /^(none|n\/a|-|\(none\))\.?$/i.test(value)) return []
-  return splitReported(value).filter((item) => !isHarnessFile(item))
+  return splitReported(value).filter((item) => !isHarnessFile(item) && !isSkillFile(item))
 }
 const withoutReadsLine = (out) =>
   typeof out === 'string' ? out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) !== 0).join('\n').replace(/\s+$/, '') : out
@@ -140,6 +146,9 @@ const outsideReason = (paths) => 'read outside the repository under review: ' + 
 
 // scripts/dedupe.mjs, inlined by build.mjs: merges the findings the finders report twice.
 @@DEDUPE@@
+
+// scripts/security-classes.mjs, inlined by build.mjs: the classes of the security step and what each one needs.
+@@SECURITY_CLASSES@@
 
 // The findings index every finder ends its answer with, so a script (not a model) can merge the
 // findings reported twice before the verifier reads them. One fragment, appended by render().
@@ -220,12 +229,12 @@ function placeholdersIn(template) {
 }
 
 // A placeholder with no value is a wiring bug, not an empty section: fail loudly.
-function render(template, vars, step) {
+function render(template, vars, step, suffix) {
   const missing = placeholdersIn(template).filter(
     (name) => !Object.prototype.hasOwnProperty.call(vars, name)
   )
   if (missing.length > 0) throw new Error('prompt placeholder(s) with no value: ' + missing.join(', '))
-  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + findingsIndex(step) + confinement(step)
+  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + (suffix || '') + findingsIndex(step) + confinement(step)
 }
 
 function text(value) {
@@ -247,15 +256,18 @@ const FAILED = {}
 // The brief and every worker may fail without ending the review: a null result or a thrown
 // agent() (a schema still failing after its retries) becomes the marker. The prompt is
 // rendered outside the try so a wiring error is never mistaken for a step failure.
-async function optional(name, phaseTitle, vars, extra, key) {
+async function optional(name, phaseTitle, vars, extra, key, suffix) {
   const slot = key || name
-  const prompt = render(PROMPTS[name], vars, name)
+  const prompt = render(PROMPTS[name], vars, name, suffix)
   let reason
   try {
     const out = await agent(prompt, options(name, phaseTitle, extra))
     if (out !== null && out !== undefined) {
       const outside = outsideReads(out)
-      if (outside.length === 0) return withoutReadsLine(out)
+      if (outside.length === 0) {
+        if (name === 'security' && SURFACE && typeof out === 'string') flagClasses(out, slot)
+        return withoutReadsLine(out)
+      }
       reason = outsideReason(outside)
     } else reason = 'the step returned no output'
   } catch (err) {
@@ -267,6 +279,16 @@ async function optional(name, phaseTitle, vars, extra, key) {
 }
 
 const worker = (name, vars, extra) => optional(name, 'Review', vars, extra)
+
+// The security step opens with one line per class of its profile. A class skipped though its signal is true for the
+// change, or unknown, or a class with no line, is a coverage failure: the findings stay, the dimension is recorded as failed.
+function flagClasses(out, slot) {
+  const problems = classProblems(out, SURFACE)
+  if (problems.length === 0) return
+  const reason = 'security classes: ' + problems.join('; ')
+  log(slot + ' ' + reason)
+  FAILED[slot] = reason
+}
 
 // radius and verify are required, as in the original engine: radius feeds correctness and security, and verify
 // has no placeholder through which a marker for radius could reach it, so a failed radius
@@ -280,6 +302,8 @@ async function required(name, phaseTitle, vars, extra, suffix) {
   if (outside.length > 0) throw new Error(name + ' ' + outsideReason(outside) + ' - the review cannot continue on it')
   return withoutReadsLine(out)
 }
+
+const SECURITY_BLOCK = SURFACE ? renderSecurityBlock(SURFACE, SECURITY_SKILL) : ''
 
 phase('Brief')
 const brief = text(
@@ -326,7 +350,7 @@ if (PARTS.length === 0) {
       const withRadius = Object.assign({}, base, { radius: text(radiusResult) })
       const [correctnessOut, securityOut] = await parallel([
         () => worker('correctness', withRadius),
-        () => worker('security', withRadius),
+        () => optional('security', 'Review', withRadius, undefined, undefined, SECURITY_BLOCK),
       ])
       return { radiusOut: radiusResult, correctnessOut: correctnessOut, securityOut: securityOut }
     },
@@ -357,7 +381,7 @@ if (PARTS.length === 0) {
         const vars = Object.assign({}, withRadius, { material: partMaterial(part) })
         const [correctnessOut, securityOut] = await parallel([
           () => optional('correctness', 'Review', vars, { label: partLabel('correctness', part) }, 'correctness[part ' + part.n + ']'),
-          () => optional('security', 'Review', vars, { label: partLabel('security', part) }, 'security[part ' + part.n + ']'),
+          () => optional('security', 'Review', vars, { label: partLabel('security', part) }, 'security[part ' + part.n + ']', SECURITY_BLOCK),
         ])
         return { part: part, correctnessOut: correctnessOut, securityOut: securityOut }
       })

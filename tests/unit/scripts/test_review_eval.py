@@ -1282,3 +1282,17 @@ def test_a_finding_about_redaction_exceeding_the_cap_is_not_the_notes_section_de
     # phrase "body cap" (in both titles) matched it.
     finding = fnd("agent_notes/brain/digest.py", "Redaction can exceed 6,000-char body cap: render_body applies the cap before redaction", line=161)
     assert "B4" not in ev.score("brain-pre-fix", write(tmp_path, [finding]))["found"]
+
+
+def test_reads_counts_a_security_audit_skill_file_as_neither_inside_nor_outside(tmp_path):
+    root = tmp_path / "copy"
+    root.mkdir()
+    steps = tmp_path / "t"
+    steps.mkdir()
+    _transcript(steps, "agent-a.jsonl", [
+        ("Read", {"file_path": f"{root}/a.py"}),
+        ("Read", {"file_path": "/home/u/.claude/skills/security-audit/ATTACK-CLASSES.md"}),
+        ("Read", {"file_path": "/home/u/.claude/skills/other/ATTACK-CLASSES.md"}),
+    ])
+    counts = ev.count_reads(steps, root)
+    assert (counts["inside"], counts["harness"], counts["outside"]) == (1, 1, 1)
