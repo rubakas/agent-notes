@@ -10,8 +10,8 @@
 // PASS FAIL NOT RUN SKIPPED) and out/follow-up.json (a list of strings).
 //
 // With a valid out/report.json the findings, questions and nits are drawn from it, merged, one
-// concern each. Without it the report is drawn from the verifier's own entries and says so in a
-// note; with one that fails `check.mjs report` the verdict is READINESS NOT ESTABLISHED. The verdict
+// concern each. Without it the report is drawn from the verifier's own entries, one finding per real entry, and says so
+// in a note and in the Checks row (Report data FAIL); with one that fails `check.mjs report` the verdict is READINESS NOT ESTABLISHED. The verdict
 // word is always computed from out/verify.json, never from report.json.
 //
 // Writes <runDir>/report.md unless --out names another file, and prints the path, and
@@ -429,6 +429,9 @@ function diffStats(file) {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+/** What the Checks row says when the report is drawn from the verifier's own entries. */
+const UNMERGED = "rendered from unmerged entries";
+
 /** The verdict check.mjs computes decides whether readiness was established at all. */
 function readiness(runDir) {
   const result = spawnSync(process.execPath, [join(HERE, "check.mjs"), "verdict", runDir], { encoding: "utf8" });
@@ -503,7 +506,7 @@ function buildData(runDir, subject, previousFile) {
   let merged;
   let note = "";
   let reportProblem = "";
-  let reportState = { name: "Report data", state: "NOT RUN", detail: "out/report.json is missing" };
+  let reportState;
   const reportFile = join(out, "report.json");
   if (existsSync(reportFile)) {
     let problems;
@@ -518,9 +521,10 @@ function buildData(runDir, subject, previousFile) {
     } else {
       reportProblem = `out/report.json breaks its rules (${oneLine(problems[0])})`;
       note = `${reportProblem}${problems.length > 1 ? ` and ${problems.length - 1} more` : ""}; findings are listed as raised, so duplicates are not merged.`;
-      reportState = { name: "Report data", state: "FAIL", detail: cut(problems[0], 80) };
+      reportState = { name: "Report data", state: "FAIL", detail: UNMERGED };
     }
   } else {
+    reportState = { name: "Report data", state: "FAIL", detail: UNMERGED };
     if (shaped.defects.length + shaped.nits.length + shaped.decisions.length > 0) {
       note = "out/report.json is missing, so findings are listed as raised and duplicates are not merged.";
     }

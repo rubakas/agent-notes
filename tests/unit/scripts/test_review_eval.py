@@ -166,7 +166,7 @@ def test_accepts_the_engine_result_wrapper_and_a_bare_list(tmp_path):
     defect = expected("todo-auth-bypass")["defects"][0]
     findings = [finding_for(defect)]
     wrapped = tmp_path / "result.json"
-    wrapped.write_text(json.dumps({"synthesis": "x", "verify": {"codeReviewFindings": findings}}))
+    wrapped.write_text(json.dumps({"verify": {"codeReviewFindings": findings}}))
     bare = tmp_path / "bare.json"
     bare.write_text(json.dumps(findings))
     assert ev.score("todo-auth-bypass", str(wrapped))["found"] == ["A1"]

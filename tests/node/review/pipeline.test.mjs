@@ -83,7 +83,6 @@ async function runEngine(runDir, args, { verify, failing = [] }) {
   mkdirSync(join(runDir, "out"), { recursive: true });
   writeFileSync(join(runDir, "out", "verify.json"), JSON.stringify(result.verify));
   writeFileSync(join(runDir, "out", "coverage.json"), JSON.stringify(result.coverage));
-  writeFileSync(join(runDir, "out", "synthesis.md"), result.synthesis);
   if (result.delivery) writeFileSync(join(runDir, "out", "delivery.json"), JSON.stringify(result.delivery));
   return result;
 }

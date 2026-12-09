@@ -481,6 +481,8 @@ describe("the report drawn from merged findings (real data)", () => {
     const text = render(fixtureRun({ report: false }));
     assertLayout(text);
     assert.match(text, /\*\*Note:\*\* out\/report\.json is missing/);
+    assert.match(text, /\u274C Report data FAIL \(rendered from unmerged entries\)/u);
+    assert.doesNotMatch(text, /Report data PASS/);
     assert.ok(sections(text).filter((line) => / F-\d+ /.test(line)).length > 4, "unmerged entries are listed as raised");
   });
 
@@ -489,6 +491,8 @@ describe("the report drawn from merged findings (real data)", () => {
     assertLayout(text);
     assert.match(text, /\u2B1C \*\*READINESS NOT ESTABLISHED\*\* · out\/report\.json breaks its rules/u);
     assert.match(text, /\*\*Note:\*\* out\/report\.json breaks its rules/);
+    assert.match(text, /\u274C Report data FAIL \(rendered from unmerged entries\)/u);
+    assert.ok(sections(text).filter((line) => / F-\d+ /.test(line)).length > 4, "one finding per real verifier entry");
   });
 
   it("puts a path in backticks only for `read <path>` evidence and leaves other evidence alone", () => {

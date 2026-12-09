@@ -26,6 +26,7 @@
           "fix": { "type": "string" },
           "evidence": { "type": "string" },
           "evidenceKind": { "type": "string", "enum": ["run", "read"] },
+          "severityReason": { "type": "string" },
           "sources": { "type": "array", "items": { "type": "number" } },
           "dimension": { "type": "array", "items": { "type": "string" } }
         },

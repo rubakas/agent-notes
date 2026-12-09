@@ -44,7 +44,7 @@ describe("the standards and spec steps", () => {
     const agents = Object.fromEntries(calls.map((call) => [call.opts.label, call.opts.agentType]));
     assert.equal(agents.standards, "reviewer");
     assert.equal(agents.spec, "analyst");
-    for (const label of ["brief", "radius", "correctness", "security", "falsifiability", "delivery", "verify", "synthesis"]) {
+    for (const label of ["brief", "radius", "correctness", "security", "falsifiability", "delivery", "verify"]) {
       assert.equal(agents[label], "review-step", label);
     }
   });
@@ -132,11 +132,11 @@ describe("the standards and spec steps", () => {
     assert.match(byLabel("verify").prompt, /## standards unavailable/);
   });
 
-  it("carry both outputs into the verify and synthesis prompts", async () => {
+  it("carry both outputs into the verify prompt", async () => {
     const { byLabel } = await run(ARGS);
     const verify = byLabel("verify").prompt;
     assert.ok(verify.includes("Standards:\nstandards output"));
     assert.ok(verify.includes("Spec:\nspec output"));
-    assert.match(byLabel("synthesis").prompt, /Label every finding with the dimension that produced it/);
+    assert.equal(byLabel("synthesis"), undefined);
   });
 });

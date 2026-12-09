@@ -20,6 +20,8 @@ Return one JSON object with `findings`, `questions`, `nits` and `dropped`.
 
 **Scope.** `pre-existing` only when every source says so; otherwise `introduced` (or `undetermined` when a source says that and none says introduced).
 
+**Order.** List `findings` by severity first (critical, major, minor). Within one severity, put first the claims that are cheapest to disprove: one grep or read, then a short trace through a few files, then a claim that needs a run. A reader who stops early has then seen the most settled problems.
+
 **Findings** have these fields, written for a reader who has not seen the review:
 - `title`: at most eight words, naming the problem. Not a sentence from the claim.
 - `where`: the `file` and `line` of the best source, as the entry gives them; `symbol` only when a function or class name makes the place clearer.
@@ -28,6 +30,7 @@ Return one JSON object with `findings`, `questions`, `nits` and `dropped`.
 - `fix`: one imperative line saying what to change. When the verifier's `correctedWording` only corrects the claim and contains no remedy, take the remedy from `probes.remedy` or the claim. Never copy a correction of the claim into `fix`.
 - `evidence`: what shows it. When the verifier ran a command, the command and its result; otherwise `read <file>:<line>`.
 - `evidenceKind`: `run` only when a source has `evidenceKind` `run`; otherwise `read`.
+- `severityReason` (optional): the verifier's settled rationale for the severity, in one or two sentences, taken from the sources' `severityRationale`. It is data for whoever audits the severity and is never printed in the report.
 - `confidence`: `high` when every source is `CONFIRMED`, `medium` when the best source is `PARTIAL`, `low` otherwise.
 - `sources`: the indexes merged into this finding.
 
