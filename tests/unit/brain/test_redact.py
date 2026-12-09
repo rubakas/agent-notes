@@ -78,3 +78,65 @@ def test_url_credential_pattern_is_linear_on_hostile_input():
 def test_url_credentials_are_still_redacted():
     text, count = redact("clone https://user:fake-pw@host.example/x.git now")
     assert "fake-pw" not in text and count == 1
+
+
+FAKE_SHAPES = {
+    "gh-oauth": "gho_" + "a1B2" * 9,
+    "aws-session": "ASIA" + "ABCDEFGH12345678",
+    "stripe-live": "sk_live_" + "abcdEFGH12345678",
+    "stripe-restricted": "rk_test_" + "abcdEFGH12345678",
+    "gitlab": "glpat-" + "abcdEFGH12345678wxyz",
+    "npm": "npm_" + "a1B2c3D4e5" * 3 + "a1B2c3",
+    "hugging-face": "hf_" + "abcdEFGH12" * 3,
+    "google": "AIza" + "abcdEFGH12" * 3 + "abcde",
+    "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.c2lnbmF0dXJlZmFrZQ",
+}
+
+
+@pytest.mark.parametrize("name", sorted(FAKE_SHAPES))
+def test_token_shapes_are_redacted(name):
+    value = FAKE_SHAPES[name]
+    text, count = redact(f"found {value} in the log")
+    assert value not in text and count >= 1
+
+
+def test_a_pgp_private_key_block_is_redacted():
+    block = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nfake-body-line\n-----END PGP PRIVATE KEY BLOCK-----"
+    text, count = redact(f"before\n{block}\nafter")
+    assert "fake-body-line" not in text and "before" in text and "after" in text and count == 1
+
+
+@pytest.mark.parametrize("line,leak", [
+    ("aws_secret_access_key = fake-s3cret-1", "fake-s3cret-1"),
+    ('{"secretAccessKey": "fake-s3cret-2"}', "fake-s3cret-2"),
+    ("secret_key: fake-s3cret-3", "fake-s3cret-3"),
+    ("Authorization: Basic ZmFrZXVzZXI6ZmFrZXB3", "ZmFrZXVzZXI6ZmFrZXB3"),
+    ("curl -H 'authorization: bearer fake-bearer-4'", "fake-bearer-4"),
+    ("run --password fake-s3cret-5 --verbose", "fake-s3cret-5"),
+    ("run --token fake-s3cret-6", "fake-s3cret-6"),
+])
+def test_key_names_flags_and_auth_headers_are_redacted(line, leak):
+    text, count = redact(line)
+    assert leak not in text and count >= 1
+
+
+def test_a_quoted_value_is_redacted_to_its_closing_quote():
+    text, _ = redact('password = "fake word with spaces" and then more text')
+    assert "with spaces" not in text and "and then more text" in text
+
+
+def test_prose_is_left_alone():
+    text, count = redact("the basic idea is to keep the build fast")
+    assert (text, count) == ("the basic idea is to keep the build fast", 0)
+
+
+def test_every_pattern_is_linear_on_hostile_input():
+    import time
+    unit = ["eyJ", "-----BEGIN PGP PRIVATE KEY BLOCK-----", "-----BEGIN PRIVATE KEY-----", "ghp_", "sk_live_",
+            "AIza", "://a", "http://localhost:3000,", "Authorization: Basic ", "bearer ", "--tok", "--key ",
+            "key", "secretkey_", "token=", "password:", '"password": "', "A_KEY=", "-", "a.", "export "]
+    for piece in unit:
+        hostile = piece * max(1, 400_000 // len(piece))
+        start = time.monotonic()
+        redact(hostile)
+        assert time.monotonic() - start < 2.0, piece

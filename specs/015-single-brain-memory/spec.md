@@ -258,10 +258,14 @@ Sources: https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/
 ### Requirement 9 — Write gate, scope and injection
 
 - **9a. Redaction.** Applied to every title and body before any write. Matches are replaced by `[REDACTED:<kind>]`, and the count goes into `redactions`. Patterns (proposed). The credential rules in `agent_notes/data/rules/safety.md:12-42` are the reference for what counts as a secret.
-  - Private key blocks: `-----BEGIN [A-Z ]*PRIVATE KEY-----` through the matching `-----END` line.
-  - Provider keys: `AKIA[0-9A-Z]{16}`, `ghp_[A-Za-z0-9]{36}`, `github_pat_[A-Za-z0-9_]{20,}`, `sk-[A-Za-z0-9_-]{20,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`.
+  - Private key blocks: `-----BEGIN [A-Z ]{0,32}PRIVATE KEY( BLOCK)?-----` through the matching `-----END` line, or to the end of the text when it is missing (covers RSA, EC, OpenSSH and PGP blocks).
+  - Token shapes: `AKIA[0-9A-Z]{16}`, `ASIA[0-9A-Z]{16}`, `gh[opsur]_[A-Za-z0-9]{36,}`, `github_pat_[A-Za-z0-9_]{20,}`, `sk-[A-Za-z0-9_-]{20,}`, `(sk|rk)_(live|test)_[A-Za-z0-9]{16,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`, `glpat-[A-Za-z0-9_-]{20,}`, `npm_[A-Za-z0-9]{36}`, `hf_[A-Za-z0-9]{30,}`, `AIza[0-9A-Za-z_-]{35}`, and JWTs `eyJ…\.…\.…` with each part 10 to 4096 characters.
+  - URL credentials: the password in `scheme://user:password@host`, with bounded user (256) and password (512) parts that cannot cross `/`.
+  - Authorization: the value after `Authorization: Basic`, and the value after `bearer`, case-insensitive.
+  - Flags: the value after a `--` flag whose name contains `password`, `passwd`, `pwd`, `token`, `secret` or `key`, in the space form (`--password x`).
   - Environment-style assignments: `NAME=value` where `NAME` is upper-case, contains `KEY`, `SECRET`, `TOKEN`, `PASSWORD` or `PASS`, and does not follow an identifier character, anywhere in the text (a pasted line, `export A=1 B_TOKEN=x`, `FOO_KEY=x cmd`). Case-sensitive. Redaction runs on the raw text, before whitespace is collapsed or the text is cut.
-  - Inline assignments: `(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+`, case-insensitive.
+  - Inline assignments: a name containing `key`, `secret`, `token`, `password`, `passwd` or `pwd` (case-insensitive, optionally quoted, e.g. `aws_secret_access_key = x`, `"secretAccessKey": "x"`, `secret_key: x`) followed by `:` or `=`. A quoted value is replaced up to its closing quote, an unquoted one to the next whitespace.
+  - Every quantifier is bounded or a single character-class run, so redaction is linear in the input; a timing test covers each pattern.
   - Redaction is pattern-based and incomplete. The owner reviews the first ten notes (Requirement 11a, step 11).
 - **9a-1. Known limitation: project identity.** A repository's project identity comes from its own `remote.origin.url`. A repository that copies another project's remote is treated as that project and receives its notes. Do not open untrusted repositories with the brain on. A first-seen binding of slug to repository root is deferred (ticket B10).
 - **9b. Duplicate check.** Before a create, compute SHA-256 of the body with whitespace collapsed and lowercased, together with `project` and `type`. On a match, return the existing id and write nothing (proposed).
