@@ -3,8 +3,10 @@
 from __future__ import annotations
 import re
 
-_ENV_ASSIGNMENT = re.compile(
-    r"^([ \t]*(?:export[ \t]+)?)([A-Z][A-Z0-9_]*)([ \t]*=[ \t]*)(?!\[REDACTED)\S+", re.M)
+# Anywhere in the text, not only at a line start: a pasted .env line, `export A=1 B_TOKEN=x`, or
+# `FOO_KEY=x cmd`. The lookbehind makes each name start at the beginning of an identifier, which keeps
+# the scan linear.
+_ENV_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]*)([ \t]*=[ \t]*)(?!\[REDACTED)\S+")
 _ENV_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|PASS")
 
 
@@ -13,10 +15,10 @@ def _redact_env(text: str) -> tuple[str, int]:
 
     def replace(match: re.Match[str]) -> str:
         nonlocal count
-        if not _ENV_NAME.search(match.group(2)):
+        if not _ENV_NAME.search(match.group(1)):
             return match.group(0)
         count += 1
-        return f"{match.group(1)}{match.group(2)}{match.group(3)}[REDACTED:env-assignment]"
+        return f"{match.group(1)}{match.group(2)}[REDACTED:env-assignment]"
 
     return _ENV_ASSIGNMENT.sub(replace, text), count
 

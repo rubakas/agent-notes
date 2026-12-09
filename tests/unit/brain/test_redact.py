@@ -59,3 +59,9 @@ def test_private_key_block_removed_entirely():
 def test_env_line_counts_once():
     _, count = redact("API_KEY=abc123fake")
     assert count == 1
+
+
+def test_assignments_mid_line_are_redacted():
+    text, count = redact("run FOO_KEY=fake-1 cmd and export A=1 B_TOKEN=fake-2 done")
+    assert "fake-" not in text and count == 2
+    assert "FOO_KEY=[REDACTED:env-assignment]" in text

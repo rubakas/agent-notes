@@ -34,10 +34,11 @@ class Parsed:
     redactions: int = 0
 
     def clean(self, text: str) -> str:
-        """Redact the whole text; callers truncate afterwards so a cut cannot leave half a secret."""
+        """Redact the raw text while its lines are intact, then collapse whitespace.
+        Callers truncate afterwards so a cut cannot leave half a secret."""
         text, count = redact(text)
         self.redactions += count
-        return text
+        return " ".join(text.split())
 
 
 def read_tail(path: Path, limit: int = TAIL_BYTES) -> tuple[list[str], bool]:
@@ -65,10 +66,11 @@ def _blocks(content) -> list[dict]:
 
 def _text_of(blocks: list[dict]) -> str:
     parts = [b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
-    return " ".join(" ".join(parts).split())
+    return "\n".join(parts)
 
 
 def _is_prompt(text: str) -> bool:
+    text = text.strip()
     return bool(text) and not text.startswith(_INJECTED_PREFIXES)
 
 
@@ -84,7 +86,7 @@ def _record_tool_use(block: dict, parsed: Parsed) -> None:
     if name in EDIT_TOOLS and isinstance(tool_input.get("file_path"), str):
         _add_unique(parsed.files, tool_input["file_path"], MAX_FILES)
     elif name == "Bash" and isinstance(tool_input.get("command"), str):
-        command = parsed.clean(" ".join(tool_input["command"].split()))
+        command = parsed.clean(tool_input["command"])
         _add_unique(parsed.commands, command[:COMMAND_CHARS], MAX_COMMANDS)
 
 
@@ -123,7 +125,7 @@ def parse_transcript(lines: list[str]) -> Parsed:
                 if block.get("type") == "tool_use":
                     _record_tool_use(block, parsed)
             text = _text_of(blocks)
-            if text:
+            if text.strip():
                 last_text = text
     if in_turn:
         _flush_outcome(parsed, last_text)

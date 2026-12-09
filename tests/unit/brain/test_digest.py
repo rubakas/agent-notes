@@ -194,3 +194,25 @@ def test_u2028_inside_a_json_string_does_not_split_the_line(brain_env, transcrip
     lines, _ = digest.read_tail(path)
     assert len(lines) == 2
     assert digest.parse_transcript(lines).prompts == ["first half second half of one prompt"]
+
+
+def test_assignments_are_redacted_wherever_they_sit_in_the_text(brain_env, transcript_lines):
+    t = transcript_lines
+    path = t.write(brain_env.repo.parent / "t.jsonl", [
+        t.user("please debug: the server reads A_TOKEN=fake-val-1 at start\nDB_PASSWORD=fake-val-2\nPLAIN=ok\n"
+               "export A=1 B_SECRET_KEY=fake-val-3"),
+        t.assistant("done", tools=[("Bash", {"command": "FOO_KEY=fake-val-4 ./run.sh\nnpm test"}),
+                                   ("Bash", {"command": "export X=1 MY_TOKEN=fake-val-5 && go"})]),
+    ])
+    out = run_digest(brain_env, path)
+    text = out.read_text()
+    for number in range(1, 6):
+        assert f"fake-val-{number}" not in text
+    assert "PLAIN=ok" in text and "A_TOKEN=[REDACTED:env-assignment]" in text
+    assert n.parse(text).redactions >= 5
+
+
+def test_a_multi_line_paste_is_redacted_line_by_line():
+    parsed = digest.parse_transcript([
+        '{"message": {"role": "user", "content": "SECRET_ONE=fake-a\\nTOKEN_TWO=fake-b\\nNAME=fine"}}'])
+    assert "fake-" not in parsed.prompts[0] and "NAME=fine" in parsed.prompts[0]

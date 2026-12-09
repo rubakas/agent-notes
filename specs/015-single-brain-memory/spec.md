@@ -260,7 +260,7 @@ Sources: https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/
 - **9a. Redaction.** Applied to every title and body before any write. Matches are replaced by `[REDACTED:<kind>]`, and the count goes into `redactions`. Patterns (proposed). The credential rules in `agent_notes/data/rules/safety.md:12-42` are the reference for what counts as a secret.
   - Private key blocks: `-----BEGIN [A-Z ]*PRIVATE KEY-----` through the matching `-----END` line.
   - Provider keys: `AKIA[0-9A-Z]{16}`, `ghp_[A-Za-z0-9]{36}`, `github_pat_[A-Za-z0-9_]{20,}`, `sk-[A-Za-z0-9_-]{20,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`.
-  - Environment-style assignments: `^\s*[A-Z][A-Z0-9_]*(KEY|SECRET|TOKEN|PASSWORD|PASS)[A-Z0-9_]*\s*=\s*\S+`, case-sensitive.
+  - Environment-style assignments: `NAME=value` where `NAME` is upper-case, contains `KEY`, `SECRET`, `TOKEN`, `PASSWORD` or `PASS`, and does not follow an identifier character, anywhere in the text (a pasted line, `export A=1 B_TOKEN=x`, `FOO_KEY=x cmd`). Case-sensitive. Redaction runs on the raw text, before whitespace is collapsed or the text is cut.
   - Inline assignments: `(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+`, case-insensitive.
   - Redaction is pattern-based and incomplete. The owner reviews the first ten notes (Requirement 11a, step 11).
 - **9b. Duplicate check.** Before a create, compute SHA-256 of the body with whitespace collapsed and lowercased, together with `project` and `type`. On a match, return the existing id and write nothing (proposed).
