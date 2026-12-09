@@ -163,6 +163,11 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
                 else:
                     print(f"  ✓ {component} regenerated for {backend.label}")
 
+            try:
+                installer.sync_session_hook(backend, scope)
+            except installer.HookInstallError as e:
+                sys.exit(f"Error: {e}.")
+
     # Update installed manifest to reflect current state
     try:
         # Get current role_models/role_efforts and overrides from state to preserve them
