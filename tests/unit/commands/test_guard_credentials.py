@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from agent_notes.commands.hook import (
     evaluate_credential_access,
-    _is_credential_path,
+    is_credential_path as _is_credential_path,
     _bash_reads_credential,
     _keyword_in_segment,
 )

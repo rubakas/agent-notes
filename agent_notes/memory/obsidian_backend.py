@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from ..services._memory_utils import slugify as _slug, now_iso as _now_iso, _today, _now_hhmmss, _parse_frontmatter, _yaml_safe
+from ..services._memory_utils import slugify, now_iso, _today, _now_hhmmss, _parse_frontmatter, _yaml_safe
 from ..constants import Obsidian  # noqa: F401
 
 OBSIDIAN_CATEGORIES = Obsidian.CATEGORIES
@@ -266,7 +266,7 @@ def obsidian_write_note(
             text = existing.read_text()
             fm, existing_body = _parse_frontmatter(text)
             if "created_at" not in fm:
-                created_at = fm.get("date", _now_iso())
+                created_at = fm.get("date", now_iso())
                 if re.fullmatch(r"\d{4}-\d{2}-\d{2}", created_at):
                     created_at = f"{created_at}T00:00:00Z"
                 new_fm_lines = ["---", f"created_at: {created_at}", f"type: {note_type}"]
@@ -278,11 +278,11 @@ def obsidian_write_note(
                 new_fm_lines.append("---")
                 existing.write_text("\n".join(new_fm_lines) + f"\n\n{existing_body.rstrip()}\n")
             with open(existing, "a") as fh:
-                fh.write(f"\n\n## Update {_now_iso()}\n\n{body}\n")
+                fh.write(f"\n\n## Update {now_iso()}\n\n{body}\n")
             obsidian_regenerate_index(vault)
             return existing
         # New session note
-        created_at = _now_iso()
+        created_at = now_iso()
         path = folder / filename
         path.write_text(_build_note(
             title=title, body=body, note_type=note_type,
@@ -291,8 +291,8 @@ def obsidian_write_note(
         ))
     elif note_type == "session":
         # No session_id available — fall back to timestamp+slug
-        filename = _build_filename(today, _slug(title), folder)
-        created_at = _now_iso()
+        filename = _build_filename(today, slugify(title), folder)
+        created_at = now_iso()
         path = folder / filename
         path.write_text(_build_note(
             title=title, body=body, note_type=note_type,
@@ -309,8 +309,8 @@ def obsidian_write_note(
             else:
                 session_stem = f"{today}_{session_id}"
 
-        filename = _build_filename(today, _slug(title), folder)
-        created_at = _now_iso()
+        filename = _build_filename(today, slugify(title), folder)
+        created_at = now_iso()
         path = folder / filename
         path.write_text(_build_note(
             title=title, body=body, note_type=note_type,
@@ -364,7 +364,7 @@ def obsidian_regenerate_index(vault: Path) -> None:
     Scans both flat (single-brain) and per-project category folders so that
     the index reflects all notes regardless of which strategy wrote them.
     """
-    now_iso = _now_iso()
+    stamp = now_iso()
 
     all_notes: list[tuple[str, Path]] = []
     for cat, folder in _all_category_folders(vault):
@@ -397,7 +397,7 @@ def obsidian_regenerate_index(vault: Path) -> None:
         "feedback": "Feedback",
     }
 
-    lines = ["# Agent Memory Index", "", f"Last updated: {now_iso}", ""]
+    lines = ["# Agent Memory Index", "", f"Last updated: {stamp}", ""]
 
     for section in Obsidian.INDEX_SECTIONS:
         type_key = next((k for k, v in type_to_section.items() if v == section), None)

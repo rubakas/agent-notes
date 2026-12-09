@@ -23,7 +23,7 @@ from ...services.sensitive_paths import (  # noqa: F401 — re-exported for the 
     _TEMPLATE_MARKERS,
     _is_template_file,
     _keyword_in_segment,
-    is_credential_path as _is_credential_path,
+    is_credential_path,
 )
 
 
@@ -140,7 +140,7 @@ def _command_contains_credential_path(command: str) -> bool:
 
         for cand in candidates:
             c = _strip_token_punctuation(cand)
-            if c and _is_path_shaped(c) and _is_credential_path(c):
+            if c and _is_path_shaped(c) and is_credential_path(c):
                 return True
 
     return False
@@ -226,7 +226,7 @@ def evaluate_credential_access(
     """
     if tool_name == "Read":
         path_str = tool_input.get("file_path", "")
-        if _is_credential_path(path_str):
+        if is_credential_path(path_str):
             return _deny_payload(
                 f"Credential guard: reading '{path_str}' is prohibited. "
                 "Use 'test -f' or 'ls' to verify file existence instead."
@@ -247,7 +247,7 @@ def evaluate_credential_access(
         # tool_input fields used by Claude Code's Grep: "path" and/or "glob".
         for field in ("path", "glob"):
             val = tool_input.get(field, "")
-            if val and _is_credential_path(val):
+            if val and is_credential_path(val):
                 return _deny_payload(
                     f"Credential guard: grep on '{val}' is prohibited. "
                     "Credential file contents must not be surfaced."

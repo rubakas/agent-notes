@@ -152,7 +152,7 @@ class TestObsidianWriteNote:
             tmp_path, title="Note One", body="body", note_type="pattern"
         )
         # Patch slug to collide
-        monkeypatch.setattr(mb, "_slug", lambda t: "note-one")
+        monkeypatch.setattr(mb, "slugify", lambda t: "note-one")
         path2 = obsidian_write_note(
             tmp_path, title="Note One", body="body", note_type="pattern"
         )

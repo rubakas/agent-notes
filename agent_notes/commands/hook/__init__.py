@@ -18,7 +18,7 @@ import sys
 # Re-export everything tests import from this package
 from ._guard import (
     evaluate_credential_access,
-    _is_credential_path,
+    is_credential_path,
     _bash_reads_credential,
     _keyword_in_segment,
     _deny_payload,

@@ -11,9 +11,6 @@ def slugify(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60]
 
 
-_slug = slugify  # the backends and their tests still use the private name
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M-%S")
 
@@ -21,8 +18,6 @@ def _now() -> str:
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
-_now_iso = now_iso
 
 
 def _today() -> str:
