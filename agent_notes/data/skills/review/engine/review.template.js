@@ -4,26 +4,32 @@ export const meta = {
   description:
     'Engine behind the review skill: brief, parallel review dimensions, independent verification, write-up. Do not start it directly - run /review, which captures the change first and passes {runDir, plan, hasSpecs}.',
   phases: [
-    { title: 'Brief', detail: 'what the change is and what it is for' },
+    { title: 'Brief', detail: 'what the change is and what it is for', model: 'haiku' },
     { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security, standards, spec' },
-    { title: 'Verify', detail: 'an independent check of every claim against the files' },
-    { title: 'Writeup', detail: 'the verified findings merged into the structured data the report is drawn from' },
+    { title: 'Verify', detail: 'an independent check of every claim against the files', model: 'opus' },
+    { title: 'Writeup', detail: 'the verified findings merged into the structured data the report is drawn from', model: 'sonnet' },
   ],
 }
 
 const PROMPTS = @@PROMPTS@@
 
-const MODELS = {
-  "brief": "haiku",
-  "radius": "sonnet",
-  "falsifiability": "sonnet",
-  "delivery": "sonnet",
-  "correctness": "sonnet",
-  "security": "sonnet",
-  "standards": "sonnet",
-  "spec": "haiku",
-  "verify": "opus",
-  "writeup": "sonnet"
+// Every step is pinned: an agent() with no model inherits the session's model, which for most
+// owners is the most expensive one. The two steps that find behavioural defects (correctness,
+// security) get the strongest tier because the baseline showed a single-run recall of 55-70% on a
+// real change with them on sonnet. The mechanical steps (radius, standards, writeup) run at medium
+// effort; haiku takes no effort setting. The one table, passed through options(), is the only place
+// a model or an effort is set: there is no args override.
+const STEPS = {
+  "brief": { "model": "haiku" },
+  "radius": { "model": "sonnet", "effort": "medium" },
+  "correctness": { "model": "opus", "effort": "high" },
+  "security": { "model": "opus", "effort": "high" },
+  "falsifiability": { "model": "sonnet", "effort": "high" },
+  "standards": { "model": "sonnet", "effort": "medium" },
+  "spec": { "model": "sonnet", "effort": "high" },
+  "delivery": { "model": "sonnet", "effort": "high" },
+  "verify": { "model": "opus", "effort": "high" },
+  "writeup": { "model": "sonnet", "effort": "medium" }
 }
 
 const SCHEMAS = @@SCHEMAS@@
@@ -109,9 +115,13 @@ function text(value) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
-function options(name, phaseTitle, model, extra) {
+function options(name, phaseTitle, extra) {
+  const step = STEPS[name]
+  if (!step) throw new Error('no model table entry for step ' + name)
   const agentType = AGENTS[name] || 'review-step'
-  return Object.assign({ agentType: agentType, label: name, phase: phaseTitle, model: model }, extra)
+  const base = { agentType: agentType, label: name, phase: phaseTitle, model: step.model }
+  if (step.effort) base.effort = step.effort
+  return Object.assign(base, extra)
 }
 
 // Why each step that degraded to a marker failed, kept for the coverage the caller gets back.
@@ -120,11 +130,11 @@ const FAILED = {}
 // The brief and every worker may fail without ending the review: a null result or a thrown
 // agent() (a schema still failing after its retries) becomes the marker. The prompt is
 // rendered outside the try so a wiring error is never mistaken for a step failure.
-async function optional(name, phaseTitle, model, vars, extra) {
+async function optional(name, phaseTitle, vars, extra) {
   const prompt = render(PROMPTS[name], vars)
   let reason
   try {
-    const out = await agent(prompt, options(name, phaseTitle, model, extra))
+    const out = await agent(prompt, options(name, phaseTitle, extra))
     if (out !== null && out !== undefined) return out
     reason = 'the step returned no output'
   } catch (err) {
@@ -135,13 +145,13 @@ async function optional(name, phaseTitle, model, vars, extra) {
   return unavailableStepMarker(name, reason)
 }
 
-const worker = (name, vars, extra) => optional(name, 'Review', MODELS[name], vars, extra)
+const worker = (name, vars, extra) => optional(name, 'Review', vars, extra)
 
 // radius and verify are required, as in the original engine: radius feeds correctness and security, and verify
 // has no placeholder through which a marker for radius could reach it, so a failed radius
 // would vanish silently. A null result or a thrown agent() ends the run.
-async function required(name, phaseTitle, model, vars, extra, suffix) {
-  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars), options(name, phaseTitle, model, extra))
+async function required(name, phaseTitle, vars, extra, suffix) {
+  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars), options(name, phaseTitle, extra))
   if (out === null || out === undefined) {
     throw new Error(name + ' returned no output - the review cannot continue without it')
   }
@@ -150,7 +160,7 @@ async function required(name, phaseTitle, model, vars, extra, suffix) {
 
 phase('Brief')
 const brief = text(
-  await optional('brief', 'Brief', MODELS.brief, { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES })
+  await optional('brief', 'Brief', { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES })
 )
 
 phase('Review')
@@ -160,7 +170,7 @@ const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOUR
 // correctness and security wait for radius only, never for falsifiability or delivery.
 const [blast, falsifiabilityOut, deliveryOut, standardsOut, specOut] = await parallel([
   async () => {
-    const radiusOut = await required('radius', 'Review', MODELS.radius, base)
+    const radiusOut = await required('radius', 'Review', base)
     const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
     const [correctnessOut, securityOut] = await parallel([
       () => worker('correctness', withRadius),
@@ -178,7 +188,6 @@ phase('Verify')
 const verify = await required(
   'verify',
   'Verify',
-  MODELS.verify,
   Object.assign({}, base, {
     standards: text(standardsOut),
     spec: text(specOut),
@@ -204,7 +213,7 @@ async function writeup() {
   try {
     const out = await agent(
       render(PROMPTS.writeup, { verify: entryLines }),
-      options('writeup', 'Writeup', MODELS.writeup, { schema: SCHEMAS.report })
+      options('writeup', 'Writeup', { schema: SCHEMAS.report })
     )
     if (out !== null && out !== undefined) return out
     log('writeup returned no output - the report will be drawn from the verifier entries')

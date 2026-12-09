@@ -6,10 +6,10 @@ export const meta = {
   description:
     'Engine behind the review skill: brief, parallel review dimensions, independent verification, write-up. Do not start it directly - run /review, which captures the change first and passes {runDir, plan, hasSpecs}.',
   phases: [
-    { title: 'Brief', detail: 'what the change is and what it is for' },
+    { title: 'Brief', detail: 'what the change is and what it is for', model: 'haiku' },
     { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security, standards, spec' },
-    { title: 'Verify', detail: 'an independent check of every claim against the files' },
-    { title: 'Writeup', detail: 'the verified findings merged into the structured data the report is drawn from' },
+    { title: 'Verify', detail: 'an independent check of every claim against the files', model: 'opus' },
+    { title: 'Writeup', detail: 'the verified findings merged into the structured data the report is drawn from', model: 'sonnet' },
   ],
 }
 
@@ -26,17 +26,23 @@ const PROMPTS = {
   "writeup": "You turn the verified findings of a code review into the structured data of its final report. You do not review code, you do not add findings, and you do not change a verdict. You only merge, rank and write up what the verifier already established.\n\nThe verified entries follow, one JSON object per line. `index` is the entry's position (0, 1, 2 ...); use it as written.\n\n<entries>\n{{verify}}\n</entries>\n\nWork from these entries only. You may open a file to check a quote, but nothing you read may add a finding.\n\n## What to produce\n\nReturn one JSON object with `findings`, `questions`, `nits` and `dropped`.\n\n**Which entries are real.** An entry whose `verdict` is `CONFIRMED` or `PARTIAL` is real and must appear in exactly one `sources` list, in `findings`, `questions` or `nits`. `DECLINED` and `UNVERIFIABLE` entries appear nowhere: they are only counted in `dropped`.\n\n**One concern per finding.** Entries that name the same defect in the same place are one finding, whichever dimension raised them: list all their indexes in `sources` and all their dimensions (the word before the first colon in `claim`, such as Correctness or Security) in `dimension`. A defect and the missing test for it are two findings. Do not merge entries that merely share a file.\n\n**Severity.** Use `critical` for the verifier's `blocking`, `major` for `major`, `minor` for `minor`. A merged finding takes the highest severity among its sources and never a lower one. Entries with severity `nit` go to `nits`. Never put an entry of severity blocking or major in `nits`.\n\n**Scope.** `pre-existing` only when every source says so; otherwise `introduced` (or `undetermined` when a source says that and none says introduced).\n\n**Order.** List `findings` by severity first (critical, major, minor). Within one severity, put first the claims that are cheapest to disprove: one grep or read, then a short trace through a few files, then a claim that needs a run. A reader who stops early has then seen the most settled problems.\n\n**Findings** have these fields, written for a reader who has not seen the review:\n- `title`: at most eight words, naming the problem. Not a sentence from the claim.\n- `where`: the `file` and `line` of the best source, as the entry gives them; `symbol` only when a function or class name makes the place clearer.\n- `what`: at most two sentences, the behaviour observed in the code. Do not begin it with a dimension name or a number (\"Correctness 1:\").\n- `why`: at most two sentences, the concrete failure for a user or an operator (\"a crafted search term returns other users' rows\"). Never say how the severity was argued: no \"the worker proposed\", \"it stands\", \"I lowered it\".\n- `fix`: one imperative line saying what to change. When the verifier's `correctedWording` only corrects the claim and contains no remedy, take the remedy from `probes.remedy` or the claim. Never copy a correction of the claim into `fix`.\n- `evidence`: what shows it. When the verifier ran a command, the command and its result; otherwise `read <file>:<line>`.\n- `evidenceKind`: `run` only when a source has `evidenceKind` `run`; otherwise `read`.\n- `severityReason` (optional): the verifier's settled rationale for the severity, in one or two sentences, taken from the sources' `severityRationale`. It is data for whoever audits the severity and is never printed in the report.\n- `confidence`: `high` when every source is `CONFIRMED`, `medium` when the best source is `PARTIAL`, `low` otherwise.\n- `sources`: the indexes merged into this finding.\n\n**Questions** come from entries whose `kind` is `business-decision` or `external-confirmation`. Each is one question: `question` is one sentence that ends in \"?\" and asks what the owner must decide, not a quotation of the claim. `context` is at most two sentences. `options` are two or three short texts with no letters or numbers in front (the report adds them); take them from the entry's `decision.options` and add nothing you cannot support. `default` is the zero-based index of the option you would take, with `defaultReason` in one line. `blocks` is `merge`, the titles of the findings it blocks, or `nothing`. A question that does not block the merge says `nothing`. Add `where` when the entry names a place. When the entry's `decision` lacks real options, give two honest ones (do it as written, or change it) rather than inventing a third.\n\n**Nits** are the entries of severity `nit`. Each nit is one line: `where`, `problem` (one short sentence, no dimension name), `fix` (one short imperative), and its `sources`. Merge entries about the same line.\n\n**dropped**: `raised` is the number of entries; `refuted` the number of `DECLINED` entries whose `kind` is `defect`; `answered` the number of `DECLINED` entries of another kind. `UNVERIFIABLE` entries count in `raised` only.\n\nCheck before you answer: every real index appears once and only once, no index appears that does not exist, and each finding's severity is at least that of its sources. Return the JSON object and nothing else.\n"
 }
 
-const MODELS = {
-  "brief": "haiku",
-  "radius": "sonnet",
-  "falsifiability": "sonnet",
-  "delivery": "sonnet",
-  "correctness": "sonnet",
-  "security": "sonnet",
-  "standards": "sonnet",
-  "spec": "haiku",
-  "verify": "opus",
-  "writeup": "sonnet"
+// Every step is pinned: an agent() with no model inherits the session's model, which for most
+// owners is the most expensive one. The two steps that find behavioural defects (correctness,
+// security) get the strongest tier because the baseline showed a single-run recall of 55-70% on a
+// real change with them on sonnet. The mechanical steps (radius, standards, writeup) run at medium
+// effort; haiku takes no effort setting. The one table, passed through options(), is the only place
+// a model or an effort is set: there is no args override.
+const STEPS = {
+  "brief": { "model": "haiku" },
+  "radius": { "model": "sonnet", "effort": "medium" },
+  "correctness": { "model": "opus", "effort": "high" },
+  "security": { "model": "opus", "effort": "high" },
+  "falsifiability": { "model": "sonnet", "effort": "high" },
+  "standards": { "model": "sonnet", "effort": "medium" },
+  "spec": { "model": "sonnet", "effort": "high" },
+  "delivery": { "model": "sonnet", "effort": "high" },
+  "verify": { "model": "opus", "effort": "high" },
+  "writeup": { "model": "sonnet", "effort": "medium" }
 }
 
 const SCHEMAS = {
@@ -855,9 +861,13 @@ function text(value) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
-function options(name, phaseTitle, model, extra) {
+function options(name, phaseTitle, extra) {
+  const step = STEPS[name]
+  if (!step) throw new Error('no model table entry for step ' + name)
   const agentType = AGENTS[name] || 'review-step'
-  return Object.assign({ agentType: agentType, label: name, phase: phaseTitle, model: model }, extra)
+  const base = { agentType: agentType, label: name, phase: phaseTitle, model: step.model }
+  if (step.effort) base.effort = step.effort
+  return Object.assign(base, extra)
 }
 
 // Why each step that degraded to a marker failed, kept for the coverage the caller gets back.
@@ -866,11 +876,11 @@ const FAILED = {}
 // The brief and every worker may fail without ending the review: a null result or a thrown
 // agent() (a schema still failing after its retries) becomes the marker. The prompt is
 // rendered outside the try so a wiring error is never mistaken for a step failure.
-async function optional(name, phaseTitle, model, vars, extra) {
+async function optional(name, phaseTitle, vars, extra) {
   const prompt = render(PROMPTS[name], vars)
   let reason
   try {
-    const out = await agent(prompt, options(name, phaseTitle, model, extra))
+    const out = await agent(prompt, options(name, phaseTitle, extra))
     if (out !== null && out !== undefined) return out
     reason = 'the step returned no output'
   } catch (err) {
@@ -881,13 +891,13 @@ async function optional(name, phaseTitle, model, vars, extra) {
   return unavailableStepMarker(name, reason)
 }
 
-const worker = (name, vars, extra) => optional(name, 'Review', MODELS[name], vars, extra)
+const worker = (name, vars, extra) => optional(name, 'Review', vars, extra)
 
 // radius and verify are required, as in the original engine: radius feeds correctness and security, and verify
 // has no placeholder through which a marker for radius could reach it, so a failed radius
 // would vanish silently. A null result or a thrown agent() ends the run.
-async function required(name, phaseTitle, model, vars, extra, suffix) {
-  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars), options(name, phaseTitle, model, extra))
+async function required(name, phaseTitle, vars, extra, suffix) {
+  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars), options(name, phaseTitle, extra))
   if (out === null || out === undefined) {
     throw new Error(name + ' returned no output - the review cannot continue without it')
   }
@@ -896,7 +906,7 @@ async function required(name, phaseTitle, model, vars, extra, suffix) {
 
 phase('Brief')
 const brief = text(
-  await optional('brief', 'Brief', MODELS.brief, { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES })
+  await optional('brief', 'Brief', { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES })
 )
 
 phase('Review')
@@ -906,7 +916,7 @@ const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOUR
 // correctness and security wait for radius only, never for falsifiability or delivery.
 const [blast, falsifiabilityOut, deliveryOut, standardsOut, specOut] = await parallel([
   async () => {
-    const radiusOut = await required('radius', 'Review', MODELS.radius, base)
+    const radiusOut = await required('radius', 'Review', base)
     const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
     const [correctnessOut, securityOut] = await parallel([
       () => worker('correctness', withRadius),
@@ -924,7 +934,6 @@ phase('Verify')
 const verify = await required(
   'verify',
   'Verify',
-  MODELS.verify,
   Object.assign({}, base, {
     standards: text(standardsOut),
     spec: text(specOut),
@@ -950,7 +959,7 @@ async function writeup() {
   try {
     const out = await agent(
       render(PROMPTS.writeup, { verify: entryLines }),
-      options('writeup', 'Writeup', MODELS.writeup, { schema: SCHEMAS.report })
+      options('writeup', 'Writeup', { schema: SCHEMAS.report })
     )
     if (out !== null && out !== undefined) return out
     log('writeup returned no output - the report will be drawn from the verifier entries')

@@ -31,7 +31,7 @@ function tablesOf(source) {
   const end = source.indexOf("// args may arrive");
   assert.notEqual(end, -1, "engine body anchor not found");
   const head = source.slice(0, end).replace("export const meta", "const meta");
-  return vm.runInThisContext(`(function () {\n${head}\nreturn { meta, PROMPTS, MODELS, SCHEMAS }\n})()`);
+  return vm.runInThisContext(`(function () {\n${head}\nreturn { meta, PROMPTS, MODELS: typeof MODELS === 'undefined' ? undefined : MODELS, STEPS: typeof STEPS === 'undefined' ? undefined : STEPS, SCHEMAS }\n})()`);
 }
 
 // The body runs as an async function so its top-level await and `return` work.
@@ -156,8 +156,16 @@ function withoutAddedFields(schemas) {
   return { ...rest, verify: withoutAddedVerifyFields(schemas.verify) };
 }
 
+// The models and efforts are set per step in the new engine's table; the original used its own.
+const withoutModelChoice = (opts) => {
+  const { model, effort, ...rest } = opts;
+  return rest;
+};
+
 const optsOf = (call) =>
-  call.opts.label === "verify" && call.opts.schema ? { ...call.opts, schema: withoutAddedVerifyFields(call.opts.schema) } : call.opts;
+  withoutModelChoice(
+    call.opts.label === "verify" && call.opts.schema ? { ...call.opts, schema: withoutAddedVerifyFields(call.opts.schema) } : call.opts
+  );
 
 describe("the built engine is equivalent to the agent-flows engine at d746331", () => {
   for (const scenario of SCENARIOS) {
@@ -170,7 +178,7 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       const original = renameAgentType(keptCalls(before.calls), OLD_AGENT_TYPE, OLD_AGENT_TYPE);
       assert.deepEqual(
         inherited.map(optsOf),
-        original.map((call) => call.opts)
+        original.map((call) => withoutModelChoice(call.opts))
       );
       for (const [index, call] of inherited.entries()) {
         const expected = original[index].prompt;
@@ -235,17 +243,16 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     );
   });
 
-  it("carries PROMPTS, MODELS and SCHEMAS unchanged", () => {
+  it("carries PROMPTS and SCHEMAS unchanged", () => {
     const before = tablesOf(OLD_SRC);
     const after = tablesOf(NEW_SRC);
     const inheritedKeys = Object.keys(before.PROMPTS).filter((key) => !REMOVED_STEPS.includes(key));
     for (const key of inheritedKeys) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
-    for (const key of Object.keys(before.MODELS).filter((key) => !REMOVED_STEPS.includes(key))) assert.equal(after.MODELS[key], before.MODELS[key], `${key}: model differs`);
     assert.deepEqual(withoutAddedFields(after.SCHEMAS), before.SCHEMAS);
     assert.deepEqual(Object.keys(after.SCHEMAS).filter((key) => key !== "report"), Object.keys(before.SCHEMAS));
-    assert.ok(!("synthesis" in after.PROMPTS) && !("synthesis" in after.MODELS), "the prose synthesis step is gone");
+    assert.ok(!("synthesis" in after.PROMPTS) && !("synthesis" in after.STEPS), "the prose synthesis step is gone");
     assert.deepEqual(Object.keys(after.PROMPTS).filter((key) => !inheritedKeys.includes(key)).sort(), ADDED_STEPS.slice().sort());
-    assert.deepEqual(Object.keys(after.MODELS).filter((key) => !(key in before.MODELS)).sort(), ADDED_STEPS.slice().sort());
+    assert.deepEqual(Object.keys(after.STEPS).sort(), Object.keys(after.PROMPTS).sort());
   });
 
   it("differs in meta only by name and the skill it names", () => {

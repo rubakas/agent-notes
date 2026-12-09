@@ -220,7 +220,7 @@ Ambiguity rules:
 | Standards | `standards` (new prompt) | `reviewer` | yes |
 | Spec | `spec` (new prompt) | `analyst` | yes |
 
-Brief and verify keep their af roles. The Brief step is `review-step` at haiku. Verify is opus. The af prose synthesis step is dropped: the writeup step replaces it.
+Brief and verify keep their af roles. The Brief step is `review-step` at haiku. Verify is opus. The af prose synthesis step is dropped: the writeup step replaces it. Every step's model and effort come from one table in the engine (`STEPS`), because an agent with no model inherits the session's model: brief haiku (no effort); radius, standards and writeup sonnet at medium; falsifiability, spec and delivery sonnet at high; correctness, security and verify opus at high. The two steps that find behavioural defects get the strongest tier because the baseline showed a single-run recall of 55-70% on a real change with them on sonnet. There is no args override.
 
 - **3a. Standards and Spec are workflow steps.** Each gets a prompt in `references/prompts/`. Each emits findings in the `findings.json` schema, so verify adjudicates them like the other dimensions. `check.mjs` `AXES` (`:189`) and the `coverage` loop (`review.js:627`) gain `standards` and `spec`.
 - **3b. Standards brief.** The SKILL finds the repository's standards files as `standards-review/SKILL.md:36-38` does, and passes the list into the Standards prompt. The prompt pastes `SMELLS.md` in full, as `standards-review/SKILL.md:52` does today.
