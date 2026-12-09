@@ -55,7 +55,8 @@ class BrainBackend(MemoryBackend):
 
     def regenerate_index(self, path: Path) -> None:
         from ..brain import index
-        index.reindex(path)
+        from ..brain.settings import validate_brain_path
+        index.reindex(validate_brain_path(str(path)))
 
 
 _REGISTRY: dict[str, MemoryBackend] = {
