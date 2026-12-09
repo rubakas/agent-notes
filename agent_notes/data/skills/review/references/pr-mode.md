@@ -118,7 +118,7 @@ The PR report has the same fixed format as every other review (`references/outpu
 - `out/checks.json` lists the suite, each lint command, CI (`ci.txt`) and the merge-conflict check (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean.
 - `out/follow-up.json` lists the manual actions, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
 
-Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --out '<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md'`, with the date from `date +%F`. For a `delta` review, re-check each finding of the previous report (`previousReport`) by its id and say in the answer which are fixed and which are still open, with the file:line at the new head.
+Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --out '<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md'`, with the date from `date +%F`. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
 
 Mention `withheld` and `truncated` from capture in the answer.
 

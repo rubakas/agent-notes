@@ -6,12 +6,15 @@ The report has one fixed format, whatever the mode, and a script writes it from 
 
 1. Write `<runDir>/out/checks.json`: a list of `{"name", "state", "detail"}`, one for every check that could run (the repository's tests, lint, CI), with `state` one of `PASS`, `FAIL`, `NOT RUN`, `SKIPPED`. A check skipped by the fork rule is `SKIPPED` with the reason. When `check-tree` reported `changed` paths, add `{"name": "Working tree", "state": "FAIL", "detail": "<n> paths changed during the review"}`. When check.mjs reported errors, add each as a `FAIL`. List only real numbers.
 2. Write `<runDir>/out/follow-up.json`: a list of manual actions, each a string with its command in backticks when there is one. Write `[]` when there are none.
-3. `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject '<branch name or PR title>' [--out '<file>']`. It writes `<runDir>/report.md`, or `--out`, and prints the path.
+3. `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject '<branch name or PR title>' [--out '<file>'] [--previous '<earlier report.md>']`. It writes `<runDir>/report.md`, or `--out`, and prints the path. Pass `--previous` on a delta review (a re-review of the same PR or branch) so each finding carries `open`, `fixed` or `new` after its id; a first review carries no status.
 
-The file is Markdown in this shape: a title line `# Review: <subject> · <VERDICT>`, then exactly five header lines in this order, then five sections in this order.
+The file is Markdown in this shape: a title line `# Review: <subject, at most 60 characters>` with no verdict in it, a table of exactly five header rows in this order, then five `##` sections in this order.
 
-- Header lines: `Verdict`, `Findings`, `Decisions`, `Reviewed`, `Checks`.
-- Sections: `## Decisions needed`, `## Findings`, `## Checked and clean`, `## Dropped claims`, `## Follow-up`. A section with nothing to say reads `None.`.
+- Header rows: `Verdict`, `Findings`, `Decisions`, `Reviewed`, `Checks`. The verdict row leads with a colour dot (green `MERGE`, orange `FIX THEN MERGE`, red `DO NOT MERGE`, grey `READINESS NOT ESTABLISHED`).
+- Sections: `## Decisions needed`, `## Findings`, `## Checked and clean` (a table of area and result), `## Dropped claims` (`<n> raised · <n> refuted · <n> answered by the repository`), and a numbered `## Follow-up`. A section with nothing to say reads `None.`.
+- Every entry heading starts with its dot and id: critical red, major orange, minor yellow, nit white, a question purple (`Q1`), a finding `F-<hash>`. Entries are blocks of bold labels (`**Where:**`, `**What:**`) joined by trailing backslash line breaks, never bullets, quotes or alert markers. Nits are one `N-01` entry of at most five lines, then `+<n> more of the same kind`.
+- A question carries `Context`, `Where`, `Options` (two or three), `Default` with its reason, and `Blocks`. The verifier fills these in its `decision` object; when it gave fewer than two options the report reads `**Options:** not provided`.
+- `Checked and clean` lists only an area whose step ran (`coverage.ran`) with no surviving finding that could belong to it. Standards and Spec findings carry their name as a prefix, so they are attributed; the other five areas are listed only when the review has no finding at all, and are otherwise left out.
 
 Rules the script applies, and you do not override:
 
@@ -23,4 +26,4 @@ Rules the script applies, and you do not override:
 
 ## Answer
 
-Show the user the report's title and `Verdict` line first, verbatim, then the counts from the `Findings` line, the questions under `Decisions needed` if any, and the absolute path of the report. The computed verdict is authoritative: never offer a verdict of your own, and when it reads `READINESS NOT ESTABLISHED` say which step is missing. Do not fix anything the review found.
+Show the user the report's title and the `Verdict` row first, verbatim, then the counts from the `Findings` row, the questions under `Decisions needed` if any, and the absolute path of the report. The computed verdict is authoritative: never offer a verdict of your own, and when it reads `READINESS NOT ESTABLISHED` say which step is missing. Do not fix anything the review found.

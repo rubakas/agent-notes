@@ -651,13 +651,13 @@ describe("the procedure runs the verdict", () => {
   it("the output step writes the checks and the follow-up, then runs the report script", () => {
     const output = between(outputDoc, "## Write the output file", "## Answer");
     inOrder(output, ["out/checks.json", "out/follow-up.json", "scripts/report.mjs"]);
-    assert.match(output, /exactly five header lines/);
+    assert.match(output, /exactly five header rows/);
     assert.match(output, /READINESS NOT ESTABLISHED/);
   });
 
   it("the answer gives the report's verdict first and calls it authoritative", () => {
     const answer = between(outputDoc, "## Answer");
-    assert.match(answer, /`Verdict` line first, verbatim/);
+    assert.match(answer, /`Verdict` row first, verbatim/);
     assert.match(answer, /authoritative/);
   });
 });
