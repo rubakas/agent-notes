@@ -213,3 +213,9 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
   - `brain status` lists each collision.
   - Touches `commands/brain.py` (add, search, recall, status), `brain/hooks.py`, `brain/digest.py` and the index scope filter.
   - Open question: a repository that moved (new path, same remote) looks like a collision; decide how a person rebinds it.
+
+- [ ] **B11 Pseudo-terminal spoofing of the TTY check** (Req 9c-1; deferred): a process on a pty passes the check for `--source user` and `--project`; it is a heuristic, not a boundary. Decide whether to require a confirmation the agent cannot type.
+- [ ] **B12 `_global/` notes written before the gate are trusted** (Req 9c-1; deferred): a note already in `_global/` from an earlier build is indexed without proof of who wrote it; offer a one-time review or a migration listing.
+- [ ] **B13 Session-type crowding** (Req 6; deferred): many session notes can fill the recall limit and push out decisions and patterns; cap sessions per recall (the `max_sessions` knob exists) and test it at scale.
+- [ ] **B14 Note file modes** (Req 9; deferred): note files in the vault are written 0644; decide whether the brain folder should be owner-only.
+- [ ] **B15 Absolute form of the `Read(<brain>/**)` allow entry** (Req 10f; needs a check): confirm against the Claude Code permissions documentation whether `Read(/abs/path/**)` means an absolute path or a path relative to the project root (the documented form for an absolute path may be `//abs/path`), and fix the entry if it does not.
