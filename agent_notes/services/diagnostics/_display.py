@@ -225,6 +225,15 @@ def print_summary(scope: str):
 
 
 
+# issue type -> (label, the command that repairs it); `doctor --fix` does not repair these itself
+_FIX_HINTS = {
+    "missing_hook": ("Missing hook", "agent-notes install"),
+    "missing_brain": ("Missing brain folder", "agent-notes config memory"),
+    "brain_path": ("Brain path", "agent-notes config memory"),
+    "brain_index": ("Brain index", "agent-notes brain reindex"),
+}
+
+
 def print_issues(issues: List[Issue]) -> bool:
     """Print found issues. Returns True if no issues."""
     from ...config import Color
@@ -285,8 +294,13 @@ def print_issues(issues: List[Issue]) -> bool:
             print(f"  {Color.YELLOW}✗ Build stale: {Color.NC}{iss.file}")
             print(f"    {iss.message}")
             print(f"    Fix: run '{Color.CYAN}agent-notes build{Color.NC}'")
+        elif iss.type in _FIX_HINTS:
+            print(f"  {Color.YELLOW}✗ {_FIX_HINTS[iss.type][0]}: {Color.NC}{iss.file}")
+            print(f"    {iss.message}")
+            print(f"    Fix: run '{Color.CYAN}{_FIX_HINTS[iss.type][1]}{Color.NC}'")
         else:
-            continue
+            print(f"  {Color.YELLOW}✗ {iss.type}: {Color.NC}{iss.file}")
+            print(f"    {iss.message}")
 
         print("")
 
