@@ -136,6 +136,45 @@ Local heads `feat/single-brain-memory`, `feat/single-review-command` and `spec/0
 - The audit's type count is from mypy. The Phase 3 target is ty, so Phase 1 records a ty baseline before any change.
 - Research §D writes `[tool.pytest]`. This repo uses `[tool.pytest.ini_options]` (`pyproject.toml:55`) (read). Phase 9 keeps the existing table.
 
+### Install and repair defects found on 2026-12-09
+
+Found in one install of `develop` on the owner's machine. Items marked **(read)** were checked against the code on 2026-12-09. Items marked **(observed)** come from the owner's run that day and were not re-run for this section. Each "Requirement" line is the one sentence the defect implies; these lines are not numbered requirements.
+
+1. **A reinstall resets saved settings.** (observed) `agent-notes install --yes` reset the global worker effort (high to medium) and scout effort (high to low) on the owner's machine. In a sandbox it reset the cost-report toggle (on to off). Only the memory choice was kept, by the fix in `1bfadaa`.
+   - (read) Without a terminal, `_interactive_install` skips the review and installs the recommended setup (`agent_notes/commands/wizard/orchestrator.py:47-66`). `initial_choices` builds a new `InstallChoices` from the recommended efforts (`agent_notes/commands/wizard/review.py:57-63`, `:72-83`) and the toggle defaults (`review.py:82`). It reads no saved setting. `_execute_install` writes those choices into the new state (`agent_notes/commands/wizard/execute.py:293-307`) and saves the toggle values to user config (`execute.py:320-327`). The memory choice is seeded from the saved snapshot at `orchestrator.py:44-45`.
+   - Requirement: a reinstall preserves every saved user setting unless a flag or the wizard changes it.
+
+2. **`doctor --fix` crashes without a terminal.** (observed) `agent-notes doctor --fix </dev/null` ends in `EOFError` at the confirmation prompt.
+   - (read) The prompt is `input("Proceed? [y/N] ")` at `agent_notes/services/diagnostics/_fix.py:58`, inside `do_fix` (`_fix.py:12`), called from `agent_notes/commands/doctor.py:325`. No `EOFError` handler exists in `agent_notes/cli.py`, `agent_notes/commands/doctor.py` or `_fix.py`. The `doctor` parser has only `--local` and `--fix` (`agent_notes/cli.py:272-274`).
+   - Requirement: every command either works non-interactively with an explicit flag or fails with a clear message, never a traceback.
+
+3. **`doctor --fix` and `regenerate` do not repair the universal skills mirror (`~/.agents/skills`).** (observed) The owner moved the pipx venv from Python 3.14 to 3.15 and reinstalled. 26 mirror links stayed broken, and doctor's own fix did not repair them.
+   - (read) Doctor expects the mirror entries (`agent_notes/services/diagnostics/_checks.py:64-69`). A missing entry gets an `INSTALL` fix (`_checks.py:103-105`), which `doctor --fix` turns into a `regenerate` run (`agent_notes/services/diagnostics/_fix.py:111-123`; `agent_notes/commands/doctor.py:329-330`). A broken entry gets a `RELINK` fix with details `reinstall` (`_checks.py:129-136`). `_fix.py:90` relinks only when the details contain `symlink to `, so this fix has no branch and prints nothing. `agent_notes/commands/regenerate.py` does not reference the mirror. The mirror links are placed by `_install_universal_skills` (`agent_notes/services/install_executor.py:243-257`), re-exported at `agent_notes/services/installer.py:56` and called from `install_all` (`installer.py:77-92`).
+   - Requirement: what doctor reports, `doctor --fix` repairs.
+
+4. **A source install ships stale files.** (observed) `pipx install <checkout>` was built from a leftover, git-ignored `build/lib`. The installed package held files the repository had deleted long before (owner's list: `data/skills/docker/compose.md`, `data/skills/rails/*.md`). Installed `agent-notes validate` reported 7 errors; the source tree reports 0.
+   - (read) `build/` is git-ignored (`.gitignore:11`). `build/lib/` still exists in this checkout and holds a `tests/` tree. `compose.md` is absent from both `agent_notes/data/skills/docker/` and `build/lib/agent_notes/data/skills/docker/`, and the `rails/` file list in `build/lib` matches the source tree. The owner's stale list is therefore not visible in the current `build/lib`. Build backend and package discovery are `pyproject.toml:1-3` and `:52-53` (no `include` filter, no build-directory setting). The code that reuses `build/lib` is not in this repository (location not confirmed).
+   - Requirement: the build is reproducible from the tracked tree only.
+
+5. **Source and release builds print the same version.** (observed) Both print `2.37.0`.
+   - (read) `agent_notes/VERSION:1` is `2.37.0`. `pyproject.toml:43-44` takes the version from that file. `agent_notes/config.py:68-71` returns the file content. A search of `agent_notes/` for `git describe` and `+dev` found no match.
+   - Requirement: a non-release build identifies itself.
+
+6. **A successful install leaves doctor unclean.** (observed) After `install --yes`, doctor reports `Build stale` (owner's text: "config.yaml is newer than dist agents") until `agent-notes build` runs.
+   - (read) The check compares the mtime of the user config (`agent_notes/services/user_config.py:9-12`, `config.yaml`) with the dist Claude agents (`agent_notes/services/diagnostics/_checks.py:403-413`). The issue text is at `_checks.py:411` ("user config is newer than dist agents — run: agent-notes build"). `agent_notes/services/diagnostics/_display.py:294` prints `Build stale:` with the file path. On the no-terminal install path, `_render` runs `build()` (`agent_notes/commands/wizard/orchestrator.py:56`, `:135-137`), then `_install` runs (`orchestrator.py:65`). The user config is saved after that (`agent_notes/commands/wizard/execute.py:320-327`). The order is read from the code; the cause was not reproduced.
+   - Requirement: a successful install leaves doctor clean.
+
+7. **`config` prints a Python `UserWarning` for an old-format cache.** (observed) `config` commands print a `UserWarning` that the model cache at `~/.cache/agent-notes/catalog.json` has an old format.
+   - (read) The warning is raised at `agent_notes/registries/catalog_loader.py:54-58` in `_load_seed` (`catalog_loader.py:30`) when the cache `schema` differs from `SCHEMA_VERSION` (`catalog_loader.py:23`, value `2`). The `config` path is `role_model` (`agent_notes/commands/config.py:310`), which calls `_validate_model` (`config.py:336`, defined at `:50`). That calls `load_model_registry()` (`agent_notes/registries/model_registry.py:109-110`), then `load_catalog()` (`catalog_loader.py:262-267`). The cache directory is set at `agent_notes/config.py:42-45` (`$XDG_CACHE_HOME/agent-notes`, else `~/.cache/agent-notes`).
+   - Requirement: an expected state is handled quietly or with a one-line product message, not a Python warning.
+
+8. **Changing memory did not write hooks and permissions.** (observed) `config memory` changed the saved memory choice, but the session hooks and permissions in `settings.json` were not updated. The fix is `ec53013`. The owner reports that two code reviews and a green test suite missed it.
+   - (read) The path is `interactive_config_memory` (`agent_notes/commands/config.py:515-519`), then `_wizard_memory` (`config.py:397`, call at `:459`), then `_apply_and_regenerate` (`config.py:239-266`), then `regenerate()` (`config.py:265-266`). `regenerate()` calls `installer.sync_session_hook` for each backend (`agent_notes/commands/regenerate.py:166-169`, call at `:167`), defined at `agent_notes/services/installer.py:99`. `tests/functional/brain/test_switch_memory.py` runs `python -m agent_notes` in subprocesses with a scratch HOME (`:21-28`). By contrast, 44 call sites in 9 test files call `_install_session_hook(` or `sync_session_hook(` directly (grep, 2026-12-09).
+   - Requirement (process): each user-facing command sequence has at least one test that runs the real CLI in a temporary HOME, as `tests/functional/brain/test_switch_memory.py` does.
+
+- (a) These came from one real install. They are evidence for this spec's theme: one strict pattern for state and commands.
+- (b) Items 1, 3 and 6 share a root: `install`, `regenerate` and `doctor --fix` each apply saved state through a different code path.
+
 ## Functional Requirements
 
 ### Requirement 1 — Engineering standard (fixed decisions)
