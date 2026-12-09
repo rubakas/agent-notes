@@ -338,9 +338,13 @@ describe("the callers outside the change reach the finders", () => {
       assert.ok(text.includes(kind), kind);
     }
     assert.match(text, /file:line/);
-    assert.match(text, /"None found, searched X, Y, Z" is a valid answer for a kind; silence is not/);
-    assert.match(text, /what it does with the changed behaviour/);
+    assert.match(text, /REGISTERS its callers/);
+    assert.match(text, /one line per registered command or call site/);
+    assert.match(text, /never one statement about the callers as a group/);
+    assert.match(text, /\(a\) the `file:line` where it is registered, \(b\) the path from that command or call site to the changed behaviour, and \(c\) the `file:line` of the guard[^.]*or the words `no guard`/);
+    assert.match(text, /`none found, searched X, Y, Z`/);
     assert.match(text, /The `External callers` section comes last and is never omitted/);
+    assert.match(text, /`N registered, N traced`/);
   });
 
   it("gives correctness a short checklist of defect classes, each answered `checked, clean` or a finding", () => {
@@ -352,6 +356,8 @@ describe("the callers outside the change reach the finders", () => {
     assert.ok(block.split("\n").filter((line) => line.trim() !== "").length < 15, "under 15 lines");
     assert.match(block, /`checked, clean`/);
     assert.match(text, /The `External callers` section of the blast-radius report is part of your input/);
+    assert.match(text, /Every line that ends `no guard` is a candidate finding/);
+    assert.match(text, /fewer traced than registered[^.]*coverage gap/);
     assert.match(prompt("security"), /The `External callers` section of the blast-radius report is part of your input/);
   });
 

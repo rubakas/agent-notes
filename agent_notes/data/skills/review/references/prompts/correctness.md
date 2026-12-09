@@ -45,7 +45,7 @@ Return a list of correctness findings. For each finding:
 - **Severity** — one of: blocking (must not merge as written), major (will cause a defect), minor (worth fixing but not blocking).
 - **Severity rule** — a defect that is reachable through a path that exists today and has a concrete wrong outcome (wrong data written or returned, data lost, a check bypassed, a crash) is at least major. Propose minor only when you can quote the guard that prevents the outcome, with `file:line`; "unlikely" and "an edge case" are not guards. A missing or hollow test takes the severity of the defect it would have caught when that defect is in the change, and is minor otherwise.
 
-The `External callers` section of the blast-radius report is part of your input: check every caller it names against the changed behaviour, and raise a finding where a caller would now misbehave.
+The `External callers` section of the blast-radius report is part of your input: check every caller it lists against the changed behaviour, and raise a finding where a caller would now misbehave. Every line that ends `no guard` is a candidate finding: confirm it or refute it from the code. A kind of caller whose section counts fewer traced than registered, or that names a caller without its own line, is itself a finding, a coverage gap: name the callers that were not traced.
 
 Defect classes to check, one line each. In a section headed `Checklist`, give each one `checked, clean` or point to the finding you raised for it:
 

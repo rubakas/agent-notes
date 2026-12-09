@@ -22,7 +22,7 @@ Answer four questions, in this order:
 
 Then answer a fifth question, which is required in every reply:
 
-- **External callers** — for every command-line entry point, exit status, error path, output format, file format or public function the change alters, list each KIND of caller outside the changed code: hooks and other command strings that a tool's settings or configuration run, CI workflows, shell scripts, other tools' configuration, and documentation that tells users to script it. Search for each kind by the entry point's name and by the strings that would register it, and cite the `file:line` where the caller is registered. For each caller, say what it does with the changed behaviour: how it reads an exit status, parses the output or depends on the file's layout. "None found, searched X, Y, Z" is a valid answer for a kind; silence is not: every kind is named, with what you searched for it.
+- **External callers** — for every command-line entry point, exit status, error path, output format, file format or public function the change alters, each KIND of caller outside the changed code: hooks and other command strings that a tool's settings or configuration run, CI workflows, shell scripts, other tools' configuration, and documentation that tells users to script it. Take the list of each kind from the place that REGISTERS its callers: the code or configuration that writes or installs the command strings, the workflow files, the scripts directory. Enumerate it in full, one line per registered command or call site, never one statement about the callers as a group and never a caller named only in passing. Each line gives (a) the `file:line` where it is registered, (b) the path from that command or call site to the changed behaviour, and (c) the `file:line` of the guard that stops the changed behaviour reaching it, or the words `no guard`. A kind with nothing registered is a line too: `none found, searched X, Y, Z`. Silence about a kind is not accepted.
 
 The brief you were given frames the change a certain way — which paths it touches, which concern it belongs to. That framing is the operator's hypothesis, not the change's boundary. Restate it in one sentence, then name one thing it excludes and search that too, reporting whatever you find there.
 
@@ -42,7 +42,7 @@ Change under review — the brief an earlier step in this pipeline wrote from th
 <output_format>
 Return the four sections above, each a list of entries. For each entry give the file path and identifier, what it depends on in the change, and why that dependency matters.
 
-The `External callers` section comes last and is never omitted: one entry per kind of caller, with the `file:line` where it is registered and what it does with the changed behaviour, or `none found, searched X, Y, Z`. When the change alters nothing that anything outside it can call, say that in one line under the heading instead.
+The `External callers` section comes last and is never omitted: one line per registered caller as described above, grouped by kind, and it ends with a count of the form `N registered, N traced`, where N registered is the number of lines you found at the registering place and N traced is the number of those that carry (a), (b) and (c). The two numbers differ only when you say which caller you could not trace and why. When the change alters nothing that anything outside it can call, say that in one line under the heading instead.
 
 Then a line naming the framing you were given and the one thing outside it you searched, with what that search returned.
 
