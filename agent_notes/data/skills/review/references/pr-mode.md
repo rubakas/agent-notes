@@ -98,6 +98,7 @@ The worktree is at the head, detached; do not `checkout` or `pull` in it. Run th
   ```
   `check-tree` runs the same way. `references/capture.md` gives the rules for the arguments.
 - Find the standards files in the worktree (`references/standards-spec.md`) and start the engine as `references/engine.md` says, with the extra args `standards` (the file list) and, `"noCommands": <the PR's fork>`, copied from its `fork` field. `noCommands` puts a line into the Standards brief: it runs no command at all, no linter and no tests, and reads files only. The Workflow `plan` arg is the plan text the brief reads; when `plan.md` is long, it may carry the plan's own sections inline, plus a closing line pointing to the run directory's `plan.md` for the PR body verbatim.
+- Never set `allowRun` in PR mode: the root is a worktree of the PR, not the session's own repository, and the prove step does not run there.
 - `references/engine.md` gives the `out/` files, the checks and the verdict. Verifying every claim is part of the engine; do not skip it.
 - Several PRs may be reviewed side by side, one worktree each. Run the engines for all of them first.
 

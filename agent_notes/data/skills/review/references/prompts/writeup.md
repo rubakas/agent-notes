@@ -30,7 +30,7 @@ Return one JSON object with `findings`, `questions`, `nits` and `dropped`.
 - `fix`: one imperative line saying what to change. When the verifier's `correctedWording` only corrects the claim and contains no remedy, take the remedy from `probes.remedy` or the claim. Never copy a correction of the claim into `fix`.
 - `trace`: what shows it. When the verifier ran a command, the command and its result; otherwise `read <file>:<line>`.
 - `evidence`: the strongest `evidence` among the sources, in the order `run`, `traced`, `needs-validation`. Never raise or lower it.
-- `howToValidate`: only when `evidence` is `needs-validation`: the `howToValidate` of the source, as written. `repro`: only when `evidence` is `run`: the `repro` of the source that has it, as written.
+- `howToValidate`: only when `evidence` is `needs-validation`: the `howToValidate` of the source, as written. `repro`: the `repro` of a source that has one, as written (a failed attempt's line included); leave it out when no source has one.
 - `severityReason` (optional): the verifier's settled rationale for the severity, in one or two sentences, taken from the sources' `severityRationale`. It is data for whoever audits the severity and is never printed in the report.
 - `confidence`: `high` when every source is `CONFIRMED`, `medium` when the best source is `PARTIAL`, `low` otherwise.
 - `sources`: the indexes merged into this finding.

@@ -31,6 +31,7 @@ const EXPECTED = {
   spec: ["sonnet", "high"],
   delivery: ["sonnet", "high"],
   verify: ["opus", "high"],
+  prove: ["sonnet", "medium"],
   writeup: ["sonnet", "medium"],
 };
 
@@ -71,7 +72,8 @@ describe("the engine's step table", () => {
     };
     const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
     await run({ runDir: "/tmp/run", root: "/work/repo", hasSpecs: true }, agent, parallel, () => {}, () => {});
-    assert.deepEqual(calls.map((c) => c.label).sort(), Object.keys(EXPECTED).sort());
+    // prove runs only when the skill sets allowRun (tests/node/review/prove.test.mjs).
+    assert.deepEqual(calls.map((c) => c.label).sort(), Object.keys(EXPECTED).filter((name) => name !== "prove").sort());
     for (const call of calls) {
       assert.equal(call.model, EXPECTED[call.label][0], `${call.label}: model`);
       assert.equal(call.effort, EXPECTED[call.label][1], `${call.label}: effort`);

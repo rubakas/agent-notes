@@ -29,6 +29,7 @@ const STEPS = {
   "spec": { "model": "sonnet", "effort": "high" },
   "delivery": { "model": "sonnet", "effort": "high" },
   "verify": { "model": "opus", "effort": "high" },
+  "prove": { "model": "sonnet", "effort": "medium" },
   "writeup": { "model": "sonnet", "effort": "medium" }
 }
 
@@ -67,7 +68,11 @@ const NO_COMMANDS = ARGS.noCommands === true
 // security-audit skill: the security step goes deep on the classes the profile says apply.
 const SURFACE = ARGS.surface && typeof ARGS.surface === 'object' && ARGS.surface.signals ? ARGS.surface : null
 const SECURITY_SKILL = ARGS.securitySkill ? String(ARGS.securitySkill) : ''
-const AGENTS = NO_COMMANDS ? {} : { standards: 'reviewer', spec: 'analyst' }
+// The prove step runs a reproduction, so it is the one step with Bash that has an agent of its own (review-prove). It runs
+// only when the skill says allowRun (the review is of the session's own repository and the user did not ask for read-only)
+// and the change is not from a fork.
+const PROVE = ARGS.allowRun === true && !NO_COMMANDS
+const AGENTS = Object.assign({ prove: 'review-prove' }, NO_COMMANDS ? {} : { standards: 'reviewer', spec: 'analyst' })
 
 const STANDARDS_SOURCES =
   Array.isArray(ARGS.standards) && ARGS.standards.length > 0
@@ -97,6 +102,7 @@ function confinement(name) {
     '\n\n<repository-root>\nThe repository under review is at \x60' + ROOT + '\x60. Every path you pass to Read, Grep or Glob MUST be absolute and under \x60' + ROOT +
     '\x60 or under the run directory \x60' + runDir + '\x60; a relative path is forbidden. The paths in the material files are relative to the root: prefix them with \x60' + ROOT +
     '/\x60. Your session\u0027s working directory is a DIFFERENT checkout that may hold other code under the same file names, and reading it would make you review the wrong code without any sign of it, so never read it. When a tool result is too long, the harness may save it to a file outside the root and name that file: opening that file is allowed and is not reported.'
+  if (name === 'prove') return base + ' The one other place you may read and write is the temporary directory the step tells you to make, and nothing inside the root is ever written.\n</repository-root>'
   const report = SCHEMA_STEPS.indexOf(name) >= 0
     ? ' Fill \x60readsOutsideRoot\x60 with every path you opened outside the root, and leave it an empty array when there is none.'
     : ' End your answer with one last line, \x60' + READS_LINE + ' none\x60, or \x60' + READS_LINE + '\x60 followed by every path you opened outside the root, separated by commas.'
@@ -149,6 +155,9 @@ const outsideReason = (paths) => 'read outside the repository under review: ' + 
 
 // scripts/security-classes.mjs, inlined by build.mjs: the classes of the security step and what each one needs.
 @@SECURITY_CLASSES@@
+
+// scripts/prove.mjs, inlined by build.mjs: which verified findings are run, and what a run changes in them.
+@@PROVE@@
 
 // The findings index every finder ends its answer with, so a script (not a model) can merge the
 // findings reported twice before the verifier reads them. One fragment, appended by render().
@@ -550,6 +559,38 @@ if (indexed === null) {
   }
 }
 
+// The prove step runs a reproduction of the heaviest verified defects (at most MAX_PROVE, blocking first), one agent each in
+// parallel, and changes only the entry it ran: proved becomes evidence run with its repro, a failed attempt adds a line saying
+// so, anything else changes nothing. A failed agent leaves its finding as it was. It never ends the review.
+let proveSummary
+async function proveHeaviest() {
+  if (!PROVE || !verify || !Array.isArray(verify.codeReviewFindings)) return
+  const chosen = pickToProve(verify.codeReviewFindings)
+  if (chosen.length === 0) return
+  phase('Prove')
+  const outcomes = await parallel(
+    chosen.map(({ entry, index }, n) => async () => {
+      const label = 'prove ' + (n + 1) + '/' + chosen.length
+      try {
+        const finding = JSON.stringify({ file: entry.file, line: entry.line, quote: entry.quote, claim: entry.claim, correctedWording: entry.correctedWording, severity: entry.severity, probes: entry.probes })
+        const out = await agent(render(PROMPTS.prove, { finding: finding, root: ROOT, runDir: runDir }, 'prove'), options('prove', 'Prove', { schema: SCHEMAS.prove, label: label }))
+        return applyProof(verify.codeReviewFindings[index], out)
+      } catch (err) {
+        log(label + ' failed (' + (err && err.message ? String(err.message) : String(err)) + ') - the finding stays as verified')
+        return 'invalid'
+      }
+    })
+  )
+  proveSummary = { attempted: chosen.length, proved: 0, notReproduced: 0, couldNotRun: 0, invalid: 0 }
+  for (const outcome of outcomes) {
+    if (outcome === 'proved') proveSummary.proved += 1
+    else if (outcome === 'not-reproduced') proveSummary.notReproduced += 1
+    else if (outcome === 'could-not-run') proveSummary.couldNotRun += 1
+    else proveSummary.invalid += 1
+  }
+}
+await proveHeaviest()
+
 // The writeup merges the verified entries into the structured data the report is drawn from. It
 // reads the verifier's entries, each with its index, and nothing else. It is optional: when it fails
 // the result has no report and the report is drawn from the verifier's entries.
@@ -581,6 +622,7 @@ const reportData = await writeup()
 const result = { verify: verify }
 if (reportData !== null && reportData !== undefined) result.report = reportData
 if (dedupeSummary) result.dedupe = dedupeSummary
+if (proveSummary) result.prove = proveSummary
 
 // Which review dimensions ran, failed or were skipped - known here and nowhere else, so the
 // merge verdict (check.mjs verdict) never has to guess it from prose. radius is required: had it
@@ -604,6 +646,11 @@ if (dedupeSummary) {
   )
 } else if (PARTS.length > 0) {
   coverage.notes.push('a finder gave no readable findings index: the findings were verified without deduplication')
+}
+if (proveSummary) {
+  coverage.notes = (coverage.notes || []).concat(
+    'ran a reproduction of ' + proveSummary.attempted + ' blocking or major finding(s): ' + proveSummary.proved + ' proved, ' + proveSummary.notReproduced + ' not reproduced, ' + (proveSummary.couldNotRun + proveSummary.invalid) + ' could not run'
+  )
 }
 result.coverage = coverage
 
