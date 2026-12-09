@@ -31,7 +31,8 @@ _SIMPLE: list[tuple[str, re.Pattern[str], str]] = [
         r"AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}"
         r"|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"),
      "[REDACTED:provider-key]"),
-    ("url-credentials", re.compile(r"(://[^/\s:@]+:)[^@\s]+@"), r"\1[REDACTED:url-credentials]@"),
+    ("url-credentials", re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]{1,512}@"),
+     r"\1[REDACTED:url-credentials]@"),
     ("bearer", re.compile(r"(Bearer\s+)(?!\[REDACTED)\S+"), r"\1[REDACTED:bearer]"),
 ]
 
