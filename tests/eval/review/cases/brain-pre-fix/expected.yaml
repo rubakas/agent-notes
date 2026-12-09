@@ -20,14 +20,14 @@ defects:
     severity: major
     paths: [agent_notes/brain/fs.py, agent_notes/commands/brain.py]
     # Bare "status" and "count" matched a standards finding about duplicated status code.
-    keywords: ["*.md", "stray", "without frontmatter", "index drift"]
+    keywords: ["*.md", "stray", "without frontmatter", "index drift", "skipped files", "cannot fix", "drift advice"]
     summary: Status counts every *.md while reindex skips files without frontmatter, so a stray file fails status forever.
     confirmed_by: f183f42
   - id: B4
     severity: major
     paths: [agent_notes/brain/digest.py]
     # Bare "truncat" and "character cap" matched findings about redaction order, the title fallback and a cap-before-redact overflow. The found form: the Notes section is the first thing cut by the 6,000-character cap.
-    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later"]
+    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later", "dropped at", "body cap", "last section", "section dropped"]
     summary: One front-to-back cap drops the later digest sections.
     confirmed_by: d554b82
   - id: B5

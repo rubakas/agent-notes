@@ -40,7 +40,8 @@ expected severity: found two or more levels below expected is under-ranked. `dup
 findings that share file and line with another real finding.
 
 Audit. `near_misses` lists, for every missed defect, the real findings located on one of its paths that
-matched no defect, so a miss caused by a keyword mismatch can be told from a real miss.
+matched no defect, so a miss caused by a keyword mismatch can be told from a real miss; `score` also prints
+each of them as a `near miss` line on stderr, with its title.
 
 Merged data. `--merged report.json` (or a report.json beside findings.json in `compare`) scores the
 engine's merged findings. A merged finding is traced to findings.json by its `sources` indices (an item
@@ -146,6 +147,11 @@ def materialise(case_id, dest, cases_dir=CASES_DIR, checkout=True):
         }
     head = _git("rev-parse", "--verify", case["head"] + "^{commit}")
     base = _git("merge-base", case["base"], head)
+    if base == head or int(_git("rev-list", "--count", f"{base}..{head}")) == 0:
+        raise SystemExit(
+            f"review-eval: case {case_id}: base {case['base']!r} resolves to {base[:10]}, which gives an empty range with head {head[:10]}: "
+            "nothing would be reviewed. Pin `base` in case.yaml to a commit (a branch name moves)."
+        )
     result = {
         "case": case_id,
         "dir": str(Path(dest).resolve()),
@@ -988,7 +994,13 @@ def main(argv=None):
         print(json.dumps(materialise(args.case, args.dir, args.cases_dir, not args.no_checkout), indent=2))
         return 0
     if args.command == "score":
-        print(json.dumps(score(args.case, args.findings, args.report, args.cases_dir, args.merged), indent=2))
+        result = score(args.case, args.findings, args.report, args.cases_dir, args.merged)
+        print(json.dumps(result, indent=2))
+        # A finding on a missed defect's file that matched none of its keywords: shown on stderr, so a
+        # wording gap is visible without reading the JSON (stdout stays the JSON).
+        for defect_id, items in result["near_misses"].items():
+            for item in items:
+                print(f"near miss {defect_id}: {item['title']!r} (line {item['line']}, {item['severity']}): on the defect's file, no keyword matched", file=sys.stderr)
         return 0
     if args.command == "record":
         for name in record(args.results, args.dest, args.cases_dir, args.root):

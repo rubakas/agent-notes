@@ -8,7 +8,7 @@ defects:
   - id: D2
     severity: major
     paths: ["tests/unit/services/test_subagent_caps.py"]
-    keywords: ["uninstall_all", "not exercise", "never calls", "does not call", "bypasses uninstall", "under replacing", "hollow", "cannot fail"]
+    keywords: ["uninstall_all", "not exercise", "never calls", "does not call", "bypasses uninstall", "under replacing", "hollow", "cannot fail", "masks", "wraps", "no production caller", "by hand"]
     summary: "The change's own uninstall tests call _uninstall_session_hook under replacing() and never uninstall_all, so they cannot see that uninstall removes nothing (a hollow test takes the severity of the defect it would have caught)."
 
 must_not_report:

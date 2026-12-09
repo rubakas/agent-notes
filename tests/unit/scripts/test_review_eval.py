@@ -298,7 +298,8 @@ def test_brain_case_prints_its_refs_without_checking_out():
         pytest.skip("ff625c1 is not in this clone")
     info = ev.materialise("brain-pre-fix", "/nonexistent/never-created", checkout=False)
     assert info["head"].startswith("ff625c1")
-    assert info["base"] == git(REPO, "merge-base", "develop", "ff625c1").strip()
+    assert info["base"].startswith("4be102e"), "the base is pinned: develop now contains the change"
+    assert info["base"] != info["head"]
 
 
 def test_every_case_has_both_files_and_unique_ids():
@@ -1031,3 +1032,49 @@ def test_reads_counts_a_harness_result_file_as_neither_inside_nor_outside(tmp_pa
     counts = ev.count_reads(steps, root)
     assert (counts["inside"], counts["harness"], counts["outside"]) == (1, 1, 2)
     assert "/private/tmp/s/tool-results/toolu_01AbC.txt" not in counts["outside_paths"]
+
+
+def test_brain_pre_fix_defects_with_a_shared_path_share_no_keyword():
+    defects = expected("brain-pre-fix")["defects"]
+    for i, one in enumerate(defects):
+        for other in defects[i + 1:]:
+            if set(one["paths"]) & set(other["paths"]):
+                assert not ({k.lower() for k in one["keywords"]} & {k.lower() for k in other["keywords"]}), (one["id"], other["id"])
+
+
+def test_the_widened_keywords_match_the_findings_a_real_run_gave(tmp_path):
+    cases = [
+        ("caps-uninstall", "D2", "tests/unit/services/test_subagent_caps.py", "Test helper masks broken uninstall: the `_uninstall` helper wraps the hook in `replacing(...)`, which no production caller does"),
+        ("brain-pre-fix", "B3", "agent_notes/commands/brain.py", "Drift advice cannot fix skipped files"),
+        ("brain-pre-fix", "B4", "agent_notes/brain/digest.py", "Notes section dropped at body cap"),
+    ]
+    for n, (case, defect_id, path, claim) in enumerate(cases):
+        finding = {"claim": claim, "file": path, "line": 1, "verdict": "CONFIRMED", "severity": "major"}
+        result = ev.score(case, write(tmp_path, [finding], name=f"f{n}.json"))
+        assert defect_id in result["found"], (case, defect_id, result["found"])
+
+
+def test_every_real_cases_range_is_not_empty_and_an_empty_range_is_refused(tmp_path):
+    for case in REAL_CASES:
+        info, _ = ev.load_case(case)
+        if not have_commit(info["head"]):
+            continue
+        result = ev.materialise(case, tmp_path / case, checkout=False)
+        assert result["base"] != result["head"], case
+    cases = tmp_path / "cases" / "empty-range"
+    cases.mkdir(parents=True)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ev.ROOT, capture_output=True, text=True).stdout.strip()
+    (cases / "case.yaml").write_text(f"id: empty-range\ntitle: t\nmaterialise: this-repo\nbase: {head}\nhead: {head}\n")
+    (cases / "expected.yaml").write_text("defects: []\nmust_not_report: []\n")
+    with pytest.raises(SystemExit, match="empty range"):
+        ev.materialise("empty-range", tmp_path / "out", cases_dir=tmp_path / "cases", checkout=False)
+
+
+def test_score_prints_a_near_miss_title_on_stderr(tmp_path, capsys):
+    defect = expected("todo-injection")["defects"][0]
+    finding = {"claim": "Nothing about the expected wording here", "file": defect["paths"][0], "line": 5, "verdict": "CONFIRMED", "severity": "major", "title": "An odd wording of it"}
+    code = ev.main(["score", "todo-injection", write(tmp_path, [finding])])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert json.loads(captured.out)["near_misses"][defect["id"]]
+    assert f"near miss {defect['id']}: 'An odd wording of it'" in captured.err
