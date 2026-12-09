@@ -113,14 +113,33 @@ def _lock_path(index: Path) -> Path:
     return index.with_name(index.name + ".lock")
 
 
-def _acquire_lock(index: Path) -> Path:
-    """Exclusive lock file around a rebuild; waits up to the busy timeout, then reports busy."""
+def _owns(lock: Path, token: str) -> bool:
+    try:
+        return lock.read_text() == token
+    except OSError:
+        return False
+
+
+def _release(lock: Path, token: str) -> None:
+    """Remove the lock only when it is still ours; a stale-lock takeover may have replaced it."""
+    if _owns(lock, token):
+        lock.unlink(missing_ok=True)
+
+
+def _acquire_lock(index: Path) -> tuple[Path, str]:
+    """Exclusive lock file around a rebuild, holding a token only this rebuild knows; waits up to
+    the busy timeout, then reports busy."""
     lock = _lock_path(index)
+    token = f"{os.getpid()}-{os.urandom(8).hex()}"
     deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-            return lock
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, token.encode())
+            finally:
+                os.close(fd)
+            return lock, token
         except FileExistsError:
             try:
                 if time.time() - lock.stat().st_mtime > STALE_LOCK_SECONDS:
@@ -225,7 +244,7 @@ def reindex(brain: Path, index: Path | None = None) -> tuple[int, list[tuple[Pat
 def _reindex(brain: Path, index: Path) -> tuple[int, list[tuple[Path, str]]]:
     index.parent.mkdir(parents=True, exist_ok=True)
     index.parent.chmod(0o700)
-    lock = _acquire_lock(index)
+    lock, token = _acquire_lock(index)
     tmp = index.with_name(f"{index.name}.{os.getpid()}.tmp")
     leftovers = (tmp, tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm"))
     try:
@@ -244,11 +263,13 @@ def _reindex(brain: Path, index: Path) -> tuple[int, list[tuple[Path, str]]]:
             conn.execute("PRAGMA journal_mode=WAL")
         finally:
             conn.close()
+        if not _owns(lock, token):
+            raise IndexBusy(f"the lock {lock} was taken over during the rebuild")
         os.replace(tmp, index)
     finally:
         for stale in leftovers:
             stale.unlink(missing_ok=True)
-        lock.unlink(missing_ok=True)
+        _release(lock, token)
     return len(notes), skipped
 
 

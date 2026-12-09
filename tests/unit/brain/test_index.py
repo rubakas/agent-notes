@@ -292,3 +292,26 @@ def test_concurrent_rebuilds_all_succeed(brain, idx):
     [t.join() for t in threads]
     assert errors == []
     assert index.connect(idx, root=brain).execute("SELECT count(*) FROM notes").fetchone()[0] == 20
+
+
+def test_a_rebuild_that_lost_its_lock_aborts_and_leaves_the_new_owners_lock(brain, idx, monkeypatch):
+    add(brain, "good", "body")
+    index.reindex(brain, idx)
+    before = idx.stat().st_mtime_ns
+    lock = idx.parent / (idx.name + ".lock")
+    real_scan = index.scan
+
+    def taken_over(root):
+        lock.write_text("someone-else")
+        return real_scan(root)
+
+    monkeypatch.setattr(index, "scan", taken_over)
+    with pytest.raises(index.IndexBusy):
+        index.reindex(brain, idx)
+    assert lock.read_text() == "someone-else"
+    assert idx.stat().st_mtime_ns == before
+
+
+def test_a_finished_rebuild_removes_its_own_lock(brain, idx):
+    index.reindex(brain, idx)
+    assert not (idx.parent / (idx.name + ".lock")).exists()
