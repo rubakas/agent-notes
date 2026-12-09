@@ -2,6 +2,7 @@
 install (spec 005 FR-001, FR-005, FR-024, FR-026)."""
 from __future__ import annotations
 
+import dataclasses
 import logging
 import sys
 from pathlib import Path
@@ -40,6 +41,8 @@ def _interactive_install(session_factory=open_session, assume_yes: bool = False)
     cli_registry = load_registry()
     catalog = Catalog()
     choices = initial_choices(catalog, cli_registry)
+    if snapshot is not None:
+        choices.memory = dataclasses.replace(snapshot.memory)  # a reinstall keeps the saved memory choice
     session = session_factory()
     if session is None:
         # stdin or stdout is not a terminal: nothing may prompt (FR-026).
