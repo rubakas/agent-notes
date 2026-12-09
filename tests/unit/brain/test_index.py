@@ -64,6 +64,8 @@ def test_title_outweighs_body(brain, idx):
     # title weight can put the title match first.
     add(brain, "zebra heading", "alpha gamma delta", created="2026-01-01T00:00:00Z")
     add(brain, "plain heading", "zebra gamma delta", created="2026-06-01T00:00:00Z")
+    for n in range(6):  # a term in every note has no weight; the filler gives "zebra" a positive idf
+        add(brain, f"filler {n}", f"padding words number {n}", created="2026-03-01T00:00:00Z")
     build(brain, idx)
     hits = index.search(index.connect(idx), "zebra", "proj-a")
     assert [h.title for h in hits] == ["zebra heading", "plain heading"]
