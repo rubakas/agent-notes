@@ -15,6 +15,7 @@ import {
   PARTS_MIN_FILES,
   PARTS_MIN_LINES,
   PART_TARGET_LINES,
+  classifyFiles,
   diffFileStats,
   needsParts,
   partitionFiles,
@@ -113,6 +114,156 @@ describe("partitionFiles", () => {
     const { parts } = partitionFiles(input);
     assert.deepEqual(parts.flatMap((p) => p.files).sort(), input.map((f) => f.path).sort());
     assert.ok(parts.length <= MAX_PARTS);
+  });
+});
+
+// The file list of the brain feature as first written (develop..ff625c1, the brain-pre-fix case),
+// with each file's changed lines: 3,451 lines, 1,585 of them source.
+const BRAIN = [
+  ["CHANGELOG.md", 2],
+  ["README.md", 14],
+  ["agent_notes/brain/__init__.py", 1],
+  ["agent_notes/brain/digest.py", 193],
+  ["agent_notes/brain/fs.py", 100],
+  ["agent_notes/brain/hooks.py", 98],
+  ["agent_notes/brain/index.py", 242],
+  ["agent_notes/brain/note.py", 149],
+  ["agent_notes/brain/project.py", 56],
+  ["agent_notes/brain/recall.py", 92],
+  ["agent_notes/brain/redact.py", 26],
+  ["agent_notes/brain/settings.py", 29],
+  ["agent_notes/cli.py", 42],
+  ["agent_notes/commands/brain.py", 185],
+  ["agent_notes/commands/config.py", 11],
+  ["agent_notes/commands/config_review.py", 2],
+  ["agent_notes/commands/doctor.py", 51],
+  ["agent_notes/commands/hook/__init__.py", 16],
+  ["agent_notes/commands/wizard/execute.py", 3],
+  ["agent_notes/commands/wizard/review.py", 37],
+  ["agent_notes/config.py", 4],
+  ["agent_notes/constants.py", 8],
+  ["agent_notes/data/cli/claude.yaml", 1],
+  ["agent_notes/domain/state.py", 1],
+  ["agent_notes/memory/commands/notes.py", 14],
+  ["agent_notes/memory/install.py", 41],
+  ["agent_notes/memory/instructions.py", 27],
+  ["agent_notes/memory/memory_backend.py", 13],
+  ["agent_notes/memory/memory_router.py", 11],
+  ["agent_notes/services/installer.py", 2],
+  ["agent_notes/services/settings_writer.py", 15],
+  ["agent_notes/services/state_store.py", 3],
+  ["docs/BRAIN-DEMO.md", 92],
+  ["scripts/dev/brain-eval", 113],
+  ["tests/conftest.py", 62],
+  ["tests/eval/brain/questions.yaml", 16],
+  ["tests/functional/brain/__init__.py", 0],
+  ["tests/functional/brain/test_brain_cli.py", 40],
+  ["tests/functional/brain/test_concurrency.py", 40],
+  ["tests/functional/brain/test_hook_exit.py", 76],
+  ["tests/functional/brain/test_hooks.py", 136],
+  ["tests/functional/brain/test_leak.py", 68],
+  ["tests/functional/brain/test_poisoning.py", 68],
+  ["tests/unit/brain/__init__.py", 0],
+  ["tests/unit/brain/test_digest.py", 154],
+  ["tests/unit/brain/test_fs.py", 90],
+  ["tests/unit/brain/test_index.py", 189],
+  ["tests/unit/brain/test_note.py", 78],
+  ["tests/unit/brain/test_project.py", 68],
+  ["tests/unit/brain/test_recall_frame.py", 40],
+  ["tests/unit/brain/test_redact.py", 38],
+  ["tests/unit/commands/test_brain_cli.py", 186],
+  ["tests/unit/commands/test_doctor_brain.py", 94],
+  ["tests/unit/commands/test_review_install_rows.py", 13],
+  ["tests/unit/memory/test_brain_install.py", 191],
+  ["tests/unit/scripts/test_brain_eval.py", 88],
+  ["tests/unit/services/test_installer_brain.py", 45],
+].map(([path, lines]) => file(path, lines));
+
+describe("partitioning by source files, with tests following their source", () => {
+  const kinds = classifyFiles(BRAIN);
+  const { parts, notes } = partitionFiles(BRAIN);
+  const partOf = (path) => parts.find((part) => part.files.includes(path))?.n;
+
+  it("classifies the brain change into 30 source, 23 test and 4 other files", () => {
+    assert.equal(kinds.source.length, 30);
+    assert.equal(kinds.test.length, 23);
+    assert.deepEqual(kinds.other.map((f) => f.path), ["CHANGELOG.md", "README.md", "agent_notes/data/cli/claude.yaml", "docs/BRAIN-DEMO.md"]);
+    assert.equal(kinds.source.reduce((sum, f) => sum + f.lines, 0), 1585);
+    assert.equal(needsParts(BRAIN), true);
+  });
+
+  it("has three or four parts, none without source, each within the target of source lines", () => {
+    assert.ok(parts.length >= 3 && parts.length <= 4, JSON.stringify(parts.map((p) => p.files.length)));
+    for (const part of parts) {
+      assert.ok(classifyFiles(part.files.map((path) => file(path, 1))).source.length > 0, `part ${String(part.n)} has no source`);
+      assert.ok(part.lines <= PART_TARGET_LINES, `part ${String(part.n)}: ${String(part.lines)}`);
+    }
+    assert.deepEqual(notes, []);
+  });
+
+  it("puts a test in the part of the source it names", () => {
+    const pairs = [
+      ["tests/unit/commands/test_brain_cli.py", "agent_notes/commands/brain.py"],
+      ["tests/functional/brain/test_brain_cli.py", "agent_notes/commands/brain.py"],
+      ["tests/unit/brain/test_index.py", "agent_notes/brain/index.py"],
+      ["tests/unit/brain/test_digest.py", "agent_notes/brain/digest.py"],
+      ["tests/unit/commands/test_doctor_brain.py", "agent_notes/commands/doctor.py"],
+      ["tests/unit/memory/test_brain_install.py", "agent_notes/memory/install.py"],
+      ["tests/unit/services/test_installer_brain.py", "agent_notes/services/installer.py"],
+      ["tests/unit/commands/test_review_install_rows.py", "agent_notes/commands/wizard/review.py"],
+      ["tests/unit/scripts/test_brain_eval.py", "scripts/dev/brain-eval"],
+    ];
+    for (const [test, source] of pairs) assert.equal(partOf(test), partOf(source), `${test} with ${source}`);
+  });
+
+  it("sends a test that names no source to the part holding the most files of its mirrored package", () => {
+    const brainFiles = (n) => parts[n - 1].files.filter((path) => path.startsWith("agent_notes/brain/")).length;
+    const most = Math.max(...parts.map((part) => brainFiles(part.n)));
+    assert.equal(brainFiles(partOf("tests/functional/brain/test_concurrency.py")), most);
+    assert.equal(brainFiles(partOf("tests/functional/brain/test_leak.py")), most);
+  });
+
+  it("lists the other files in every part and puts their hunks in part 1 only", () => {
+    const others = kinds.other.map((f) => f.path);
+    for (const part of parts) assert.deepEqual(part.context, others);
+    for (const path of others) assert.equal(partOf(path), 1, path);
+    assert.ok(parts.slice(1).every((part) => others.every((path) => !part.files.includes(path))));
+  });
+
+  it("places every file exactly once, and is the same on shuffled input", () => {
+    assert.deepEqual(parts.flatMap((p) => p.files).sort(), BRAIN.map((f) => f.path).sort());
+    const expected = JSON.stringify(partitionFiles(BRAIN));
+    for (const seed of [1, 2, 3, 4, 5]) assert.equal(JSON.stringify(partitionFiles(shuffled(BRAIN, seed))), expected);
+  });
+
+  it("does not count tests or other files toward the thresholds or the part size", () => {
+    assert.equal(needsParts([file("pkg/a.py", 1000), file("tests/test_a.py", 900)]), false);
+    assert.equal(needsParts([file("pkg/a.py", 1000), file("CHANGELOG.md", 900)]), false);
+    assert.equal(needsParts([file("pkg/a.py", 1201)]), true);
+    assert.equal(needsParts(Array.from({ length: 21 }, (_, i) => file(`pkg/f${String(i)}.py`, 1))), true);
+    assert.equal(needsParts(Array.from({ length: 30 }, (_, i) => file(`tests/test_f${String(i)}.py`, 100))), false);
+    const { parts: sized } = partitionFiles([file("pkg/a.py", 500), file("pkg/b.py", 90), file("tests/test_b.py", 800)]);
+    assert.equal(sized.length, 1);
+    assert.equal(sized[0].lines, 590);
+  });
+
+  it("has no parts for a change with no source file", () => {
+    assert.deepEqual(partitionFiles([file("tests/test_a.py", 900), file("README.md", 400)]), { parts: [], notes: [] });
+  });
+
+  it("classifies by path and name: test directories and names, docs, lockfiles, data outside a source package", () => {
+    const kind = (path, ...rest) => {
+      const k = classifyFiles([file(path, 1), ...rest.map((p) => file(p, 1))]);
+      return ["source", "test", "other"].find((name) => k[name].some((f) => f.path === path));
+    };
+    for (const path of ["tests/x.py", "pkg/__tests__/x.mjs", "spec/x_spec.rb", "pkg/test_x.py", "pkg/x_test.go", "pkg/x.test.mjs", "pkg/x.spec.ts"]) {
+      assert.equal(kind(path), "test", path);
+    }
+    for (const path of ["README.md", "notes.txt", "Gemfile.lock", "package-lock.json", "docs/a.md"]) assert.equal(kind(path), "other", path);
+    assert.equal(kind("data/models/a.yaml"), "other");
+    assert.equal(kind("pkg/settings.toml", "pkg/main.py"), "source");
+    assert.equal(kind("pkg/main.py"), "source");
+    assert.equal(kind("scripts/dev/brain-eval"), "source");
   });
 });
 

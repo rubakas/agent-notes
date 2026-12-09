@@ -17,7 +17,7 @@ The capture reads committed work only: the diff is `<base>...HEAD`. Uncommitted 
 
 With no `--base`, the baseline is the merge-base with `origin/HEAD`, else `HEAD~1`.
 
-It prints one line of JSON. If it has `"ok":false`, report `reason` to the user and stop. Otherwise keep `runDir`, `hasSpecs`, `parts` and `partNotes` (a change over 1,200 changed lines or over 20 files is also written as `material.part-<n>.md`, one per part of at most about 600 changed lines and never more than 8; `parts` is `[{n, files, lines}]`, empty below the threshold); `withheld` lists paths excluded by credential policy and `truncated` flags capped artefacts. Mention either in the final answer when non-empty.
+It prints one line of JSON. If it has `"ok":false`, report `reason` to the user and stop. Otherwise keep `runDir`, `hasSpecs`, `parts` and `partNotes` (a change over 1,200 changed source lines or over 20 source files is also written as `material.part-<n>.md`, one per part of at most about 600 changed source lines and never more than 8; source means not a test, doc, changelog, lockfile or config file, and tests, docs and config never count toward the threshold or the part size; each test file is in the part of the source it tests, and the hunks of docs and config are in part 1; `parts` is `[{n, files, lines, context}]`, where `lines` counts source lines and `context` lists the doc and config paths of the whole change, empty below the threshold); `withheld` lists paths excluded by credential policy and `truncated` flags capped artefacts. Mention either in the final answer when non-empty.
 
 If you passed any `--spec` or `--spec-file` and `hasSpecs` is false, no spec source resolved: tell the user the delivery and spec dimensions were not run for that reason.
 
