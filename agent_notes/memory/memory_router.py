@@ -14,12 +14,10 @@ def memory_regenerate_index(backend: str, path: Path) -> None:
     get_backend(backend).regenerate_index(path)
 
 
-def init_brain_memory(memory) -> None:
-    """Create the brain folder and index when the brain is the chosen backend; report, never raise."""
-    if memory.backend != "brain":
-        return
+def init_memory_folder(memory) -> None:
+    """Create the chosen backend's folder after a config change; report, never raise."""
     from ..config import memory_dir_for_backend
     try:
-        memory_init("brain", memory_dir_for_backend("brain", memory.path))
+        memory_init(memory.backend, memory_dir_for_backend(memory.backend, memory.path))
     except Exception as exc:
-        print(f"Warning: the brain could not be initialised ({exc}).")
+        print(f"Warning: the {memory.backend} memory folder could not be initialised ({exc}).")

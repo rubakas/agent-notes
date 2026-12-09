@@ -317,7 +317,7 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
     """One state write and one regenerate — of the edited install, not
     whatever regenerate would auto-detect (spec 005 Correction 3). A failure
     after the write raises RegenerateFailed: the settings are saved by then."""
-    from ..memory.memory_router import init_brain_memory
+    from ..memory.memory_router import init_memory_folder
     from ..services.state_store import record_install_state
     from .plugins import disable_plugin, enable_plugin
     from .regenerate import regenerate
@@ -336,7 +336,7 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
             # exit(1) carries a code, not a reason.
             raise RegenerateFailed(e.code if isinstance(e.code, str) and e.code
                                    else "regenerate exited") from e
-    init_brain_memory(working.memory)
+    init_memory_folder(working.memory)
 
 
 def interactive_config(session_factory=None, cwd: Optional[Path] = None) -> None:

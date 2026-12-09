@@ -238,7 +238,7 @@ def _print_diff(before: str, after: str) -> None:
 
 def _apply_and_regenerate(state, before: str) -> None:
     """Show diff, prompt, then write + regenerate on Y."""
-    from ..memory.memory_router import init_brain_memory
+    from ..memory.memory_router import init_memory_folder
     from ..services.state_store import record_install_state
     from ..config import Color
     from ..services.ui import _safe_input
@@ -264,7 +264,7 @@ def _apply_and_regenerate(state, before: str) -> None:
     # Regenerate
     from .regenerate import regenerate as _regen
     _regen()
-    init_brain_memory(state.memory)
+    init_memory_folder(state.memory)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
 

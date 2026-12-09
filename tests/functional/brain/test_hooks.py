@@ -132,7 +132,8 @@ def test_forced_digest_error_is_reported_on_stderr(brain_env, monkeypatch, capsy
 
     monkeypatch.setattr(digest, "write_digest", lambda *a: (_ for _ in ()).throw(OSError("disk")))
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload(brain_env, session_id="s", transcript_path="/x"))))
-    hooks.session_end()
+    from agent_notes.commands.hook import hook as dispatch
+    dispatch("brain-session-end")
     assert "disk" in capsys.readouterr().err
 
 
