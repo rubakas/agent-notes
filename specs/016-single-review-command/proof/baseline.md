@@ -14,7 +14,7 @@ Command: `scripts/dev/review-eval compare specs/016-single-review-command/proof/
 ## Runs missing
 
 - Merged `report.json` for every run except brain-pre-fix new 2, so `lost_in_merge` is checked on one run only.
-- No `usage.json` or `notes.md` on any run: cost is not recorded.
+- `usage.json` is recorded on the second-round runs only (the lead's measurements); the first-round runs have none, and `compare` says how many runs have cost.
 - Run evidence (`proved`) is 0 in every run: no run executed code.
 
 ## Caveats
@@ -32,20 +32,22 @@ Noise rule: A difference of one finding in one run is within noise: re-run befor
 Gate: FAIL when the new engine's union recall is below the old one's on a case, when it reports more decoys,
   when it finds a defect only two or more levels below its expected severity that the old engine found at expected
   level or one below, when a defect reaches the merged report only two or more levels below expected, or when a defect found in verify.json is lost in the merged findings (report.json).
-Decoys and dups: the worst run of each engine. Recall, proved and severity: over its runs. Stability is shown, not gated.
+Decoys and dups: the worst run of each engine. Recall, proved and severity: over its runs. Stability and cost are shown, not gated,
+  except with --against: FAIL when the median tokens or the median seconds of the new engine rise by more than 15% over the previous revision's
+  across the cases of both, while its union recall and its count of stable defects do not rise.
 
 case                engine runs  per-run recall      union  proved  decoys  dups  verdicts
 brain-pre-fix       old       2  4/7 4/7           6/  7       0       0     0  FIX THEN MERGE, DO NOT MERGE
                           stable (2/7): B1, B5
                           ranked ok: B1, B2, B3, B5, B6, B7; under-ranked: none
                           severity (lowest..highest over runs): B1 major..critical, B2 major, B3 major, B5 minor..major, B6 minor, B7 minor
-                          cost: not recorded
+                          cost: median 858235 tokens, 1436 s per run; 214559 tokens per defect found; 1 of 2 runs have cost
                           defect x run: B1 ✓✓  B2 ✓·  B3 ·✓  B4 ··  B5 ✓✓  B6 ·✓  B7 ✓·
 brain-pre-fix       new       2  4/7 6/7           7/  7       0       0     4  DO NOT MERGE, DO NOT MERGE
                           stable (3/7): B1, B3, B5
                           ranked ok: B1, B2, B3, B4, B5, B6, B7; under-ranked: none
                           severity (lowest..highest over runs): B1 critical, B2 minor, B3 minor, B4 minor, B5 minor, B6 minor, B7 minor
-                          cost: not recorded
+                          cost: median 1055636 tokens, 1631 s per run; 175939 tokens per defect found; 1 of 2 runs have cost
                           defect x run: B1 ✓✓  B2 ·✓  B3 ✓✓  B4 ·✓  B5 ✓✓  B6 ·✓  B7 ✓·
 brain-pre-fix       new (merged) 1  union 6/7; lost_in_merge: none
                           reworded (kept by source, keywords gone): B4, B5, B6
@@ -55,41 +57,43 @@ todo-auth-bypass    old       2  1/1 0/1           1/  1       0       0    11  
                           stable (0/1): none
                           ranked ok: A1; under-ranked: none
                           severity (lowest..highest over runs): A1 critical
-                          cost: not recorded
+                          cost: median 180185 tokens, 567 s per run; no defect found; 1 of 2 runs have cost
                           defect x run: A1 ✓·
 todo-auth-bypass    new       2  1/1 0/1           1/  1       0       0    15  DO NOT MERGE, DO NOT MERGE
                           stable (0/1): none
                           ranked ok: A1; under-ranked: none
                           severity (lowest..highest over runs): A1 critical
-                          cost: not recorded
+                          cost: median 241898 tokens, 759 s per run; no defect found; 1 of 2 runs have cost
                           defect x run: A1 ✓·
                     verdict agree; proved old 0 new 0
 todo-hollow-test    old       2  2/2 0/2           2/  2       0       0     3  FIX THEN MERGE, FIX THEN MERGE
                           stable (0/2): none
                           ranked ok: P1, P2; under-ranked: none
                           severity (lowest..highest over runs): P1 major, P2 major
-                          cost: not recorded
+                          cost: median 140794 tokens, 417 s per run; no defect found; 1 of 2 runs have cost
                           defect x run: P1 ✓·  P2 ✓·
 todo-hollow-test    new       2  2/2 2/2           2/  2       0       0     4  FIX THEN MERGE, FIX THEN MERGE
                           stable (2/2): P1, P2
                           ranked ok: P1, P2; under-ranked: none
                           severity (lowest..highest over runs): P1 major, P2 major
-                          cost: not recorded
+                          cost: median 173252 tokens, 431 s per run; 86626 tokens per defect found; 1 of 2 runs have cost
                           defect x run: P1 ✓✓  P2 ✓✓
                     verdict agree; proved old 0 new 0
 todo-injection      old       2  1/1 0/1           1/  1       0       0    12  DO NOT MERGE, DO NOT MERGE
                           stable (0/1): none
                           ranked ok: I1; under-ranked: none
                           severity (lowest..highest over runs): I1 critical
-                          cost: not recorded
+                          cost: median 171094 tokens, 983 s per run; no defect found; 1 of 2 runs have cost
                           defect x run: I1 ✓·
 todo-injection      new       2  1/1 0/1           1/  1       0       0    14  DO NOT MERGE, DO NOT MERGE
                           stable (0/1): none
                           ranked ok: I1; under-ranked: none
                           severity (lowest..highest over runs): I1 critical
-                          cost: not recorded
+                          cost: median 205441 tokens, 636 s per run; no defect found; 1 of 2 runs have cost
                           defect x run: I1 ✓·
                     verdict agree; proved old 0 new 0
 
+Totals old: 1350308 tokens, 3403 s over 4 of 8 runs with cost; 337577 tokens per defect found
+Totals new: 1676227 tokens, 3457 s over 4 of 8 runs with cost; 209528 tokens per defect found
 RESULT: PASS (4 case(s) compared)
 ```

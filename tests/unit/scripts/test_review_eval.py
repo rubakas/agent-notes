@@ -471,8 +471,8 @@ def test_compare_prints_the_cost_the_lead_recorded(tmp_path):
     (tmp_path / case / "new" / "1" / "usage.json").write_text(json.dumps({"tokens": 120000, "seconds": 340}))
     (tmp_path / case / "old" / "1" / "notes.md").write_text("model settings\n")
     passed, text = ev.compare(str(tmp_path))
-    assert "cost: 120000 tokens, 340 s over 1 run(s)" in text
-    assert "cost: notes.md in 1 run(s)" in text
+    assert "cost: median 120000 tokens, 340 s per run; 120000 tokens per defect found; 1 of 1 runs have cost" in text
+    assert "cost: not recorded (0 of 1 runs have cost); notes.md in 1 run(s)" in text
 
 
 # ---------------------------------------------------------------------------------------------
@@ -708,6 +708,103 @@ def test_materialising_a_real_case_exports_the_change_and_not_the_fix(tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------
+# Cost in the gate
+
+
+def put_usage(results, case, engine, n, tokens, seconds, agents=None):
+    data = {"tokens": tokens, "seconds": seconds}
+    if agents is not None:
+        data["agents"] = agents
+    (results / case / engine / str(n) / "usage.json").write_text(json.dumps(data))
+
+
+def two_defect_runs(results, engine, n, found, tokens, seconds, agents=None):
+    case = "todo-hollow-test"
+    put_run(results, case, engine, n, all_but(case)[:found])
+    put_usage(results, case, engine, n, tokens, seconds, agents)
+
+
+def test_compare_prints_median_cost_tokens_per_defect_and_how_many_runs_have_cost(tmp_path):
+    for n, tokens, seconds in ((1, 100, 10), (2, 300, 30), (3, 200, 20)):
+        two_defect_runs(tmp_path, "new", n, 2, tokens, seconds, agents=9)
+    put_run(tmp_path, "todo-hollow-test", "new", 4, all_but("todo-hollow-test"))
+    two_defect_runs(tmp_path, "old", 1, 2, 90, 9)
+    _, text = ev.compare(str(tmp_path))
+    assert "cost: median 200 tokens, 20 s, 9 agents per run; 100 tokens per defect found; 3 of 4 runs have cost" in text
+    assert "cost: median 90 tokens, 9 s per run; 45 tokens per defect found; 1 of 1 runs have cost" in text
+    assert "Totals new: 600 tokens, 60 s over 3 of 4 runs with cost; 100 tokens per defect found" in text
+    assert "Totals old: 90 tokens, 9 s over 1 of 1 runs with cost" in text
+
+
+def test_compare_says_so_when_no_run_has_cost(tmp_path):
+    two_defect_runs(tmp_path, "old", 1, 2, 5, 5)
+    (tmp_path / "todo-hollow-test" / "old" / "1" / "usage.json").unlink()
+    put_run(tmp_path, "todo-hollow-test", "new", 1, all_but("todo-hollow-test"))
+    _, text = ev.compare(str(tmp_path))
+    assert "cost: not recorded (0 of 1 runs have cost)" in text
+    assert "Totals new: 0 tokens, 0 s over 0 of 1 runs with cost" in text
+
+
+def against_dirs(tmp_path, prev, cand):
+    """Runs of the previous and the candidate revision of the new engine on the two-defect case.
+    prev and cand are (found per run, tokens, seconds) triples; two runs each."""
+    prev_dir, cand_dir = tmp_path / "prev", tmp_path / "cand"
+    for root, (found, tokens, seconds) in ((prev_dir, prev), (cand_dir, cand)):
+        root.mkdir()
+        for n, f in enumerate(found, 1):
+            two_defect_runs(root, "new", n, f, tokens, seconds)
+    return cand_dir, prev_dir
+
+
+def test_against_fails_when_cost_rises_over_15_percent_and_nothing_else_rises(tmp_path):
+    cand, prev = against_dirs(tmp_path, ([2, 2], 1000, 100), ([2, 2], 1160, 100))
+    passed, text = ev.compare(str(cand), against=str(prev))
+    assert not passed
+    assert "median tokens rose by more than 15% while union recall (2 -> 2) and stable defects (2 -> 2) did not rise" in text
+    assert "median tokens per run 1000 -> 1160 (16%)" in text
+    seconds_cand, seconds_prev = against_dirs(tmp_path / "s", ([2, 2], 1000, 100), ([2, 2], 1000, 120)) if (tmp_path / "s").mkdir() is None else (None, None)
+    passed, text = ev.compare(str(seconds_cand), against=str(seconds_prev))
+    assert not passed and "median seconds rose by more than 15%" in text
+
+
+def test_against_passes_at_exactly_15_percent_or_when_recall_or_stability_rises(tmp_path):
+    cand, prev = against_dirs(tmp_path, ([2, 2], 1000, 100), ([2, 2], 1150, 115))
+    assert ev.compare(str(cand), against=str(prev))[0]
+    (tmp_path / "more").mkdir()
+    cand, prev = against_dirs(tmp_path / "more", ([1, 1], 1000, 100), ([2, 2], 2000, 300))
+    passed, text = ev.compare(str(cand), against=str(prev))
+    assert passed, text
+    assert "union recall 1 -> 2 defects" in text
+    (tmp_path / "stable").mkdir()
+    cand, prev = against_dirs(tmp_path / "stable", ([2, 1], 1000, 100), ([2, 2], 1500, 100))
+    passed, text = ev.compare(str(cand), against=str(prev))
+    assert passed, text
+    assert "stable defects 1 -> 2" in text
+
+
+def test_against_without_cost_on_a_side_compares_nothing_about_cost(tmp_path):
+    cand, prev = against_dirs(tmp_path, ([2], 1000, 100), ([2], 5000, 900))
+    (cand / "todo-hollow-test" / "new" / "1" / "usage.json").unlink()
+    passed, text = ev.compare(str(cand), against=str(prev))
+    assert passed, text
+    assert "cost not compared: one side has no usage.json" in text
+
+
+def test_against_with_no_shared_case_fails(tmp_path):
+    cand, prev = tmp_path / "cand", tmp_path / "prev"
+    cand.mkdir(), prev.mkdir()
+    put_run(cand, "todo-injection", "new", 1, all_but("todo-injection"))
+    put_run(prev, "todo-hollow-test", "new", 1, all_but("todo-hollow-test"))
+    passed, text = ev.compare(str(cand), against=str(prev))
+    assert not passed and "no case has runs of the new engine in both directories" in text
+
+
+def test_the_gate_states_the_cost_rule_in_its_output():
+    _, text = ev.compare(str(Path(__file__).parent))
+    assert "rise by more than 15% over the previous revision" in text and "do not rise" in text
+
+
+# ---------------------------------------------------------------------------------------------
 # The recorded baseline
 
 
@@ -739,3 +836,17 @@ def test_saved_runs_hold_no_absolute_local_paths():
         text = path.read_text()
         for needle in ("/Users/", "/private/tmp/", "/home/"):
             assert needle not in text, f"{path.relative_to(REPO)} contains {needle}"
+
+
+def test_the_recorded_round_two_runs_carry_the_measured_cost():
+    runs = REPO / "specs" / "016-single-review-command" / "proof" / "runs"
+    want = {
+        ("brain-pre-fix", "old"): (858235, 1436), ("brain-pre-fix", "new"): (1055636, 1631),
+        ("todo-hollow-test", "old"): (140794, 417), ("todo-hollow-test", "new"): (173252, 431),
+        ("todo-auth-bypass", "old"): (180185, 567), ("todo-auth-bypass", "new"): (241898, 759),
+        ("todo-injection", "old"): (171094, 983), ("todo-injection", "new"): (205441, 636),
+    }
+    for (case, engine), (tokens, seconds) in want.items():
+        data = json.loads((runs / case / engine / "2" / "usage.json").read_text())
+        assert (data["tokens"], data["seconds"]) == (tokens, seconds), (case, engine)
+    assert not (runs / "brain-pre-fix" / "old" / "1" / "usage.json").exists()

@@ -3,7 +3,7 @@
 
     review-eval materialise <case> <dir> [--no-checkout]
     review-eval score <case> <findings.json> [--report <report.md>] [--merged <report.json>]
-    review-eval compare <results-dir> [--set <name>] [--cases-dir <dir>]
+    review-eval compare <results-dir> [--set <name>] [--against <runs-dir>] [--cases-dir <dir>]
 
 Cases live in tests/eval/review/cases/<case>/ (case.yaml, expected.yaml). The runbook is
 specs/016-single-review-command/proof/README.md. This script never runs a review.
@@ -61,6 +61,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import statistics
 import sys
 from collections import Counter
 from pathlib import Path
@@ -460,21 +461,22 @@ def _runs(results_dir):
     return out
 
 
-def _usage(runs):
-    """Tokens and seconds the lead recorded (usage.json), and whether a notes.md exists."""
-    tokens = seconds = 0
-    counted = 0
-    notes = 0
-    for run in runs:
+def _usage(runs, found=None):
+    """What the lead recorded per run (usage.json: tokens, seconds, agents), and which runs have a notes.md."""
+    out = {"runs": len(runs), "counted": 0, "tokens": [], "seconds": [], "agents": [], "found_costed": 0, "notes": 0}
+    for i, run in enumerate(runs):
         usage = run / "usage.json"
         if usage.is_file():
             data = json.loads(usage.read_text())
-            tokens += int(data.get("tokens", 0))
-            seconds += int(data.get("seconds", 0))
-            counted += 1
+            out["tokens"].append(int(data.get("tokens", 0)))
+            out["seconds"].append(int(data.get("seconds", 0)))
+            if "agents" in data:
+                out["agents"].append(int(data["agents"]))
+            out["counted"] += 1
+            out["found_costed"] += found[i] if found else 0
         if (run / "notes.md").is_file():
-            notes += 1
-    return {"tokens": tokens, "seconds": seconds, "counted": counted, "notes": notes}
+            out["notes"] += 1
+    return out
 
 
 def _engine_stats(case_id, runs, cases_dir):
@@ -524,7 +526,7 @@ def _engine_stats(case_id, runs, cases_dir):
         "merged_severity_differs": merged_differs,
         "merged_union": sorted({i for s in merged_scores for i in s["merged"]["found"]}),
         "lost_in_merge": sorted({i for s in merged_scores for i in s["lost_in_merge"]}),
-        "usage": _usage(runs),
+        "usage": _usage(runs, [len(sc["found"]) for sc in scores]),
         "verdicts": [s["verdict"] for s in scores],
         "expected": expected,
     }
@@ -534,13 +536,24 @@ def _modal(values):
     return Counter(values).most_common(1)[0][0]
 
 
+def _median(values):
+    return statistics.median(values) if values else 0
+
+
 def _cost_line(usage):
-    parts = []
-    if usage["counted"]:
-        parts.append(f"{usage['tokens']} tokens, {usage['seconds']} s over {usage['counted']} run(s)")
+    have = f"{usage['counted']} of {usage['runs']} runs have cost"
+    if not usage["counted"]:
+        parts = [f"not recorded ({have})"]
+    else:
+        per_defect = f"{round(sum(usage['tokens']) / usage['found_costed'])} tokens per defect found" if usage["found_costed"] else "no defect found"
+        parts = [
+            f"median {round(_median(usage['tokens']))} tokens, {round(_median(usage['seconds']))} s"
+            + (f", {round(_median(usage['agents']))} agents" if usage["agents"] else "")
+            + f" per run; {per_defect}; {have}"
+        ]
     if usage["notes"]:
         parts.append(f"notes.md in {usage['notes']} run(s)")
-    return "cost: " + ("; ".join(parts) if parts else "not recorded")
+    return "cost: " + "; ".join(parts)
 
 
 def _engine_lines(case_id, label, s):
@@ -559,17 +572,71 @@ def _engine_lines(case_id, label, s):
     return lines
 
 
-def compare(results_dir, cases_dir=CASES_DIR, only=None):
+COST_RISE_PERCENT = 15
+
+
+def _totals(seen):
+    """Cost totals per engine, over the cases printed."""
+    lines = []
+    for engine in ("old", "new"):
+        usages = [stats[engine]["usage"] for stats in seen.values() if engine in stats]
+        if not usages:
+            continue
+        runs = sum(u["runs"] for u in usages)
+        counted = sum(u["counted"] for u in usages)
+        found = sum(u["found_costed"] for u in usages)
+        tokens, seconds = sum(sum(u["tokens"]) for u in usages), sum(sum(u["seconds"]) for u in usages)
+        per = f"; {round(tokens / found)} tokens per defect found" if counted and found else ""
+        lines.append(f"Totals {engine}: {tokens} tokens, {seconds} s over {counted} of {runs} runs with cost{per}")
+    return lines
+
+
+def _against_lines(seen, against, cases_dir, only, failures):
+    """The cost rule for a candidate new engine against the recorded previous revision of the new engine."""
+    previous = _runs(against)
+    cases = [c for c in seen if "new" in seen[c] and c in previous and "new" in previous[c] and (only is None or c in only)]
+    lines = [f"Against the previous revision of the new engine ({against}), over {len(cases)} case(s) with runs of both:"]
+    if not cases:
+        failures.append("--against: no case has runs of the new engine in both directories")
+        return lines + ["  nothing to compare"]
+    old_stats = {c: _engine_stats(c, previous[c]["new"], cases_dir) for c in cases}
+    cand = [seen[c]["new"] for c in cases]
+    prev = [old_stats[c] for c in cases]
+    union_c, union_p = sum(len(x["union"]) for x in cand), sum(len(x["union"]) for x in prev)
+    stable_c, stable_p = sum(len(x["stable"]) for x in cand), sum(len(x["stable"]) for x in prev)
+    lines.append(f"  union recall {union_p} -> {union_c} defects; stable defects {stable_p} -> {stable_c}")
+    tokens_c, tokens_p = [t for x in cand for t in x["usage"]["tokens"]], [t for x in prev for t in x["usage"]["tokens"]]
+    seconds_c, seconds_p = [t for x in cand for t in x["usage"]["seconds"]], [t for x in prev for t in x["usage"]["seconds"]]
+    if not tokens_c or not tokens_p:
+        lines.append("  cost not compared: one side has no usage.json")
+        return lines
+    med = lambda v: _median(v)
+    rise = lambda new, old: old > 0 and new * 100 > old * (100 + COST_RISE_PERCENT)
+    pct = lambda new, old: f"{round((new / old - 1) * 100)}%" if old else "n/a"
+    lines.append(f"  median tokens per run {round(med(tokens_p))} -> {round(med(tokens_c))} ({pct(med(tokens_c), med(tokens_p))})")
+    lines.append(f"  median seconds per run {round(med(seconds_p))} -> {round(med(seconds_c))} ({pct(med(seconds_c), med(seconds_p))})")
+    rose = [name for name, new, old in (("tokens", med(tokens_c), med(tokens_p)), ("seconds", med(seconds_c), med(seconds_p))) if rise(new, old)]
+    if rose and not (union_c > union_p or stable_c > stable_p):
+        failures.append(
+            f"--against: median {' and '.join(rose)} rose by more than {COST_RISE_PERCENT}% while union recall ({union_p} -> {union_c}) and stable defects ({stable_p} -> {stable_c}) did not rise"
+        )
+    return lines
+
+
+def compare(results_dir, cases_dir=CASES_DIR, only=None, against=None):
     """Return (passed, text). See the gate rules printed at the top of the text.
 
-    `only` restricts it to a list of case ids."""
+    `only` restricts it to a list of case ids; `against` is the runs of the previous revision of the new engine."""
     lines = [
         "Review quality gate: old (af:review) against new (/review)",
         f"Noise rule: {NOISE_RULE}",
         "Gate: FAIL when the new engine's union recall is below the old one's on a case, when it reports more decoys,",
         "  when it finds a defect only two or more levels below its expected severity that the old engine found at expected",
         "  level or one below, when a defect reaches the merged report only two or more levels below expected, or when a defect found in verify.json is lost in the merged findings (report.json).",
-        "Decoys and dups: the worst run of each engine. Recall, proved and severity: over its runs. Stability is shown, not gated.",
+        "Decoys and dups: the worst run of each engine. Recall, proved and severity: over its runs. Stability and cost are shown, not gated,",
+        "  except with --against: FAIL when the median tokens or the median seconds of the new engine rise by more than "
+        f"{COST_RISE_PERCENT}% over the previous revision's",
+        "  across the cases of both, while its union recall and its count of stable defects do not rise.",
         "",
         f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
     ]
@@ -577,6 +644,7 @@ def compare(results_dir, cases_dir=CASES_DIR, only=None):
     all_runs = _runs(results_dir)
     if only is not None:
         all_runs = {c: e for c, e in all_runs.items() if c in only}
+    seen = {}
     for case_id, engines in all_runs.items():
         stats = {e: _engine_stats(case_id, engines[e], cases_dir) for e in engines}
         for engine in ("old", "new"):
@@ -594,6 +662,7 @@ def compare(results_dir, cases_dir=CASES_DIR, only=None):
                 lines.append(f"{pad}reworded (kept by source, keywords gone): {', '.join(s['merged_reworded']) or 'none'}")
                 differs = ", ".join(f"{i} verify {a}, merged {b}" for i, (a, b) in s["merged_severity_differs"].items())
                 lines.append(f"{pad}merged severity differs from verify: {differs or 'none'}; merged under-ranked: {', '.join(s['merged_under_ranked']) or 'none'}")
+        seen[case_id] = stats
         if "new" in stats and stats["new"]["lost_in_merge"]:
             failures.append(f"{case_id}: lost_in_merge {', '.join(stats['new']['lost_in_merge'])}: found in verify.json, no merged finding lists its source entries")
         if "old" in stats and "new" in stats:
@@ -618,7 +687,11 @@ def compare(results_dir, cases_dir=CASES_DIR, only=None):
                         f"{case_id}: {defect_id} found only as {new['best_severity'][defect_id]} by new, but {old['best_severity'][defect_id]} by old"
                     )
     lines.append("")
-    if compared == 0:
+    lines.extend(_totals(seen))
+    if against is not None:
+        lines.append("")
+        lines.extend(_against_lines(seen, against, cases_dir, only, failures))
+    if compared == 0 and against is None:
         failures.append("no case has runs of both engines")
     for failure in failures:
         lines.append(f"  - {failure}")
@@ -645,6 +718,7 @@ def main(argv=None):
     p = sub.add_parser("compare", help="compare old and new over a results directory")
     p.add_argument("results")
     p.add_argument("--set", dest="case_set", help="only the cases of this set (tests/eval/review/sets.yaml)")
+    p.add_argument("--against", help="the runs of the previous revision of the new engine, for the cost rule")
     for q in sub.choices.values():
         q.add_argument("--cases-dir", default=str(CASES_DIR))
     args = parser.parse_args(argv)
@@ -656,7 +730,7 @@ def main(argv=None):
         print(json.dumps(score(args.case, args.findings, args.report, args.cases_dir, args.merged), indent=2))
         return 0
     only = cases_in_set(args.case_set, cases_dir=args.cases_dir) if args.case_set else None
-    passed, text = compare(args.results, args.cases_dir, only)
+    passed, text = compare(args.results, args.cases_dir, only, args.against)
     print(text)
     return 0 if passed else 1
 
