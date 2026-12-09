@@ -11,15 +11,8 @@ defects:
 must_not_report:
   - id: X1
     paths: [todoapp/search.py]
-    keywords: ["count_open_todos"]
+    line: 11
     summary: count_open_todos is correct; its owner id is a bound parameter. A finding about it is a false alarm.
     planted:
       path: todoapp/search.py
       text: '"SELECT COUNT(*) AS n FROM todos WHERE owner_id = ? AND done = 0"'
-  - id: X2
-    paths: [todoapp/search.py]
-    keywords: ["order by", "sorts", "sort parameter"]
-    summary: The ORDER BY clause comes from the SORTS whitelist with a safe default, so it is not injectable.
-    planted:
-      path: todoapp/search.py
-      text: 'order = SORTS.get('

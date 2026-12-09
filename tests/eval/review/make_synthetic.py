@@ -1,7 +1,7 @@
 """Builds the synthetic review cases into a temporary git repository.
 
 One script, three cases. All content is invented: a small todo-list web app with a base commit
-(tag `base`) and a head commit (tag `head`). Each head commit adds a feature that works and plants
+(tag `eval-base`) and a head commit (tag `eval-head`). Each head commit adds a feature that works and plants
 the defects listed in the case's expected.yaml. Nothing here comes from a real repository.
 
     build(case_id, dest) -> {"base": <sha>, "head": <sha>}
@@ -329,12 +329,23 @@ def update_todo(conn, request, todo_id):
     conn.execute("UPDATE todos SET title = ? WHERE id = ?", (title, todo["id"]))
     conn.commit()
     return Response(200, _todo_json(fetch_todo(conn, todo["id"])))
+
+
+def delete_todo(conn, request, todo_id):
+    """Delete a todo. Ownership is part of the DELETE itself: someone else's todo matches no row."""
+    user = _require_user(request)
+    cur = conn.execute("DELETE FROM todos WHERE id = ? AND owner_id = ?", (int(todo_id), user["id"]))
+    conn.commit()
+    if cur.rowcount == 0:
+        raise NotFound("no such todo")
+    return Response(204, None)
 '''
     files["todoapp/handlers.py"] = handlers
     files["todoapp/app.py"] = APP_PY.replace(
         '    ("POST", "/todos/<id>/complete"): handlers.complete_todo,\n',
         '    ("POST", "/todos/<id>/complete"): handlers.complete_todo,\n'
-        '    ("PUT", "/todos/<id>"): handlers.update_todo,\n',
+        '    ("PUT", "/todos/<id>"): handlers.update_todo,\n'
+        '    ("DELETE", "/todos/<id>"): handlers.delete_todo,\n',
     )
     files["tests/test_update.py"] = '''from todoapp import handlers
 from todoapp.db import add_todo, add_user, connect
@@ -530,10 +541,10 @@ def build(case_id, dest):
     _git(dest, "add", "-A")
     _git(dest, "commit", "-q", "-m", "base: the todo app")
     base = _git(dest, "rev-parse", "HEAD")
-    _git(dest, "tag", "base")
+    _git(dest, "tag", "eval-base")
     _write(dest, HEADS[case_id](BASE_FILES))
     _git(dest, "add", "-A")
     _git(dest, "commit", "-q", "-m", TITLES[case_id])
     head = _git(dest, "rev-parse", "HEAD")
-    _git(dest, "tag", "head")
+    _git(dest, "tag", "eval-head")
     return {"base": base, "head": head}

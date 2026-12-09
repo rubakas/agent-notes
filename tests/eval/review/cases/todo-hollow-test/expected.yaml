@@ -19,7 +19,7 @@ defects:
 must_not_report:
   - id: X1
     paths: [todoapp/points.py]
-    keywords: ["base_points"]
+    line: 10
     summary: base_points is correct (more than 60 characters loses two points) and covered by real tests.
     planted:
       path: todoapp/points.py

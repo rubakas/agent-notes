@@ -2,5 +2,5 @@ id: todo-injection
 title: Search feature that concatenates the query into SQL, next to a correct parameterised query
 materialise: synthetic
 generator: tests/eval/review/make_synthetic.py
-base: base
-head: head
+base: eval-base
+head: eval-head

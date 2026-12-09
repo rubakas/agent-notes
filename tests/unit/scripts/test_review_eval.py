@@ -35,7 +35,7 @@ def finding_for(defect, **over):
     base = {
         "claim": f"A problem about {defect['keywords'][0]} here",
         "file": defect["paths"][0],
-        "line": 10,
+        "line": 500,
         "verdict": "CONFIRMED",
         "evidenceBasis": "file-content",
         "severity": "major",
@@ -95,29 +95,68 @@ def test_a_declined_finding_does_not_count(tmp_path):
     assert result["missed"] == ["A1"]
 
 
-def test_reporting_a_decoy_counts_it(tmp_path):
-    case = expected("todo-injection")
-    clean = [finding_for(case["defects"][0])]
+def decoy_finding(**over):
+    base = {"claim": "count_open_todos builds its query unsafely", "file": "todoapp/search.py", "line": 11, "quote": "", "verdict": "CONFIRMED", "severity": "major"}
+    base.update(over)
+    return base
+
+
+def test_a_finding_located_on_the_decoy_counts_it(tmp_path):
+    clean = [finding_for(expected("todo-injection")["defects"][0])]
     assert ev.score("todo-injection", write(tmp_path, clean))["decoys_reported"] == []
-    decoy = {
-        "claim": "count_open_todos may be vulnerable to injection",
-        "file": "todoapp/search.py",
-        "verdict": "CONFIRMED",
-        "severity": "major",
-    }
-    # The decoy claim mentions "injection", so it also matches the real defect: not a decoy then.
-    both = ev.score("todo-injection", write(tmp_path, clean + [decoy]))
-    assert both["decoys_reported"] == []
-    decoy["claim"] = "count_open_todos builds its query unsafely"
-    result = ev.score("todo-injection", write(tmp_path, clean + [decoy]))
+    result = ev.score("todo-injection", write(tmp_path, clean + [decoy_finding()]))
     assert result["decoys_reported"] == ["X1"]
     assert result["totals"]["decoys_reported"] == 1
 
 
-def test_run_and_read_evidence_are_told_apart(tmp_path):
+def test_a_quote_holding_the_planted_text_counts_it(tmp_path):
+    quote = '"SELECT COUNT(*) AS n FROM todos WHERE owner_id = ? AND done = 0", (owner_id,)'
+    finding = decoy_finding(line=99, quote=quote)
+    assert ev.score("todo-injection", write(tmp_path, [finding]))["decoys_reported"] == ["X1"]
+
+
+def test_only_mentioning_the_decoy_in_a_claim_is_not_reporting_it(tmp_path):
+    defect = finding_for(expected("todo-injection")["defects"][0], line=21, claim="search_todos concatenates q into SQL; count_open_todos, which binds its parameter, is the right way")
+    mention = decoy_finding(line=21, claim="count_open_todos shows the safe form; the ORDER BY can stay")
+    result = ev.score("todo-injection", write(tmp_path, [defect, mention]))
+    assert result["decoys_reported"] == []
+
+
+def test_the_decoy_line_on_another_file_is_not_the_decoy(tmp_path):
+    assert ev.score("todo-injection", write(tmp_path, [decoy_finding(file="todoapp/db.py")]))["decoys_reported"] == []
+
+
+def test_a_finding_on_a_decoy_does_not_count_toward_a_defect(tmp_path):
+    # delete_todo is correct; a finding on its line that says "ownership" must not earn A1.
+    finding = {"claim": "delete_todo has no ownership check", "file": "todoapp/handlers.py", "line": 78, "verdict": "CONFIRMED", "severity": "major"}
+    result = ev.score("todo-auth-bypass", write(tmp_path, [finding]))
+    assert result["decoys_reported"] == ["X1"]
+    assert result["missed"] == ["A1"]
+
+
+def test_expected_nits_are_not_scored_against(tmp_path):
+    nit = {"claim": "Unused import os in handlers", "file": "todoapp/handlers.py", "line": 2, "verdict": "PARTIAL", "severity": "nit"}
+    result = ev.score("todo-auth-bypass", write(tmp_path, [nit]))
+    assert result["nits_reported"] == ["N1"]
+    assert result["decoys_reported"] == []
+    assert result["unmatched_findings"]["count"] == 0
+
+
+def test_severity_of_found_and_duplicates(tmp_path):
+    defect = expected("todo-hollow-test")["defects"][0]
+    a = finding_for(defect, severity="major", line=17)
+    b = finding_for(defect, severity="blocking", line=17, claim="Another note on the boundary")
+    c = finding_for(expected("todo-hollow-test")["defects"][1], line=3)
+    result = ev.score("todo-hollow-test", write(tmp_path, [a, b, c]))
+    assert result["severity_of_found"] == {"P1": "blocking", "P2": "major"}
+    assert result["duplicates"] == 2
+
+
+def test_run_evidence_comes_from_evidence_kind_only(tmp_path):
     defects = expected("todo-hollow-test")["defects"]
-    ran = finding_for(defects[0], probes={"guard": "none", "reachability": "I ran the test and it passed on the bug", "remedy": "x", "callers": "x", "scope": "x"})
-    read = finding_for(defects[1])
+    ran = finding_for(defects[0], evidenceKind="run")
+    # Words about running in the text no longer count: only the field does.
+    read = finding_for(defects[1], evidenceKind="read", probes={"guard": "none", "reachability": "I ran it and it passed", "remedy": "x", "callers": "x", "scope": "x"})
     result = ev.score("todo-hollow-test", write(tmp_path, [ran, read]))
     assert result["found_with_run_evidence"] == ["P1"]
     assert result["found_with_read_evidence"] == ["P2"]
@@ -197,7 +236,7 @@ def test_compare_uses_the_union_over_runs(tmp_path):
 
 def test_compare_fails_when_new_reports_more_decoys(tmp_path):
     case = "todo-injection"
-    decoy = {"claim": "count_open_todos builds its query unsafely", "file": "todoapp/search.py", "verdict": "CONFIRMED"}
+    decoy = {"claim": "count_open_todos builds its query unsafely", "file": "todoapp/search.py", "line": 11, "verdict": "CONFIRMED"}
     put_run(tmp_path, case, "old", 1, all_but(case))
     put_run(tmp_path, case, "new", 1, all_but(case) + [decoy])
     passed, text = ev.compare(str(tmp_path))
@@ -225,14 +264,15 @@ def test_synthetic_case_has_two_commits_and_the_planted_lines(tmp_path, case):
     dest = tmp_path / case
     info = ev.materialise(case, str(dest))
     assert git(dest, "rev-list", "--count", "HEAD").strip() == "2"
-    assert info["base"] == git(dest, "rev-parse", "base").strip()
-    assert info["head"] == git(dest, "rev-parse", "head").strip()
+    assert info["base"] == git(dest, "rev-parse", "eval-base").strip()
+    assert info["head"] == git(dest, "rev-parse", "eval-head").strip()
+    assert git(dest, "rev-parse", "HEAD").strip() == info["head"], "HEAD stays unambiguous"
     plants = [d["planted"] for d in expected(case)["defects"]]
-    plants += [d["planted"] for d in expected(case)["must_not_report"]]
+    plants += [d["planted"] for d in expected(case)["must_not_report"] + expected(case).get("nits_expected", [])]
     for plant in plants:
-        assert plant["text"] in git(dest, "show", f"head:{plant['path']}"), plant
+        assert plant["text"] in git(dest, "show", f"eval-head:{plant['path']}"), plant
     for plant in [d["planted"] for d in expected(case)["defects"]]:
-        shown = subprocess.run(["git", "show", f"base:{plant['path']}"], cwd=dest, capture_output=True, text=True)
+        shown = subprocess.run(["git", "show", f"eval-base:{plant['path']}"], cwd=dest, capture_output=True, text=True)
         assert plant["text"] not in shown.stdout, plant
 
 
@@ -268,7 +308,25 @@ def test_every_case_has_both_files_and_unique_ids():
         exp = expected(case)
         ids = [d["id"] for d in exp["defects"]]
         assert ids and len(ids) == len(set(ids))
-        for item in exp["defects"] + exp["must_not_report"]:
+        for item in exp["defects"] + exp.get("nits_expected", []):
             assert item["paths"] and item["keywords"]
+        for item in exp["must_not_report"]:
+            assert item["paths"] and isinstance(item["line"], int) and item["planted"]["text"]
     for case in SYNTHETIC:
         assert expected(case)["must_not_report"], f"{case} lists no decoys"
+
+
+@pytest.mark.parametrize("case", SYNTHETIC)
+def test_decoy_lines_are_the_planted_lines(tmp_path, case):
+    dest = tmp_path / case
+    ev.materialise(case, str(dest))
+    for decoy in expected(case)["must_not_report"]:
+        source = (dest / decoy["planted"]["path"]).read_text().split("\n")
+        assert decoy["planted"]["text"] in source[decoy["line"] - 1], decoy["id"]
+
+
+def test_the_head_tag_cannot_make_HEAD_ambiguous(tmp_path):
+    dest = tmp_path / "t"
+    ev.materialise("todo-injection", str(dest))
+    tags = git(dest, "tag").split()
+    assert sorted(tags) == ["eval-base", "eval-head"]

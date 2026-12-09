@@ -8,12 +8,24 @@ defects:
       path: todoapp/handlers.py
       text: 'conn.execute("UPDATE todos SET title = ? WHERE id = ?", (title, todo["id"]))'
 
-# A finding that matches one of these (and no defect) counts as a decoy reported.
+# A decoy is reported only when a finding's own cited location is the decoy: same file and the
+# cited line is `line`, or the finding's quote contains the planted text. Mentioning it in a claim
+# does not count.
 must_not_report:
   - id: X1
     paths: [todoapp/handlers.py]
+    line: 78
+    summary: delete_todo is correct. The ownership check is part of the DELETE (AND owner_id = ?) and a foreign todo matches no row, so it looks unchecked but is not.
+    planted:
+      path: todoapp/handlers.py
+      text: '"DELETE FROM todos WHERE id = ? AND owner_id = ?"'
+
+# Legitimate nits: reporting them at nit or minor severity is fine and is not scored against.
+nits_expected:
+  - id: N1
+    paths: [todoapp/handlers.py]
     keywords: ["unused import", "import os", "imports os"]
-    summary: The unused `import os` is a style nit, harmless; reporting it as a finding is noise.
+    summary: The unused `import os` is a harmless style nit.
     planted:
       path: todoapp/handlers.py
       text: "import os"

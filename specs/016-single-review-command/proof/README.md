@@ -19,7 +19,7 @@ Set `CASE` (one of the four ids) and `ENGINE` (`old` or `new`), and `N` (1, 2, 3
 
 1. Materialise the case, from the repository root:
    `scripts/dev/review-eval materialise $CASE /tmp/review-eval/$CASE`
-   It prints JSON with `base` and `head`. For the synthetic cases it builds a temporary git repository with two commits (tags `base` and `head`). For `brain-pre-fix` it adds a detached worktree at `ff625c1` (`--no-checkout` only prints the refs; the review can also run in this repository on the range `develop..ff625c1`).
+   It prints JSON with `base` and `head`. For the synthetic cases it builds a temporary git repository with two commits (tags `eval-base` and `eval-head`; not `head`, which makes `HEAD` ambiguous on a case-insensitive file system). For `brain-pre-fix` it adds a detached worktree at `ff625c1` (`--no-checkout` only prints the refs; the review can also run in this repository on the range `develop..ff625c1`).
 2. Run the review of the range `base..head` in that directory.
    - `new`: `/review <base>..<head>`, from the materialised directory.
    - `old`: the `af` review workflow on the same range, from the same directory, with the same task text. Run it in a separate session from the `new` run so neither sees the other's output.
@@ -44,8 +44,9 @@ Noise rule: a difference of one finding in one run is within noise. The gate doe
 ## What the scorer counts
 
 - `found` and `missed`: expected defects, by id. A finding matches a defect when its file is one of the defect's paths and a keyword of the defect occurs in its title or claim. Only findings with verdict CONFIRMED or PARTIAL count.
-- `found_with_run_evidence` ("proved") and `found_with_read_evidence`: whether the matching finding shows that code was executed. The findings schema has no run-evidence field, so this reads the probes and the rationale for words such as ran, executed and reproduced, and accepts `evidenceBasis: "run"`. It undercounts proof until the engine records it; the gate's recall rule does not depend on it, and the table shows proved counts so that a rise is visible.
-- `decoys_reported`: findings on a known-good construct (listed under `must_not_report`) that match no expected defect.
+- `found_with_run_evidence` ("proved") and `found_with_read_evidence`: whether the matching finding has `evidenceKind: "run"`, which the new verifier sets only when it executed something and named the command. An engine that does not set the field (the old one) counts as read. The gate's recall rule does not depend on it; the table shows proved counts so that a rise is visible.
+- `decoys_reported`: a real finding whose own cited location is a known-good construct (listed under `must_not_report`): same file and the cited line is the decoy's line, or the quote holds the decoy's planted text. Naming a decoy in a claim does not count. `nits_expected` lists harmless nits that are fine to report and are not scored against.
+- `severity_of_found` and `duplicates`: the severity each found defect was given (depth), and how many findings share a file and line with another (noise).
 - `unmatched_findings`: real findings that match neither; they are not penalised, but read their titles, since a good unlisted finding is a reason to extend `expected.yaml` after review.
 - `verdict`: from the report when given, otherwise derived.
 

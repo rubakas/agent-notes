@@ -13,16 +13,24 @@ verdict, as in a normalised file, counts). A finding matches an expected defect 
   1. its `file` equals one of the defect's `paths`, or ends with "/" + that path, AND
   2. at least one of the defect's `keywords` occurs, case-insensitively, in the finding's
      `title` + `claim` text.
-A defect is found when any finding matches it; one finding may satisfy several defects. A decoy
-(`must_not_report`) is reported when a finding matches it by the same rule and matches no
-expected defect. Real findings that match neither are `unmatched_findings`.
+A defect is found when any finding matches it; one finding may satisfy several defects, except
+that a finding located on a decoy never counts toward a defect.
 
-Evidence. `found_with_run_evidence` counts found defects whose matching finding shows that the
-code was executed: `evidenceBasis` is "run", "executed" or "proved", `proof` is "run", or the text
-of its probes, severityRationale, correctedWording or evidence mentions running something (ran,
-executed, reproduced, traceback, exit code). The findings schema has no run-evidence field, so for
-verify.json this is a text heuristic; a normalised file can set `evidenceBasis: "run"` to be exact.
-`found_with_read_evidence` counts the other found defects, whose finding rests on reading the code.
+Decoys (`must_not_report`) are located, not keyword-matched. A decoy is reported when a real
+finding's own cited location is the decoy: same file as one of its `paths` AND (the cited line
+equals the decoy's `line`, or the finding's `quote` contains the decoy's planted text). Naming a
+decoy in a claim, for instance as the safe example next to a real defect, does not count.
+`nits_expected` are legitimate nits (same path and keyword rule as defects): reporting them is fine
+and is not scored. Real findings that match nothing are `unmatched_findings`.
+
+Evidence. `found_with_run_evidence` counts found defects whose matching finding has
+`evidenceKind: "run"` (the verifier sets it only when it executed something and named the
+command). Every other found defect is `found_with_read_evidence`. Findings from an engine that
+does not set `evidenceKind` therefore count as read.
+
+Depth and noise. `severity_of_found` maps each found defect to the highest severity any matching
+finding gave it. `duplicates` counts real findings that share file and line with another real
+finding.
 """
 
 from __future__ import annotations
@@ -41,11 +49,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CASES_DIR = ROOT / "tests" / "eval" / "review" / "cases"
 REAL_VERDICTS = {"CONFIRMED", "PARTIAL"}
-RUN_BASIS = {"run", "executed", "proved"}
-RUN_WORDS = re.compile(
-    r"\b(ran|executed|reproduc\w*|traceback|exit (code|status)|i ran|was run|we ran|output (was|showed))\b",
-    re.I,
-)
+SEVERITY_RANK = {"blocking": 0, "critical": 0, "major": 1, "minor": 2, "nit": 3}
 VERDICTS = ("DO NOT MERGE", "FIX THEN MERGE", "MERGE", "READINESS NOT ESTABLISHED")
 NOISE_RULE = "A difference of one finding in one run is within noise: re-run before drawing a conclusion."
 
@@ -151,22 +155,22 @@ def matches(finding, item):
 
 
 def has_run_evidence(finding):
-    if str(finding.get("evidenceBasis", "")).lower() in RUN_BASIS:
+    return str(finding.get("evidenceKind", "")).lower() == "run"
+
+
+def _line_of(finding):
+    match = re.match(r"\s*(\d+)", str(finding.get("line", "")))
+    return int(match.group(1)) if match else None
+
+
+def on_decoy(finding, decoy):
+    """The finding's own cited location is the decoy."""
+    if not path_matches(finding.get("file"), decoy["paths"]):
+        return False
+    planted = (decoy.get("planted") or {}).get("text")
+    if planted and planted in str(finding.get("quote", "")):
         return True
-    if str(finding.get("proof", "")).lower() == "run":
-        return True
-    probes = finding.get("probes") or {}
-    blob = " ".join(
-        str(x)
-        for x in [
-            finding.get("severityRationale"),
-            finding.get("correctedWording"),
-            finding.get("evidence"),
-            *probes.values(),
-        ]
-        if x
-    )
-    return bool(RUN_WORDS.search(blob))
+    return decoy.get("line") is not None and _line_of(finding) == decoy["line"]
 
 
 def _title(finding):
@@ -195,25 +199,34 @@ def report_verdict(path):
 
 def score(case_id, findings_path, report=None, cases_dir=CASES_DIR):
     _, expected = load_case(case_id, cases_dir)
+    expected.setdefault("nits_expected", [])
     findings = load_findings(findings_path)
     real = [f for f in findings if is_real(f)]
-    found, run_ids, read_ids = [], [], []
+    decoy_hits = {i for i, f in enumerate(real) if any(on_decoy(f, d) for d in expected["must_not_report"])}
+    found, run_ids, read_ids, severity = [], [], [], {}
     matched_findings = set()
     for defect in expected["defects"]:
-        hits = [i for i, f in enumerate(real) if matches(f, defect)]
+        hits = [i for i, f in enumerate(real) if i not in decoy_hits and matches(f, defect)]
         if not hits:
             continue
         found.append(defect["id"])
         matched_findings.update(hits)
         (run_ids if any(has_run_evidence(real[i]) for i in hits) else read_ids).append(defect["id"])
+        severity[defect["id"]] = min((real[i].get("severity") for i in hits), key=lambda s: SEVERITY_RANK.get(s, 9))
     decoys = []
     for decoy in expected["must_not_report"]:
-        for i, f in enumerate(real):
-            if matches(f, decoy) and not any(matches(f, d) for d in expected["defects"]):
-                decoys.append(decoy["id"])
-                matched_findings.add(i)
-                break
+        if any(on_decoy(f, decoy) for f in real):
+            decoys.append(decoy["id"])
+    matched_findings.update(decoy_hits)
+    nits = []
+    for nit in expected["nits_expected"]:
+        hits = [i for i, f in enumerate(real) if matches(f, nit)]
+        if hits:
+            nits.append(nit["id"])
+            matched_findings.update(hits)
     unmatched = [_title(f) for i, f in enumerate(real) if i not in matched_findings]
+    places = Counter((_norm_path(f.get("file")), _line_of(f)) for f in real)
+    duplicates = sum(1 for f in real if places[(_norm_path(f.get("file")), _line_of(f))] > 1)
     verdict, source = None, "derived"
     if report:
         verdict = report_verdict(report)
@@ -226,7 +239,10 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR):
         "missed": [i for i in ids if i not in found],
         "found_with_run_evidence": run_ids,
         "found_with_read_evidence": read_ids,
+        "severity_of_found": severity,
         "decoys_reported": decoys,
+        "nits_reported": nits,
+        "duplicates": duplicates,
         "unmatched_findings": {"count": len(unmatched), "titles": unmatched},
         "verdict": verdict,
         "verdict_source": source,
@@ -237,6 +253,7 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR):
             "findings": len(findings),
             "real_findings": len(real),
             "decoys_reported": len(decoys),
+            "duplicates": duplicates,
         },
     }
 
@@ -272,6 +289,8 @@ def _engine_stats(case_id, runs, cases_dir):
         "proved": proved,
         "decoys_max": max(len(s["decoys_reported"]) for s in scores),
         "decoys_per_run": [len(s["decoys_reported"]) for s in scores],
+        "duplicates_max": max(s["duplicates"] for s in scores),
+        "severities": {i: min((s["severity_of_found"][i] for s in scores if i in s["severity_of_found"]), key=lambda v: SEVERITY_RANK.get(v, 9)) for i in sorted({i for s in scores for i in s["severity_of_found"]})},
         "verdicts": [s["verdict"] for s in scores],
         "expected": expected,
     }
@@ -286,9 +305,9 @@ def compare(results_dir, cases_dir=CASES_DIR):
     lines = [
         "Review quality gate: old (af:review) against new (/review)",
         f"Noise rule: {NOISE_RULE}",
-        "Decoys: the worst run of each engine. Recall: the union over its runs.",
+        "Decoys and dups: the worst run of each engine. Recall and proved: the union over its runs.",
         "",
-        f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}  verdicts",
+        f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
     ]
     failures, compared = [], 0
     for case_id, engines in _runs(results_dir).items():
@@ -300,7 +319,11 @@ def compare(results_dir, cases_dir=CASES_DIR):
             s = stats[engine]
             lines.append(
                 f"{case_id:<20}{engine:<6}{s['runs']:>5}  {' '.join(s['per_run_recall']):<18}"
-                f"{len(s['union'])}/{s['expected']:>3}{len(s['proved']):>8}{s['decoys_max']:>8}  {', '.join(s['verdicts'])}"
+                f"{len(s['union'])}/{s['expected']:>3}{len(s['proved']):>8}{s['decoys_max']:>8}{s['duplicates_max']:>6}  {', '.join(s['verdicts'])}"
+            )
+            lines.append(
+                f"{'':<26}severity of found: "
+                + (", ".join(f"{k} {v}" for k, v in s["severities"].items()) or "none")
             )
         if "old" in stats and "new" in stats:
             compared += 1
