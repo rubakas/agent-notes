@@ -88,8 +88,8 @@ def test_brain_allow_entries(settings, tmp_path):
     mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
     entries = allow(settings)
     assert Hooks.BRAIN_ALLOW in entries
-    assert f"Read({brain}/**)" in entries and f"Write({brain}/**)" in entries
-    assert f"Edit({brain}/**)" in entries
+    assert f"Read({brain}/**)" in entries
+    assert f"Write({brain}/**)" not in entries and f"Edit({brain}/**)" not in entries
     assert f"Bash({Hooks.MEMORY_BRIDGE})" not in entries
 
 

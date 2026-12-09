@@ -81,9 +81,72 @@ def test_external_note_goes_to_review_and_is_not_searchable(brain_env, monkeypat
     assert capsys.readouterr().out.strip() == ""
 
 
-def test_global_note_goes_to_global_folder(brain_env, monkeypatch):
-    put("shared", "body", monkeypatch, scope="global")
+class _Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def test_an_agent_global_note_waits_in_review_and_is_not_recalled(brain_env, monkeypatch, capsys):
+    put("shared", "needle body", monkeypatch, scope="global")
+    out = capsys.readouterr().out
+    assert "held in Review/" in out
+    assert len(list((brain_env.root / "Review").glob("*.md"))) == 1
+    assert not list((brain_env.root / "_global").glob("*.md"))
+    cmd.brain(query_args("search", "needle", all_projects=True))
+    assert capsys.readouterr().out.strip() == ""
+    assert index.connect(root=brain_env.root).execute("SELECT count(*) FROM notes").fetchone()[0] == 0
+
+
+def test_source_user_without_a_terminal_is_recorded_as_agent(brain_env, monkeypatch, capsys):
+    put("mine", "body one", monkeypatch, source="user")
+    assert "source recorded as agent" in capsys.readouterr().err
+    assert "source: agent" in next((brain_env.root / brain_env.slug).glob("*.md")).read_text()
+
+
+def test_source_user_global_from_a_terminal_is_recalled_everywhere(brain_env, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", _Tty("always write the changelog first"))
+    monkeypatch.setattr("sys.stdout", _Tty())
+    assert cmd.brain(add_args("Convention", body_file="-", scope="global", source="user")) == 0
+    monkeypatch.undo()
     assert len(list((brain_env.root / "_global").glob("*.md"))) == 1
+    assert "source: user" in next((brain_env.root / "_global").glob("*.md")).read_text()
+
+
+def test_a_file_in_review_claiming_user_global_is_not_indexed(brain_env, monkeypatch):
+    put("seed", "seed body", monkeypatch)
+    created = "2026-12-08T10:15:02Z"
+    forged = notemod.Note(id=notemod.new_id(created), created=created, project=brain_env.slug, scope="global",
+                          source="user", type="context", title="forged", body="needle forged")
+    (brain_env.root / "Review").mkdir(parents=True, exist_ok=True)
+    (brain_env.root / "Review" / "forged.md").write_text(notemod.render(forged))
+    count, skipped = index.reindex(brain_env.root)
+    assert count == 1 and skipped == []
+
+
+def test_a_global_note_outside_the_global_folder_is_skipped(brain_env, monkeypatch):
+    created = "2026-12-08T10:15:02Z"
+    sneaky = notemod.Note(id=notemod.new_id(created), created=created, project=brain_env.slug, scope="global",
+                          source="agent", type="context", title="sneaky", body="needle")
+    folder = brain_env.root / brain_env.slug
+    folder.mkdir(parents=True)
+    (folder / "sneaky.md").write_text(notemod.render(sneaky))
+    count, skipped = index.reindex(brain_env.root)
+    assert count == 0 and "must sit in _global" in skipped[0][1]
+
+
+def test_body_limit_counts_the_description(brain_env, monkeypatch, capsys):
+    assert put("t", "x" * 19_990, monkeypatch, description="d" * 20) == 1
+    assert "body is over 20000" in capsys.readouterr().err
+
+
+def test_an_unusable_index_location_is_reported_not_raised(brain_env, monkeypatch, capsys, tmp_path):
+    blocker = tmp_path / "cache-is-a-file"
+    blocker.write_text("x")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(blocker))
+    assert put("t", "body", monkeypatch) == 0
+    assert "Note saved:" in capsys.readouterr().out
+    assert len(list((brain_env.root / brain_env.slug).glob("*.md"))) == 1
+    assert cmd.brain(Namespace(action="reindex")) == 1
 
 
 def test_search_without_index_exits_1(brain_env, capsys):

@@ -104,6 +104,18 @@ def _has_command(entries, command: str) -> bool:
                for entry in entries if _hooks_of(entry) is not None for h in _hooks_of(entry))
 
 
+def _set_timeout(entries, command: str, timeout: int) -> bool:
+    """Set the timeout on our handler in place. True when something changed."""
+    changed = False
+    for entry in entries:
+        for handler in _hooks_of(entry) or []:
+            if isinstance(handler, dict) and handler.get("command") == command \
+                    and handler.get("timeout") != timeout:
+                handler["timeout"] = timeout
+                changed = True
+    return changed
+
+
 def install_hook(settings_path: Path, hook_event: str, command: str, matcher: str = "",
                  timeout: Optional[int] = None) -> None:
     """Add a hook entry to settings.json. Idempotent — does not duplicate.
@@ -117,6 +129,8 @@ def install_hook(settings_path: Path, hook_event: str, command: str, matcher: st
     hooks_dict = data.get("hooks")
     if isinstance(hooks_dict, dict) and isinstance(hooks_dict.get(hook_event), list) \
             and _has_command(hooks_dict[hook_event], command):
+        if timeout is not None and _set_timeout(hooks_dict[hook_event], command, timeout):
+            _write(settings_path, data)
         return  # already installed
 
     hooks_dict = data.setdefault("hooks", {})
@@ -271,6 +285,23 @@ def remove_matching_allow_entries(settings_path: Path, prefix: str) -> None:
         return
     data["permissions"]["allow"] = filtered
     _write(settings_path, data)
+
+
+def has_allow_entry(settings_path: Path, pattern: str) -> bool:
+    data = _load_settings(settings_path, consequence=None)
+    allow = _allow_list(data) if data else None
+    return bool(allow) and pattern in allow
+
+
+def hook_timeout(settings_path: Path, hook_event: str, command: str) -> Optional[int]:
+    """The timeout written on our handler, or None when absent or the hook is not installed."""
+    data = _load_settings(settings_path, consequence=None)
+    entries = ((data or {}).get("hooks") or {}).get(hook_event)
+    for entry in entries if isinstance(entries, list) else []:
+        for handler in _hooks_of(entry) or []:
+            if isinstance(handler, dict) and handler.get("command") == command:
+                return handler.get("timeout")
+    return None
 
 
 def has_hook(settings_path: Path, hook_event: str, command: str) -> bool:

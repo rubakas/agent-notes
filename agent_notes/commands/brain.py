@@ -5,11 +5,11 @@ import sys
 from pathlib import Path
 
 from ..brain import fs, index, note as notemod
-from .hook._guard import _is_credential_path
+from ..services.sensitive_paths import is_credential_path
 from ..brain.project import project_slug
 from ..brain.recall import clamp_limit, format_hits, hits_json, with_snippets
 from ..brain.redact import redact
-from ..brain.settings import brain_root
+from ..brain.settings import BrainPathError, brain_root
 
 MISSING_INDEX = "brain index missing; run: agent-notes brain reindex"
 UNREADABLE_INDEX = "brain index unreadable; run: agent-notes brain reindex"
@@ -28,7 +28,7 @@ def _read_body(body_file: str | None) -> str:
     if body_file == "-":
         return sys.stdin.read()
     path = Path(body_file).expanduser()
-    if _is_credential_path(str(path)):
+    if is_credential_path(str(path)):
         raise PermissionError(f"{path.name} looks like a credential file; it will not be copied into a note")
     return path.read_text(encoding="utf-8")
 
@@ -74,14 +74,17 @@ def add(args) -> int:
         body = _read_body(args.body_file)
     except OSError as exc:
         return _err(f"cannot read body: {exc}")
-    if len(body) > notemod.MAX_BODY_CHARS:
-        return _err(f"body is over {notemod.MAX_BODY_CHARS} characters")
     if args.description:
         body = f"{args.description.strip()}\n\n{body}"
+    if len(body) > notemod.MAX_BODY_CHARS:
+        return _err(f"body is over {notemod.MAX_BODY_CHARS} characters")
     body, body_hits = redact(body)
     if not body.strip():
         return _err("body is empty")
     note = _build_note(args, title, body, title_hits + body_hits)
+    if note.source == "user" and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        note.source = "agent"
+        print("source recorded as agent: --source user needs a terminal", file=sys.stderr)
     try:
         notemod.validate(note)
     except notemod.NoteError as exc:
@@ -96,7 +99,9 @@ def add(args) -> int:
     except FileExistsError:
         return _err("a note with this name already exists")
     print(f"Note saved: {path}")
-    if note.source != "external":
+    if fs.held_for_review(note):
+        print(f"held in {fs.REVIEW_DIR}/ until a person moves it into the brain; it is not recalled before that")
+    else:
         try:
             index.upsert(note, path, root=root)
         except (index.IndexBusy, index.IndexMissing, index.IndexUnreadable):
@@ -150,6 +155,8 @@ def reindex(args) -> int:
         count, skipped = index.reindex(root)
     except index.IndexBusy:
         return _err("brain index busy; another rebuild is running, try again")
+    except index.IndexUnreadable as exc:
+        return _err(f"brain index cannot be written: {exc}")
     for path, reason in skipped:
         print(f"skipped {path}: {reason}", file=sys.stderr)
     print(f"indexed {count} notes ({len(skipped)} skipped)")
@@ -193,4 +200,7 @@ _ACTIONS = {"add": add, "search": search, "recall": recall, "reindex": reindex, 
 
 
 def brain(args) -> int:
-    return _ACTIONS[args.action](args)
+    try:
+        return _ACTIONS[args.action](args)
+    except BrainPathError as exc:
+        return _err(f"{exc}; run: agent-notes config memory")

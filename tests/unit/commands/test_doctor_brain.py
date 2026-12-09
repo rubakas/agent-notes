@@ -100,3 +100,31 @@ def test_a_stray_markdown_file_is_not_an_issue(healthy):
     (healthy.root / healthy.slug).mkdir(exist_ok=True)
     (healthy.root / healthy.slug / "Welcome.md").write_text("an Obsidian welcome note")
     assert brain_issues(run_check()) == []
+
+
+def test_a_relative_stored_path_is_one_brain_path_issue(healthy):
+    from agent_notes.services.state_store import load_state
+    state = load_state()
+    state.memory.path = "relative/brain"
+    issues = []
+    doctor._check_brain(state, healthy.settings, issues, [])
+    assert [i.type for i in issues] == ["brain_path"]
+
+
+def test_a_wrong_hook_timeout_is_an_issue_and_reinstall_fixes_it(healthy):
+    settings_writer.install_hook(healthy.settings, "SessionStart", Hooks.BRAIN_SESSION_START, timeout=99)
+    assert settings_writer.hook_timeout(healthy.settings, "SessionStart", Hooks.BRAIN_SESSION_START) == 99
+    assert any("timeout" in i.message for i in run_check())
+    backend = load_registry().get("claude")
+    installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
+    assert brain_issues(run_check()) == []
+
+
+def test_old_write_and_edit_allow_entries_are_reported_and_removed(healthy):
+    for tool in ("Write", "Edit"):
+        settings_writer.install_allow_entry(healthy.settings, f"{tool}({healthy.root}/**)")
+    assert any("no longer uses" in i.message for i in run_check())
+    backend = load_registry().get("claude")
+    installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
+    assert not settings_writer.has_allow_entry(healthy.settings, f"Write({healthy.root}/**)")
+    assert not settings_writer.has_allow_entry(healthy.settings, f"Edit({healthy.root}/**)")

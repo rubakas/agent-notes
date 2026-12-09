@@ -17,7 +17,8 @@ def make(**over):
 
 def test_layout_by_scope_and_source(tmp_path):
     assert fs.note_folder(tmp_path, make()) == tmp_path / "proj-a"
-    assert fs.note_folder(tmp_path, make(scope="global")) == tmp_path / "_global"
+    assert fs.note_folder(tmp_path, make(scope="global", source="user")) == tmp_path / "_global"
+    assert fs.note_folder(tmp_path, make(scope="global", source="agent")) == tmp_path / "Review"
     assert fs.note_folder(tmp_path, make(source="external")) == tmp_path / "Review"
     assert fs.note_folder(tmp_path, make(scope="private")) == tmp_path / "proj-a"
 

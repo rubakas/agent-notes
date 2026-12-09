@@ -18,8 +18,13 @@ GLOBAL_DIR = "_global"
 REVIEW_DIR = "Review"
 
 
+def held_for_review(note: notemod.Note) -> bool:
+    """External text, and a global note nobody vouched for as the user's, wait in Review/."""
+    return note.source == "external" or (note.scope == "global" and note.source != "user")
+
+
 def note_folder(brain: Path, note: notemod.Note) -> Path:
-    if note.source == "external":
+    if held_for_review(note):
         folder = brain / REVIEW_DIR
     elif note.scope == "global":
         folder = brain / GLOBAL_DIR

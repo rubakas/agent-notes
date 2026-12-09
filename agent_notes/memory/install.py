@@ -103,6 +103,7 @@ def install_memory_allow_entries(
         install_allow_entry(settings_path, f"Bash({Hooks.MEMORY_BRIDGE})")
     if memory_backend == "brain":
         install_allow_entry(settings_path, Hooks.BRAIN_ALLOW)
+        remove_brain_write_entries(settings_path, memory_path)
 
     # Remove memory path permissions for the obsidian default path so that
     # stale entries from previous installs are cleaned up before adding fresh ones.
@@ -124,14 +125,41 @@ def install_memory_allow_entries(
             remove_allow_entry(settings_path, f"Write({old_pattern})")
             remove_allow_entry(settings_path, f"Edit({old_pattern})")
 
-    # Add read/write/edit permissions for the new memory vault path
-    if memory_backend in ("obsidian", "brain"):
+    # Add permissions for the new memory path. Brain notes are written through the CLI, which
+    # validates them, so the brain gets Read only; a Write entry would let an agent hand-write
+    # a note that claims any scope or source.
+    if memory_backend == "obsidian":
         resolved_path = memory_dir_for_backend(memory_backend, memory_path)
         if resolved_path:
             path_pattern = str(resolved_path) + "/**"
             install_allow_entry(settings_path, f"Read({path_pattern})")
             install_allow_entry(settings_path, f"Write({path_pattern})")
             install_allow_entry(settings_path, f"Edit({path_pattern})")
+    elif memory_backend == "brain":
+        root = _brain_root_or_none(memory_path)
+        if root:
+            install_allow_entry(settings_path, f"Read({root}/**)")
+
+
+def _brain_root_or_none(memory_path: str):
+    from ..brain.settings import BrainPathError, configured_brain_path
+    try:
+        return configured_brain_path(memory_path)
+    except BrainPathError:
+        return None
+
+
+def brain_write_patterns(settings_path: Path, memory_path: str) -> list[str]:
+    root = _brain_root_or_none(memory_path)
+    return [f"{tool}({root}/**)" for tool in ("Write", "Edit")] if root else []
+
+
+def remove_brain_write_entries(settings_path: Path, memory_path: str) -> None:
+    """Drop the Write and Edit entries an earlier install added for the brain folder."""
+    from ..services.settings_writer import remove_allow_entry
+
+    for pattern in brain_write_patterns(settings_path, memory_path):
+        remove_allow_entry(settings_path, pattern)
 
 
 def filter_skills_by_backend(skills, memory_backend: str) -> list:

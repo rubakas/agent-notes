@@ -109,7 +109,7 @@ def _check_wip_components() -> None:
         print(f"  (AGENT_NOTES_ENABLE_WIP={','.join(sorted(override))})")
 
 
-def _check_session_hook(scope: str, issues: list) -> None:
+def _check_session_hook(scope: str, issues: list, fix_actions: list | None = None) -> None:
     """Check that the Claude Code SessionStart hook is registered in settings.json."""
     from ..services.settings_writer import has_hook
     from ..services.installer import _session_hook_paths
@@ -155,26 +155,52 @@ def _check_session_hook(scope: str, issues: list) -> None:
                 "memory-bridge SessionStart hook not found — run: agent-notes install to re-add",
             ))
     if state and state.memory.backend == "brain":
-        _check_brain(state, settings_path, issues)
+        _check_brain(state, settings_path, issues, fix_actions if fix_actions is not None else [])
 
 
-def _check_brain(state, settings_path, issues: list) -> None:
-    """Brain backend only: its hooks, its folder, and the health of its index."""
-    from ..config import memory_dir_for_backend
+def _check_brain(state, settings_path, issues: list, fix_actions: list) -> None:
+    """Brain backend only: its hooks, its permissions, its folder, and the health of its index."""
+    from ..brain.settings import BrainPathError, configured_brain_path
     from ..constants import Hooks
-    from ..services.settings_writer import has_hook
+    from ..memory.install import brain_write_patterns
+    from ..services.settings_writer import has_allow_entry, has_hook, hook_timeout
 
-    wanted = (("SessionStart", Hooks.BRAIN_SESSION_START), ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
-              ("SessionEnd", Hooks.BRAIN_SESSION_END))
+    wanted = (("SessionStart", Hooks.BRAIN_SESSION_START, Hooks.BRAIN_FAST_TIMEOUT),
+              ("UserPromptSubmit", Hooks.BRAIN_PROMPT, Hooks.BRAIN_FAST_TIMEOUT),
+              ("SessionEnd", Hooks.BRAIN_SESSION_END, Hooks.BRAIN_SESSION_END_TIMEOUT))
+    reinstall = FixAction("_TRIGGER_INSTALL", str(settings_path), "re-add the brain hooks and permissions")
     if settings_path.exists():
-        missing = [event for event, command in wanted if not has_hook(settings_path, event, command)]
+        missing = [event for event, command, _ in wanted if not has_hook(settings_path, event, command)]
         if missing:
             issues.append(Issue(
                 "missing_hook", str(settings_path),
                 f"brain hooks not found ({', '.join(missing)}) — run: agent-notes install to re-add",
             ))
+            fix_actions.append(reinstall)
+        else:
+            wrong = [event for event, command, seconds in wanted
+                     if hook_timeout(settings_path, event, command) != seconds]
+            if wrong:
+                issues.append(Issue(
+                    "missing_hook", str(settings_path),
+                    f"brain hooks have the wrong timeout ({', '.join(wrong)}) — run: agent-notes install",
+                ))
+                fix_actions.append(reinstall)
+        stale = [p for p in brain_write_patterns(settings_path, state.memory.path)
+                 if has_allow_entry(settings_path, p)]
+        if stale:
+            issues.append(Issue(
+                "missing_hook", str(settings_path),
+                f"permissions the brain no longer uses are still allowed ({', '.join(stale)}) — "
+                "run: agent-notes install to remove them",
+            ))
+            fix_actions.append(reinstall)
 
-    root = memory_dir_for_backend("brain", state.memory.path)
+    try:
+        root = configured_brain_path(state.memory.path)
+    except BrainPathError as exc:
+        issues.append(Issue("brain_path", state.memory.path or "state.json", str(exc)))
+        return
     if not root.is_dir():
         issues.append(Issue("missing_brain", str(root),
                             "brain folder not found — run: agent-notes config memory to recreate it"))
@@ -278,7 +304,7 @@ def diagnose(scope: str, fix: bool = False) -> bool:
     check_version_drift(scope, issues, fix_actions)
 
     # SessionStart hook check (Claude Code only)
-    _check_session_hook(scope, issues)
+    _check_session_hook(scope, issues, fix_actions)
 
     # Skill frontmatter advisory check (warn-only, non-fatal)
     check_skill_frontmatter(scope, issues, fix_actions)

@@ -65,4 +65,9 @@ def test_global_notes_reach_every_project(brain_env, make_repo, tmp_path):
     run(brain_env.env, brain_env.repo, "brain", "add", "Shared convention", "--scope", "global",
         "--body-file", "-", stdin="always write the changelog first")
     start, _ = hook_outputs(brain_env.env, repo_b, "changelog")
+    assert "Shared convention" not in start.stdout  # an agent's global note waits in Review/
+    held = next((brain_env.root / "Review").glob("*.md"))
+    held.rename(brain_env.root / "_global" / held.name)  # what a person does to approve it
+    run(brain_env.env, brain_env.repo, "brain", "reindex")
+    start, _ = hook_outputs(brain_env.env, repo_b, "changelog")
     assert "Shared convention" in start.stdout

@@ -78,7 +78,7 @@ def test_ties_break_newest_first(brain, idx):
 def test_scope_filters(brain, idx):
     add(brain, "mine", "needle", project="proj-a")
     add(brain, "theirs", "needle", project="proj-b")
-    add(brain, "shared", "needle", project="proj-b", scope="global")
+    add(brain, "shared", "needle", project="proj-b", scope="global", source="user")
     add(brain, "secret", "needle", project="proj-a", scope="private")
     add(brain, "other secret", "needle", project="proj-b", scope="private")
     build(brain, idx)

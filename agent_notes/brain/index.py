@@ -204,6 +204,9 @@ def scan(brain: Path) -> tuple[list[tuple[Path, notemod.Note]], list[tuple[Path,
             skipped.append((path, f"duplicate id: {note.id}"))
             continue
         seen.add(note.id)
+        if note.scope == "global" and path.parent.name != fs.GLOBAL_DIR:
+            skipped.append((path, f"a global note must sit in {fs.GLOBAL_DIR}/"))
+            continue
         notes.append((path, note))
     return notes, skipped
 
@@ -211,6 +214,15 @@ def scan(brain: Path) -> tuple[list[tuple[Path, notemod.Note]], list[tuple[Path,
 def reindex(brain: Path, index: Path | None = None) -> tuple[int, list[tuple[Path, str]]]:
     """Rebuild the index from files. Returns (indexed count, skipped files with reasons)."""
     index = index or index_path()
+    try:
+        return _reindex(brain, index)
+    except sqlite3.Error as exc:
+        raise _classify(exc) from exc
+    except OSError as exc:
+        raise IndexUnreadable(str(exc)) from exc
+
+
+def _reindex(brain: Path, index: Path) -> tuple[int, list[tuple[Path, str]]]:
     index.parent.mkdir(parents=True, exist_ok=True)
     index.parent.chmod(0o700)
     lock = _acquire_lock(index)

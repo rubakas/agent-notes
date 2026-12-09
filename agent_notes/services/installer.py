@@ -347,6 +347,11 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
         remove_allow_entry(settings_path, "Bash(cost-report)")
         # Read/Write/Edit entries for memory vault paths are intentionally kept —
         # the user may still want Claude to access their vault without agent-notes.
+        # The brain never needs Write or Edit, so an earlier install's two entries go.
+        _state = load_state()
+        if _state is not None and _state.memory.backend == "brain":
+            from ..memory.install import remove_brain_write_entries
+            remove_brain_write_entries(settings_path, _state.memory.path)
 
     if backend.supports("subagent_caps"):
         remove_env_entries(settings_path, {k: v for k, v in (env or {}).items()
