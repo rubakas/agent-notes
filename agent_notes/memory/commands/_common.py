@@ -21,7 +21,7 @@ def _load_memory_config():
         print(
             f"Error: memory backend {backend!r} has been removed.\n"
             "Run `agent-notes config memory` to switch to a supported backend "
-            "(local or obsidian).",
+            "(local, obsidian or brain).",
             file=sys.stderr,
         )
         sys.exit(1)

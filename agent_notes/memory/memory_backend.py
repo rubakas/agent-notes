@@ -74,7 +74,7 @@ def get_backend(name: str, override=None) -> MemoryBackend:
         raise ValueError(
             f"Memory backend {name!r} has been removed. "
             "Run `agent-notes config memory` to switch to a supported backend "
-            "(local or obsidian)."
+            "(local, obsidian or brain)."
         )
     try:
         backend = _REGISTRY[name]

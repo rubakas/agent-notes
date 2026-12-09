@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 
 - **Scout's budget is $0.50 per 1M input tokens (was $1.00)**, so Codex scout resolves to `gpt-6-luna`.
 
+- **The old `agent-notes memory` commands on the brain backend.** `memory export` and `memory import` are refused, `memory vault` and `memory index` print the brain's own output, and `memory reset` is refused. A brain note written by an agent with `scope: global` waits in `Review/` until a person moves it, `brain add --source user` is honoured only from a terminal, and the brain no longer gets `Write` and `Edit` permission entries (an earlier install's two entries are removed on the next install).
+
 ### Added
 
 - **Brain (preview): one memory folder for every project and session.** A third Memory choice in the install review and in `agent-notes config memory` keeps plain Markdown notes in a single folder (default `~/Obsidian/agent-notes-brain`), `<project>/` per project, `_global/` for notes you mark global and `Review/` for notes from outside sources. A rebuildable SQLite FTS5 index in `~/.cache/agent-notes/brain/` serves recall; it needs no new dependency. Claude Code gets three hooks: a recall block at session start, matching notes with each prompt (switch off with `prompt_recall: false` in `state.json`), and a digest written when a session ends, with no model call and with secret patterns redacted. The `agent-notes brain` command has `add`, `search`, `recall`, `reindex` and `status`, and `doctor` checks the brain's hooks, folder and index. The Obsidian backend is unchanged. `docs/BRAIN-DEMO.md` is the script for trying it, and `scripts/dev/brain-eval` scores recall against a keyword baseline.

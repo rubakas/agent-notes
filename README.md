@@ -608,7 +608,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ADD_CLI.md](docs/ADD_CLI
 
 ## Inspired by
 
-- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) — an earlier "wiki" memory backend implemented his compile-once, query-forever knowledge pattern with structured page types and ingest/query/lint operations. It has since been removed in favor of the Obsidian backend (`local` and `obsidian` are the only supported backends today)
+- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) — an earlier "wiki" memory backend implemented his compile-once, query-forever knowledge pattern with structured page types and ingest/query/lint operations. It has since been removed in favor of the Obsidian backend (`local`, `obsidian` and `brain` are the supported backends today)
 - [Matt Pocock's skills repo](https://github.com/mattpocock/skills) — Skill format (SKILL.md per directory), failure-mode table (misalignment, broken code, architectural degradation), and 16 engineering/productivity skills vendored from the upstream repo, reviewed for prompt-injection before import. Provenance, sync commit, and per-skill local modifications are tracked in [`THIRD_PARTY_SKILLS.yaml`](THIRD_PARTY_SKILLS.yaml).
 
 ## License

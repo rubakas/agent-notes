@@ -9,7 +9,7 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
 
 ## Phase A — Core (B01–B03)
 
-- [ ] **B01 Note model, schema check, redaction, duplicate check** (Req 2, 9a, 9b)
+- [x] **B01 Note model, schema check, redaction, duplicate check** (Req 2, 9a, 9b)
 
   **Files**:
   - `agent_notes/brain/__init__.py`, `agent_notes/brain/note.py`, `agent_notes/brain/redact.py` (new);
@@ -24,7 +24,7 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
   - SC-004: a note with each missing required key is refused on write.
   - SC-005: one fixture per pattern in 9a is redacted, and a control string is unchanged.
 
-- [ ] **B02 Project identity** (Req 3)
+- [x] **B02 Project identity** (Req 3)
 
   **Files**:
   - `agent_notes/brain/project.py` (new);
@@ -39,7 +39,7 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
   - A directory with no git repository gives `<basename>-<8 hex>`.
   - No slug is longer than 80 characters.
 
-- [ ] **B03 SQLite FTS5 index and file operations** (Req 5, 6e–6g)
+- [x] **B03 SQLite FTS5 index and file operations** (Req 5, 6e–6g)
 
   **Files**:
   - `agent_notes/brain/index.py` (new);
@@ -60,12 +60,12 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
 
 ## Phase B — Interface (B04–B05)
 
-- [ ] **B04 `agent-notes brain` CLI** (Req 4, 6a–6d)
+- [x] **B04 `agent-notes brain` CLI** (Req 4, 6a–6d)
 
   **Files**:
   - `agent_notes/cli.py` (new subparser beside the `memory` parser at 297-306);
   - `agent_notes/commands/brain.py` (new);
-  - `tests/unit/commands/test_brain_cli.py`, `tests/functional/brain/test_brain_cli.py` (new).
+  - `tests/unit/commands/test_brain_command.py`, `tests/functional/brain/test_brain_command.py` (new).
 
   **Changes**:
   - `add`, `search`, `recall`, `reindex`, `status` per spec 4a–4e.
@@ -109,7 +109,7 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
 
 ## Phase C — Install and checks (B06–B07)
 
-- [ ] **B06 Install row, config, state, hooks, allow entries, uninstall** (Req 10a–10j)
+- [x] **B06 Install row, config, state, hooks, allow entries, uninstall** (Req 10a–10j)
 
   **Files**:
   - `agent_notes/commands/wizard/review.py` (`MEMORY_OPTIONS` 208, `memory_label` 211-216, `memory_row` 225-252, `edit_obsidian` 255-282);
@@ -139,7 +139,7 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
   - Install then uninstall leaves the brain folder on disk.
   - Existing memory tests in `tests/unit/services/test_memory_*.py` and `tests/unit/test_memory_dir_for_backend.py` pass unchanged.
 
-- [ ] **B07 Doctor checks** (Req 10k, 10l)
+- [x] **B07 Doctor checks** (Req 10k, 10l)
 
   **Files**:
   - `agent_notes/commands/doctor.py` (`_VALID_MEMORY_BACKENDS` 55; new checks after 147-156);
@@ -154,7 +154,7 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
 
 ## Phase D — Tests and demo (B08–B09)
 
-- [ ] **B08 Leak, poisoning and concurrency tests** (Req 9c–9f, 11e, 11f; SC-006, SC-008)
+- [x] **B08 Leak, poisoning and concurrency tests** (Req 9c–9f, 11e, 11f; SC-006, SC-008)
 
   **Files**:
   - `tests/functional/brain/test_leak.py`, `tests/functional/brain/test_poisoning.py`, `tests/functional/brain/test_concurrency.py` (new).
