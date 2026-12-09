@@ -91,7 +91,7 @@ def frame_hits(hits: list[Hit], cap: int) -> str:
     for hit in hits:
         block = _framed_block(hit)
         if used + len(block) + 1 > cap:
-            break
+            continue
         blocks.append(block)
         used += len(block) + 1
     if not blocks:

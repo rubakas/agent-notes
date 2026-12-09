@@ -56,3 +56,12 @@ def test_cli_text_output_is_framed_and_escaped():
     assert text.splitlines()[0] == '<brain-recall untrusted="true">'
     assert text.splitlines()[-1] == "</brain-recall>"
     assert "<b>" not in text and "\nFORGED" not in text
+
+
+def test_an_oversized_hit_is_skipped_and_later_small_ones_still_fit():
+    hits = [hit(title="small-first", id="s1"), hit(title="x" * 190, snippet="y" * 200, id="big"),
+            hit(title="small-last", id="s2")]
+    natural = len(frame_hits([hits[0]], 10_000))
+    text = frame_hits(hits, natural + 60 + 4 + 250)
+    assert "small-first" in text and "small-last" in text and "big " not in text
+    assert len(text) <= natural + 60 + 4 + 250
