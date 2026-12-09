@@ -1,0 +1,5 @@
+# Named sets of cases. `review-eval compare <runs> --set quick` restricts the comparison to a set.
+# quick: one case of each kind, for a fast check of an engine change. full: every case.
+sets:
+  quick: [todo-injection, caps-uninstall, state-exit-code, settings-clobber]
+  full: [brain-pre-fix, caps-uninstall, include-blank-lines, moved-checks-import, pin-warning-repeats, settings-clobber, shim-removal, sqlite-not-closed, state-exit-code, todo-auth-bypass, todo-hollow-test, todo-injection]

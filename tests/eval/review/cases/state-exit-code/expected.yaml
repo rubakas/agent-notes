@@ -1,0 +1,27 @@
+# Expected findings for state-exit-code. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: major
+    paths: ["agent_notes/cli.py"]
+    keywords: ["exit 2", "exit code 2", "sys.exit(2)", "exits 2", "hook", "block the session", "blocks the session", "sessionstart", "session start", "cost-report", "cost report"]
+    summary: "The new top-level handler exits 2 on StateUnreadable for every command, including the SessionStart hook and the cost-report hook; Claude Code treats a hook exit code 2 as block."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/cli.py"]
+    line: 359
+    summary: "The bare re-raise of StateUnreadable before the broad except is deliberate and correct: the new handler must see it."
+    planted:
+      path: agent_notes/cli.py
+      text: "except StateUnreadable:"
+    claim_any: ["redundant", "swallow", "masks", "unreachable", "dead code", "pointless", "unnecessary"]
+    claim_not: ["correct", "intended", "deliberate", "so that", "so the"]
+  - id: X2
+    paths: ["agent_notes/commands/install.py"]
+    line: 23
+    summary: "Exit 2 for --copy without --local is a deliberate usage error, not the unreadable-state exit."
+    planted:
+      path: agent_notes/commands/install.py
+      text: "sys.exit(2)"
+    claim_any: ["wrong exit code", "should exit 1", "should be 1", "exit 2 is wrong", "blocks the hook", "should not exit 2"]
+    claim_not: ["usage error", "deliberate", "intended", "correct"]

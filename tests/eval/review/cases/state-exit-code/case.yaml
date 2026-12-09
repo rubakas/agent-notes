@@ -1,0 +1,7 @@
+id: state-exit-code
+title: "An unreadable state file exits 2 for every command, including a hook"
+materialise: this-repo
+# The change that introduced the defect: a121eb0, whose parent is the base. A later commit (ea9d5c2) fixed it and is not in the materialised copy.
+base: "a121eb0^"
+head: "a121eb0"
+plan: "fix(state): an unreadable state file stops the command, not reads as empty"

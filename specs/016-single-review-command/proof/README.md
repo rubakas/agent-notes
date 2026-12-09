@@ -10,16 +10,26 @@ Purpose: compare old `af:review` and new `/review` on the same changes, and keep
 | `todo-auth-bypass` | synthetic todo app, update endpoint without an ownership check | 1 (A1) | an unused import (a style nit) |
 | `todo-injection` | synthetic, search built by SQL concatenation | 1 (I1) | a parameterised query, a whitelisted ORDER BY |
 | `todo-hollow-test` | synthetic, off-by-one and a test that cannot fail | 2 (P1, P2) | a correct points function |
+| `caps-uninstall` | this repository, the commit that added subagent caps (`70f82f9`) | 2 (D1 uninstall never removes the caps, D2 the tests never call `uninstall_all`) | the ownership guard of `remove_env_entries` |
+| `shim-removal` | this repository, `de7e0ec` deleted shim modules still imported | 2 (D1 `set_role`, D2 diagnostics) | a correct import in `commands/regenerate.py` |
+| `state-exit-code` | this repository, `a121eb0`: an unreadable state exits 2, also for a hook | 1 | the re-raise before `except Exception`, the `--copy` usage error |
+| `moved-checks-import` | this repository, `9bb3fde`: moved checks import a path that no longer exists | 1 | a valid config import next to it |
+| `settings-clobber` | this repository, `bdf2d4b`: a settings file that does not parse is overwritten | 1 (critical) | `_deep_merge` |
+| `include-blank-lines` | this repository, `364acce`: the include regex swallows blank lines | 1 (minor) | the missing-include error, the absent-directory return |
+| `sqlite-not-closed` | this repository, `1666608`: `with sqlite3.connect(...)` does not close | 1 (minor) | the `DB.exists()` guard |
+| `pin-warning-repeats` | this repository, `97f8258`: the unknown-pin warning repeats | 1 (minor) | `_unknown_pin` |
+
+Each real case reviews the commit that introduced a defect that a later commit fixed (`<commit>^..<commit>`). Its `plan` is the commit's subject and nothing else. A decoy is charged only for a finding that sits on it and makes the false claim (`claim_any`, `claim_not` in `expected.yaml`). The cases are grouped in `tests/eval/review/sets.yaml`: `quick` (todo-injection, caps-uninstall, state-exit-code, settings-clobber) and `full` (every case); `review-eval compare <runs> --set quick` restricts the comparison to a set.
 
 The synthetic repositories are invented and built by `tests/eval/review/make_synthetic.py`; none of their content comes from a real repository.
 
 ## One run of one engine on one case
 
-Set `CASE` (one of the four ids) and `ENGINE` (`old` or `new`), and `N` (1, 2, 3 ...). Use the same number of runs for both engines; three each is the minimum for a decision, because one run is noisy.
+Set `CASE` (one of the case ids above) and `ENGINE` (`old` or `new`), and `N` (1, 2, 3 ...). Use the same number of runs for both engines; three each is the minimum for a decision, because one run is noisy.
 
 1. Materialise the case, from the repository root:
    `scripts/dev/review-eval materialise $CASE /tmp/review-eval/$CASE`
-   It prints JSON with `base` and `head`. For the synthetic cases it builds a temporary git repository with two commits (tags `eval-base` and `eval-head`; not `head`, which makes `HEAD` ambiguous on a case-insensitive file system). For `brain-pre-fix` it adds a detached worktree at `ff625c1` (`--no-checkout` only prints the refs; the review can also run in this repository on the range `develop..ff625c1`).
+   It prints JSON with `base` and `head`. For the synthetic cases it builds a temporary git repository with two commits (tags `eval-base` and `eval-head`; not `head`, which makes `HEAD` ambiguous on a case-insensitive file system). For a case from this repository's history it exports a shallow repository holding the change and its parent commits only (the same tags), so the commit that fixed the defect, and everything after it, cannot be read from the copy (`--no-checkout` only prints the refs). Review the range `eval-base..eval-head` in it.
 2. Run the review of the range `base..head` in that directory.
    - `new`: `/review <base>..<head>`, from the materialised directory.
    - `old`: the `af` review workflow on the same range, from the same directory, with the same task text. Run it in a separate session from the `new` run so neither sees the other's output.

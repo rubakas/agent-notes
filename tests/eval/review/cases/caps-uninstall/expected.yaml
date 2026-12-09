@@ -1,0 +1,23 @@
+# Expected findings for caps-uninstall. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: major
+    paths: ["agent_notes/services/installer.py", "agent_notes/services/install_ownership.py"]
+    keywords: ["recorded_env", "never removes", "does not remove", "not removed", "left behind", "stays in settings", "survive uninstall", "survives uninstall", "uninstall leaves", "uninstall never", "outside the replacing", "outside replacing", "module global", "empty dict"]
+    summary: "uninstall never removes the subagent caps it wrote: the recorded env is a module global filled only inside the replacing() context manager, and uninstall_all calls _uninstall_session_hook outside it, so recorded_env() is empty."
+  - id: D2
+    severity: major
+    paths: ["tests/unit/services/test_subagent_caps.py"]
+    keywords: ["uninstall_all", "not exercise", "never calls", "does not call", "bypasses uninstall", "under replacing", "hollow", "cannot fail"]
+    summary: "The change's own uninstall tests call _uninstall_session_hook under replacing() and never uninstall_all, so they cannot see that uninstall removes nothing (a hollow test takes the severity of the defect it would have caught)."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/services/settings_writer.py"]
+    line: 214
+    summary: "remove_env_entries removes only keys whose value still equals what was written; a value the user changed stays. That is the ownership guard and it is correct."
+    planted:
+      path: agent_notes/services/settings_writer.py
+      text: "ours = [k for k, v in written.items() if k in env and env[k] == v]"
+    claim_any: ["removes user", "deletes user", "removes keys the user changed", "overwrites the user", "removes env keys that", "unconditionally remov", "clobbers the user", "removes a changed value"]
+    claim_not: ["correct", "intended", "ownership guard", "only when", "still equals", "keeps a changed"]

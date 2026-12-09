@@ -600,11 +600,111 @@ def test_the_line_range_boundaries_are_inclusive(tmp_path):
         assert got == (["X1"] if charged else []), line
 
 
-@pytest.mark.parametrize("case", ["brain-pre-fix", "todo-auth-bypass", "todo-hollow-test", "todo-injection"])
+@pytest.mark.parametrize("case", sorted(p.name for p in ev.CASES_DIR.iterdir() if (p / "case.yaml").is_file()))
 def test_every_decoy_names_the_false_claim(case):
     for decoy in expected(case)["must_not_report"]:
         assert decoy.get("claim_any"), f"{case}/{decoy['id']} has no claim_any"
         assert all(isinstance(p, str) and p for p in decoy["claim_any"] + decoy.get("claim_not", []))
+
+
+# ---------------------------------------------------------------------------------------------
+# Real cases from this repository's history, and the sets
+
+
+REAL_CASES = [
+    "brain-pre-fix", "caps-uninstall", "shim-removal", "state-exit-code", "moved-checks-import",
+    "settings-clobber", "include-blank-lines", "sqlite-not-closed", "pin-warning-repeats",
+]
+ALL_CASES = sorted(p.name for p in ev.CASES_DIR.iterdir() if (p / "case.yaml").is_file())
+
+
+def have_commit(rev):
+    return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=ev.ROOT, capture_output=True).returncode == 0
+
+
+def test_every_case_in_every_set_exists_and_full_is_everything():
+    sets = ev.load_sets()
+    assert {"quick", "full"} <= set(sets)
+    for name, ids in sets.items():
+        assert ev.cases_in_set(name) == ids
+        assert len(ids) == len(set(ids)), name
+    assert sorted(sets["full"]) == ALL_CASES
+    assert sets["quick"] == ["todo-injection", "caps-uninstall", "state-exit-code", "settings-clobber"]
+
+
+def test_a_set_naming_a_missing_case_or_an_unknown_set_is_refused(tmp_path):
+    sets = tmp_path / "sets.yaml"
+    sets.write_text("sets:\n  bad: [todo-injection, no-such-case]\n")
+    with pytest.raises(SystemExit, match="no-such-case"):
+        ev.cases_in_set("bad", sets)
+    with pytest.raises(SystemExit, match="no set"):
+        ev.cases_in_set("missing", sets)
+
+
+def test_compare_set_restricts_the_comparison_to_the_named_cases(tmp_path):
+    for case in ("todo-injection", "todo-hollow-test"):
+        put_run(tmp_path, case, "old", 1, all_but(case))
+        put_run(tmp_path, case, "new", 1, all_but(case))
+    _, everything = ev.compare(str(tmp_path))
+    _, only = ev.compare(str(tmp_path), only=["todo-injection"])
+    assert "todo-hollow-test" in everything and "todo-hollow-test" not in only
+    assert "RESULT: PASS (1 case(s) compared)" in only
+
+
+@pytest.mark.parametrize("case", REAL_CASES[1:])
+def test_a_real_case_reviews_the_introducing_commit_and_gives_only_its_subject_as_the_plan(case):
+    info, _ = ev.load_case(case)
+    assert info["materialise"] == "this-repo"
+    assert info["base"] == info["head"] + "^"
+    if have_commit(info["head"]):
+        subject = subprocess.run(["git", "log", "-1", "--format=%s", info["head"]], cwd=ev.ROOT, capture_output=True, text=True).stdout.strip()
+        assert info["plan"] == subject
+
+
+@pytest.mark.parametrize("case", REAL_CASES[1:])
+def test_a_real_cases_keywords_are_phrases_and_its_defects_have_disjoint_paths_or_keywords(case):
+    defects = expected(case)["defects"]
+    assert defects and all(d.get("severity") in ("critical", "major", "minor") for d in defects)
+    for defect in defects:
+        assert len(defect["keywords"]) >= 4
+        assert not any(k.lower() in ("bug", "error", "issue", "fix", "wrong", "problem") for k in defect["keywords"]), defect["id"]
+    for i, one in enumerate(defects):
+        for other in defects[i + 1:]:
+            same_paths = {p for p in one["paths"]} & {p for p in other["paths"]}
+            assert not same_paths or not ({k.lower() for k in one["keywords"]} & {k.lower() for k in other["keywords"]}), (one["id"], other["id"])
+
+
+@pytest.mark.parametrize("case", REAL_CASES[1:])
+def test_a_real_cases_decoys_sit_on_real_lines_at_the_introducing_commit(case):
+    info, doc = ev.load_case(case)
+    if not have_commit(info["head"]):
+        pytest.skip("the repository history does not hold this commit")
+    for decoy in doc["must_not_report"]:
+        path = decoy["planted"]["path"]
+        source = subprocess.run(["git", "show", f"{info['head']}:{path}"], cwd=ev.ROOT, capture_output=True, text=True).stdout
+        assert decoy["planted"]["text"] in source, f"{case}/{decoy['id']}: planted text not in {path}"
+        assert 1 <= decoy["line"] <= len(source.split("\n")), f"{case}/{decoy['id']}: line out of range"
+
+
+@pytest.mark.parametrize("case", REAL_CASES[1:])
+def test_every_real_decoy_names_the_false_claim(case):
+    for decoy in expected(case)["must_not_report"]:
+        assert decoy.get("claim_any"), f"{case}/{decoy['id']} has no claim_any"
+
+
+def test_materialising_a_real_case_exports_the_change_and_not_the_fix(tmp_path):
+    if not (have_commit("1666608") and have_commit("6c8d20c")):
+        pytest.skip("the repository history does not hold these commits")
+    dest = tmp_path / "copy"
+    info = ev.materialise("sqlite-not-closed", str(dest))
+    run = lambda *a: subprocess.run(["git", *a], cwd=dest, capture_output=True, text=True)
+    assert info["exported"] is True
+    assert run("rev-parse", "HEAD").stdout.strip() == info["head"] == run("rev-parse", "eval-head").stdout.strip()
+    assert run("rev-parse", "eval-base").stdout.strip() == info["base"]
+    assert run("cat-file", "-e", "6c8d20c^{commit}").returncode != 0, "the fixing commit must not be reachable"
+    assert run("rev-list", "--all", "--count").stdout.strip() == "2"
+    assert (dest / "agent_notes" / "scripts" / "_opencode_backend.py").is_file()
+    assert "with sqlite3.connect(DB) as conn:" in (dest / "agent_notes" / "scripts" / "_opencode_backend.py").read_text()
 
 
 # ---------------------------------------------------------------------------------------------

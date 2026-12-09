@@ -1,0 +1,7 @@
+id: moved-checks-import
+title: "Doctor checks moved into a module that imports a module path that no longer exists"
+materialise: this-repo
+# The change that introduced the defect: 9bb3fde, whose parent is the base. A later commit (df38be8) fixed it and is not in the materialised copy.
+base: "9bb3fde^"
+head: "9bb3fde"
+plan: "#19 refactor(models): remove dead tiers, model pricing and strip_memory_section"

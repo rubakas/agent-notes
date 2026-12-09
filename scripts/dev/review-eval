@@ -3,7 +3,7 @@
 
     review-eval materialise <case> <dir> [--no-checkout]
     review-eval score <case> <findings.json> [--report <report.md>] [--merged <report.json>]
-    review-eval compare <results-dir> [--cases-dir <dir>]
+    review-eval compare <results-dir> [--set <name>] [--cases-dir <dir>]
 
 Cases live in tests/eval/review/cases/<case>/ (case.yaml, expected.yaml). The runbook is
 specs/016-single-review-command/proof/README.md. This script never runs a review.
@@ -69,6 +69,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES_DIR = ROOT / "tests" / "eval" / "review" / "cases"
+SETS_FILE = ROOT / "tests" / "eval" / "review" / "sets.yaml"
 REAL_VERDICTS = {"CONFIRMED", "PARTIAL"}
 SEVERITY_RANK = {"blocking": 0, "critical": 0, "major": 1, "minor": 2, "nit": 3}
 VERDICTS = ("DO NOT MERGE", "FIX THEN MERGE", "MERGE", "READINESS NOT ESTABLISHED")
@@ -88,6 +89,23 @@ def load_case(case_id, cases_dir=CASES_DIR):
     expected.setdefault("defects", [])
     expected.setdefault("must_not_report", [])
     return case, expected
+
+
+def load_sets(path=SETS_FILE):
+    """{set name: [case ids]} from sets.yaml."""
+    data = yaml.safe_load(Path(path).read_text()) or {}
+    return {name: list(ids) for name, ids in (data.get("sets") or {}).items()}
+
+
+def cases_in_set(name, sets_path=SETS_FILE, cases_dir=CASES_DIR):
+    """The case ids of a named set; refuses an unknown set or a case that does not exist."""
+    sets = load_sets(sets_path)
+    if name not in sets:
+        raise SystemExit(f"review-eval: no set {name!r} in {sets_path} (have: {', '.join(sets)})")
+    for case_id in sets[name]:
+        if not (Path(cases_dir) / case_id / "case.yaml").is_file():
+            raise SystemExit(f"review-eval: set {name!r} names {case_id!r}, which is not a case under {cases_dir}")
+    return sets[name]
 
 
 def _git(*args, cwd=ROOT):
@@ -125,9 +143,24 @@ def materialise(case_id, dest, cases_dir=CASES_DIR, checkout=True):
         "head": head,
     }
     if checkout and not Path(dest).exists():
-        _git("worktree", "add", "--detach", str(dest), head)
-        result["worktree"] = True
+        _export(dest, base, head)
+        result["exported"] = True
     return result
+
+
+def _export(dest, base, head):
+    """A shallow repository holding the change and its parent commits, and nothing later.
+
+    Only the ancestors of `head` are fetched, to a depth that reaches `base`, so the commit that
+    fixes the defect is not in the copy; the tags `eval-base` and `eval-head` name the range.
+    """
+    depth = int(_git("rev-list", "--count", f"{base}..{head}")) + 1
+    Path(dest).mkdir(parents=True)
+    _git("init", "-q", cwd=dest)
+    _git("fetch", "-q", "--no-tags", f"--depth={depth}", f"file://{ROOT}", head, cwd=dest)
+    _git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=dest)
+    _git("tag", "eval-base", base, cwd=dest)
+    _git("tag", "eval-head", head, cwd=dest)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -526,8 +559,10 @@ def _engine_lines(case_id, label, s):
     return lines
 
 
-def compare(results_dir, cases_dir=CASES_DIR):
-    """Return (passed, text). See the gate rules printed at the top of the text."""
+def compare(results_dir, cases_dir=CASES_DIR, only=None):
+    """Return (passed, text). See the gate rules printed at the top of the text.
+
+    `only` restricts it to a list of case ids."""
     lines = [
         "Review quality gate: old (af:review) against new (/review)",
         f"Noise rule: {NOISE_RULE}",
@@ -539,7 +574,10 @@ def compare(results_dir, cases_dir=CASES_DIR):
         f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
     ]
     failures, compared = [], 0
-    for case_id, engines in _runs(results_dir).items():
+    all_runs = _runs(results_dir)
+    if only is not None:
+        all_runs = {c: e for c, e in all_runs.items() if c in only}
+    for case_id, engines in all_runs.items():
         stats = {e: _engine_stats(case_id, engines[e], cases_dir) for e in engines}
         for engine in ("old", "new"):
             if engine not in stats:
@@ -606,6 +644,7 @@ def main(argv=None):
     p.add_argument("--merged", help="the engine's merged findings (report.json), scored the same way")
     p = sub.add_parser("compare", help="compare old and new over a results directory")
     p.add_argument("results")
+    p.add_argument("--set", dest="case_set", help="only the cases of this set (tests/eval/review/sets.yaml)")
     for q in sub.choices.values():
         q.add_argument("--cases-dir", default=str(CASES_DIR))
     args = parser.parse_args(argv)
@@ -616,7 +655,8 @@ def main(argv=None):
     if args.command == "score":
         print(json.dumps(score(args.case, args.findings, args.report, args.cases_dir, args.merged), indent=2))
         return 0
-    passed, text = compare(args.results, args.cases_dir)
+    only = cases_in_set(args.case_set, cases_dir=args.cases_dir) if args.case_set else None
+    passed, text = compare(args.results, args.cases_dir, only)
     print(text)
     return 0 if passed else 1
 

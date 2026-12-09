@@ -1,0 +1,7 @@
+id: pin-warning-repeats
+title: "feat(resolver): warn when a pinned model is not in the catalog"
+materialise: this-repo
+# The change that introduced the defect: 97f8258, whose parent is the base. A later commit (537545b) fixed it and is not in the materialised copy.
+base: "97f8258^"
+head: "97f8258"
+plan: "feat(resolver): warn when a pinned model is not in the catalog"

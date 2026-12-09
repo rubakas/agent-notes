@@ -1,0 +1,7 @@
+id: include-blank-lines
+title: "feat(rendering): add expand_includes for shared-content inlining"
+materialise: this-repo
+# The change that introduced the defect: 364acce, whose parent is the base. A later commit (3744854) fixed it and is not in the materialised copy.
+base: "364acce^"
+head: "364acce"
+plan: "feat(rendering): add expand_includes for shared-content inlining"
