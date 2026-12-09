@@ -319,3 +319,25 @@ def test_a_rebuild_that_lost_its_lock_aborts_and_leaves_the_new_owners_lock(brai
 def test_a_finished_rebuild_removes_its_own_lock(brain, idx):
     index.reindex(brain, idx)
     assert not (idx.parent / (idx.name + ".lock")).exists()
+
+
+def test_a_stale_lock_does_not_stop_write_through(brain, idx, monkeypatch):
+    import os
+    monkeypatch.setattr(index, "BUSY_TIMEOUT_MS", 100)
+    add(brain, "seed", "body")
+    index.reindex(brain, idx)
+    lock = idx.parent / (idx.name + ".lock")
+    lock.write_text("dead-rebuild")
+    os.utime(lock, (0, 0))
+    note = add(brain, "later", "needle later")
+    index.upsert(note, next(brain.rglob("*later*.md")), idx)
+    assert [h.title for h in index.search(index.connect(idx), "needle", "proj-a")] == ["later"]
+
+
+def test_a_fresh_lock_still_makes_write_through_wait_and_report_busy(brain, idx, monkeypatch):
+    monkeypatch.setattr(index, "BUSY_TIMEOUT_MS", 100)
+    index.reindex(brain, idx)
+    (idx.parent / (idx.name + ".lock")).write_text("live-rebuild")
+    note = add(brain, "later", "needle later")
+    with pytest.raises(index.IndexBusy):
+        index.upsert(note, next(brain.rglob("*later*.md")), idx)

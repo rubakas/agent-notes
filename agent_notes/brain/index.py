@@ -112,6 +112,14 @@ def _lock_path(index: Path) -> Path:
     return index.with_name(index.name + ".lock")
 
 
+def _lock_is_stale(lock: Path) -> bool:
+    """A lock nobody has touched for STALE_LOCK_SECONDS belongs to a rebuild that died."""
+    try:
+        return time.time() - lock.stat().st_mtime > STALE_LOCK_SECONDS
+    except OSError:
+        return False
+
+
 def _owns(lock: Path, token: str) -> bool:
     try:
         return lock.read_text() == token
@@ -141,7 +149,7 @@ def _acquire_lock(index: Path) -> tuple[Path, str]:
             return lock, token
         except FileExistsError:
             try:
-                if time.time() - lock.stat().st_mtime > STALE_LOCK_SECONDS:
+                if _lock_is_stale(lock):
                     lock.unlink(missing_ok=True)
                     continue
             except OSError:
@@ -154,7 +162,7 @@ def _acquire_lock(index: Path) -> tuple[Path, str]:
 def _wait_unlocked(index: Path) -> None:
     lock = _lock_path(index)
     deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
-    while lock.exists():
+    while lock.exists() and not _lock_is_stale(lock):
         if time.monotonic() >= deadline:
             raise IndexBusy(f"a rebuild holds {lock}")
         time.sleep(0.02)
