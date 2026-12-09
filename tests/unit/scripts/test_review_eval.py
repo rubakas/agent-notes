@@ -476,6 +476,79 @@ def test_compare_prints_the_cost_the_lead_recorded(tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------
+# Tracing merged findings through their sources
+
+
+def merged_with_sources(defects, sources, severity="major", reword=False, skip=()):
+    items = []
+    for n, d in enumerate(defects):
+        if d["id"] in skip:
+            continue
+        items.append(
+            {
+                "title": "Something else entirely" if reword else f"Problem {d['id']}",
+                "severity": severity,
+                "scope": "introduced",
+                "where": {"file": "agent_notes/elsewhere.py" if reword else d["paths"][0], "line": 5},
+                "what": "Reworded so that no keyword survives" if reword else f"A problem about {d['keywords'][0]} here",
+                "evidenceKind": "read",
+                "sources": sources[n],
+            }
+        )
+    return {"findings": items, "questions": [], "nits": [], "dropped": {"raised": 0, "refuted": 0, "answered": 0}}
+
+
+def test_a_reworded_and_relocated_merged_finding_that_lists_its_source_is_not_lost(tmp_path):
+    case = "todo-hollow-test"
+    defects = expected(case)["defects"]
+    path = write(tmp_path, [finding_for(d) for d in defects])
+    merged = tmp_path / "merged.json"
+    merged.write_text(json.dumps(merged_with_sources(defects, [[0], [1]], reword=True)))
+    result = ev.score(case, path, merged=str(merged))
+    assert result["lost_in_merge"] == []
+    assert result["merged"]["found"] == ["P1", "P2"]
+    assert result["merged"]["reworded"] == ["P1", "P2"]
+
+
+def test_a_defect_whose_entries_no_merged_finding_lists_is_lost(tmp_path):
+    case = "todo-hollow-test"
+    defects = expected(case)["defects"]
+    path = write(tmp_path, [finding_for(d) for d in defects])
+    merged = tmp_path / "merged.json"
+    merged.write_text(json.dumps(merged_with_sources(defects, [[0], [1]], skip={"P2"})))
+    result = ev.score(case, path, merged=str(merged))
+    assert result["lost_in_merge"] == ["P2"]
+    assert result["merged"]["reworded"] == []
+
+
+def test_a_merged_finding_listing_any_matching_entry_keeps_the_defect(tmp_path):
+    case = "todo-hollow-test"
+    p1 = expected(case)["defects"][0]
+    path = write(tmp_path, [finding_for(p1, line=10), finding_for(p1, line=20, claim="A second take on " + p1["keywords"][0])])
+    merged = tmp_path / "merged.json"
+    merged.write_text(json.dumps(merged_with_sources([p1], [[1, 7]])))
+    assert ev.score(case, path, merged=str(merged))["lost_in_merge"] == []
+
+
+def test_merged_severity_is_that_of_the_carrying_finding_and_gates_under_ranking(tmp_path):
+    case = "todo-auth-bypass"
+    a1 = expected(case)["defects"][0]
+    merged_doc = merged_with_sources([a1], [[0]], severity="minor")
+    for engine in ("old", "new"):
+        put_run(tmp_path, case, engine, 1, [finding_for(a1, severity="blocking")])
+    put_merged(tmp_path, case, "new", 1, merged_doc)
+    passed, text = ev.compare(str(tmp_path))
+    assert not passed
+    assert "A1 verify critical, merged minor" in text
+    assert "A1 reaches the merged report only as minor" in text
+    merged_doc["findings"][0]["severity"] = "major"
+    put_merged(tmp_path, case, "new", 1, merged_doc)
+    passed, text = ev.compare(str(tmp_path))
+    assert passed, text
+    assert "merged under-ranked: none" in text
+
+
+# ---------------------------------------------------------------------------------------------
 # The recorded baseline
 
 

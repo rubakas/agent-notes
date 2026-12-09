@@ -43,7 +43,8 @@ PASS means, on every case that has runs of both engines:
 - the new engine's union recall is at least the old one's;
 - the new engine's worst run reports no more decoys than the old one's;
 - no defect is found by the new engine's union only two or more levels below its expected severity (a critical defect reported as minor or nit, a major one as nit) when the old engine's union found it at the expected level or one below (S3);
-- no defect found in `findings.json` is missing from the merged findings (`report.json`, when the run has one): `lost_in_merge` (S5). A case with runs of only one engine is listed but not compared; with no compared case the result is FAIL.
+- no defect found in `findings.json` has lost its source entries in the merged report (`report.json`, when the run has one): `lost_in_merge`, decided by the `sources` indices of the merged findings, nits and questions, not by their wording (an item without `sources` is matched by text and location);
+- no defect reaches the merged report only two or more levels below expected severity when the old engine found it at expected level or one below (the merged severity is that of the merged finding that carries the defect's source). A case with runs of only one engine is listed but not compared; with no compared case the result is FAIL.
 
 Noise rule: a difference of one finding in one run is within noise. The gate does not hide it: a one-defect shortfall still reads FAIL, with a note, and the lead re-runs that case before deciding. Never accept a drop on one run.
 
@@ -56,7 +57,7 @@ Noise rule: a difference of one finding in one run is within noise. The gate doe
 - `ranked_ok` and `under_ranked`: a defect found two or more levels below its expected severity is under-ranked.
 - `near_misses`: for every missed defect, the real findings located on one of its paths that matched no defect (title and the first 160 characters of the claim). Read them: a miss may be a keyword mismatch. Where a finding plainly is the defect, extend the defect's keywords in `expected.yaml` (and keep every defect's matches disjoint on the saved runs; a test checks it).
 - `stable` and the defect-by-run matrix in `compare`: which defects were found in every run. Not gated; it is the number later changes are meant to raise.
-- `lost_in_merge`: a defect found in `findings.json` but not in the merged findings of the same run.
+- `lost_in_merge`: a defect found in `findings.json` none of whose matching entries is listed in the `sources` of a merged finding, nit or question of the same run. `reworded` (information only): defects kept by source whose merged title and what no longer match its keywords.
 - `unmatched_findings`: real findings that match neither; they are not penalised, but read their titles, since a good unlisted finding is a reason to extend `expected.yaml` after review.
 - `verdict`: from the report when given, otherwise derived.
 

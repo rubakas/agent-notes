@@ -37,8 +37,11 @@ Audit. `near_misses` lists, for every missed defect, the real findings located o
 matched no defect, so a miss caused by a keyword mismatch can be told from a real miss.
 
 Merged data. `--merged report.json` (or a report.json beside findings.json in `compare`) scores the
-engine's merged findings the same way (file from where.file, text from title + what). A defect found in
-findings.json but absent from the merged data is `lost_in_merge` and fails the gate.
+engine's merged findings. A merged finding is traced to findings.json by its `sources` indices (an item
+without `sources` falls back to a text and location match). A defect none of whose entries is listed in
+any merged finding, nit or question is `lost_in_merge` and fails the gate. `reworded` lists defects kept by
+source whose merged title + what no longer match its keywords (information only). The merged severity of a
+defect is the highest severity of the merged findings that carry it; the under-ranked rule applies to it too.
 
 Gate (compare). FAIL when, on a case, the new engine's union recall is below the old one's, it reports
 more decoys, it finds a defect only two or more levels below expected severity that the old engine found
@@ -238,17 +241,18 @@ def merged_findings(path):
                 "severity": item.get("severity"),
                 "evidenceKind": item.get("evidenceKind"),
                 "verdict": "CONFIRMED",
+                "sources": item.get("sources"),
             }
         )
     for item in data.get("nits", []):
         where = item.get("where") or {}
         out.append(
-            {"file": where.get("file"), "line": where.get("line"), "title": item.get("problem", ""), "claim": item.get("problem", ""), "severity": "nit", "verdict": "CONFIRMED"}
+            {"file": where.get("file"), "line": where.get("line"), "title": item.get("problem", ""), "claim": item.get("problem", ""), "severity": "nit", "verdict": "CONFIRMED", "sources": item.get("sources")}
         )
     for item in data.get("questions", []):
         where = item.get("where") or {}
         out.append(
-            {"file": where.get("file") or "", "line": where.get("line"), "title": item.get("question", ""), "claim": item.get("context", ""), "severity": "minor", "verdict": "CONFIRMED"}
+            {"file": where.get("file") or "", "line": where.get("line"), "title": item.get("question", ""), "claim": item.get("context", ""), "severity": "minor", "verdict": "CONFIRMED", "sources": item.get("sources")}
         )
     return out
 
@@ -257,13 +261,15 @@ def _core(expected, findings):
     """Match the findings to the expected defects, decoys and nits."""
     real = [f for f in findings if is_real(f)]
     decoy_hits = {i for i, f in enumerate(real) if any(on_decoy(f, d) for d in expected["must_not_report"])}
-    found, run_ids, read_ids, severity = [], [], [], {}
+    raw = [i for i, f in enumerate(findings) if is_real(f)]
+    found, run_ids, read_ids, severity, hit_raw = [], [], [], {}, {}
     matched = set()
     for defect in expected["defects"]:
         hits = [i for i, f in enumerate(real) if i not in decoy_hits and matches(f, defect)]
         if not hits:
             continue
         found.append(defect["id"])
+        hit_raw[defect["id"]] = {raw[i] for i in hits}
         matched.update(hits)
         (run_ids if any(has_run_evidence(real[i]) for i in hits) else read_ids).append(defect["id"])
         severity[defect["id"]] = _level(min((real[i].get("severity") for i in hits), key=_rank))
@@ -275,7 +281,7 @@ def _core(expected, findings):
         if hits:
             nits.append(nit["id"])
             matched.update(hits)
-    return {"real": real, "found": found, "run": run_ids, "read": read_ids, "severity": severity, "decoys": decoys, "nits": nits, "matched": matched}
+    return {"real": real, "found": found, "run": run_ids, "read": read_ids, "severity": severity, "decoys": decoys, "nits": nits, "matched": matched, "hit_raw": hit_raw}
 
 
 def _ranking(expected, severity):
@@ -285,6 +291,27 @@ def _ranking(expected, severity):
     for defect_id, got in severity.items():
         (under if _rank(got) - _rank(want[defect_id]) >= 2 else ok).append(defect_id)
     return ok, under
+
+
+def _merge_view(expected, core, items):
+    """Trace each defect found in verify.json to the merged items (by `sources`).
+
+    An item without `sources` is matched by text and location instead. A defect is kept when any item
+    carries one of its entries (or, for a sourceless item, matches it); `severity` is the highest severity
+    of the items that carry it, `reworded` lists kept defects whose carrying items no longer match its keywords.
+    """
+    kept, severity, reworded = [], {}, []
+    for defect in expected["defects"]:
+        did = defect["id"]
+        hits = core["hit_raw"].get(did, set())
+        carriers = [it for it in items if (it.get("sources") is not None and hits & set(it["sources"])) or (it.get("sources") is None and matches(it, defect))]
+        if not carriers:
+            continue
+        kept.append(did)
+        severity[did] = _level(min((it.get("severity") for it in carriers), key=_rank))
+        if hits and not any(matches(it, defect) for it in carriers):
+            reworded.append(did)
+    return {"found": kept, "severity": severity, "reworded": reworded}
 
 
 def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None):
@@ -340,11 +367,15 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None)
         },
     }
     if merged:
-        m = _core(expected, merged_findings(merged))
+        m = _merge_view(expected, core, merged_findings(merged))
+        m_ok, m_under = _ranking(expected, m["severity"])
         result["merged"] = {
             "found": m["found"],
             "missed": [i for i in ids if i not in m["found"]],
             "severity_of_found": m["severity"],
+            "ranked_ok": m_ok,
+            "under_ranked": m_under,
+            "reworded": m["reworded"],
         }
         result["lost_in_merge"] = [i for i in found if i not in m["found"]]
     return result
@@ -399,6 +430,13 @@ def _engine_stats(case_id, runs, cases_dir):
     best = {i: min(v, key=_rank) for i, v in by_defect.items()}
     ranked_ok, under = _ranking(expected_doc, best)
     merged_scores = [s for s in scores if "merged" in s]
+    merged_by_defect = {}
+    for s in merged_scores:
+        for i, v in s["merged"]["severity_of_found"].items():
+            merged_by_defect.setdefault(i, []).append(v)
+    merged_best = {i: min(v, key=_rank) for i, v in merged_by_defect.items()}
+    _, merged_under = _ranking(expected_doc, merged_best)
+    merged_differs = {i: (best[i], merged_best[i]) for i in merged_best if i in best and best[i] != merged_best[i]}
     return {
         "runs": len(scores),
         "ids": ids,
@@ -416,6 +454,10 @@ def _engine_stats(case_id, runs, cases_dir):
         "ranked_ok": ranked_ok,
         "under_ranked": under,
         "merged_runs": len(merged_scores),
+        "merged_reworded": sorted({i for s in merged_scores for i in s["merged"]["reworded"]}),
+        "merged_best_severity": merged_best,
+        "merged_under_ranked": merged_under,
+        "merged_severity_differs": merged_differs,
         "merged_union": sorted({i for s in merged_scores for i in s["merged"]["found"]}),
         "lost_in_merge": sorted({i for s in merged_scores for i in s["lost_in_merge"]}),
         "usage": _usage(runs),
@@ -460,7 +502,7 @@ def compare(results_dir, cases_dir=CASES_DIR):
         f"Noise rule: {NOISE_RULE}",
         "Gate: FAIL when the new engine's union recall is below the old one's on a case, when it reports more decoys,",
         "  when it finds a defect only two or more levels below its expected severity that the old engine found at expected",
-        "  level or one below, or when a defect found in verify.json is lost in the merged findings (report.json).",
+        "  level or one below, when a defect reaches the merged report only two or more levels below expected, or when a defect found in verify.json is lost in the merged findings (report.json).",
         "Decoys and dups: the worst run of each engine. Recall, proved and severity: over its runs. Stability is shown, not gated.",
         "",
         f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
@@ -475,12 +517,16 @@ def compare(results_dir, cases_dir=CASES_DIR):
             lines.extend(_engine_lines(case_id, engine, stats[engine]))
             s = stats[engine]
             if engine == "new" and s["merged_runs"]:
+                pad = " " * 26
                 lines.append(
                     f"{case_id:<20}{'new (merged)':<12}{s['merged_runs']:>2}  union {len(s['merged_union'])}/{s['expected']}; "
                     f"lost_in_merge: {', '.join(s['lost_in_merge']) or 'none'}"
                 )
+                lines.append(f"{pad}reworded (kept by source, keywords gone): {', '.join(s['merged_reworded']) or 'none'}")
+                differs = ", ".join(f"{i} verify {a}, merged {b}" for i, (a, b) in s["merged_severity_differs"].items())
+                lines.append(f"{pad}merged severity differs from verify: {differs or 'none'}; merged under-ranked: {', '.join(s['merged_under_ranked']) or 'none'}")
         if "new" in stats and stats["new"]["lost_in_merge"]:
-            failures.append(f"{case_id}: lost_in_merge {', '.join(stats['new']['lost_in_merge'])}: found in verify.json, absent from the merged findings")
+            failures.append(f"{case_id}: lost_in_merge {', '.join(stats['new']['lost_in_merge'])}: found in verify.json, no merged finding lists its source entries")
         if "old" in stats and "new" in stats:
             compared += 1
             old, new = stats["old"], stats["new"]
@@ -492,6 +538,11 @@ def compare(results_dir, cases_dir=CASES_DIR):
                 failures.append(f"{case_id}: new recall {len(new['union'])}/{new['expected']} below old {len(old['union'])}/{old['expected']}, lost {', '.join(lost)}{note}")
             if new["decoys_max"] > old["decoys_max"]:
                 failures.append(f"{case_id}: new reports {new['decoys_max']} decoy(s), old {old['decoys_max']}")
+            for defect_id in new["merged_under_ranked"]:
+                if defect_id in old["ranked_ok"]:
+                    failures.append(
+                        f"{case_id}: {defect_id} reaches the merged report only as {new['merged_best_severity'][defect_id]}, but old found it as {old['best_severity'][defect_id]}"
+                    )
             for defect_id in new["under_ranked"]:
                 if defect_id in old["ranked_ok"]:
                     failures.append(
