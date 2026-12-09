@@ -486,6 +486,7 @@ Owner rule: review quality may go up, never down; deeper findings and more prove
 - Any GitHub write (decision 6).
 - Editing `specs/`, `CHANGELOG.md` history, or `docs/PLAN-1.2.0.md`.
 - Spec 015, which another writer is creating.
+- The work listed as T15 to T19 in `tasks.md` (evidence levels and the prove step, an adaptive security auditor, depth tiers and budgets, repository signals, a case above 3,000 source lines): each is its own ticket after T10, with the result the gate should show.
 
 ## Tickets
 

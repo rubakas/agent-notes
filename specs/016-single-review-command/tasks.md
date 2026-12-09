@@ -100,6 +100,20 @@ Changes made after the quality gate runs, each in its own commit on the branch; 
 - What each step reads: a pointer per step names the sections of the material it needs (16n).
 - Optional defects (hardening points), alternate files for a defect, a decoy severity floor and a per-run `adjudication.yaml` in the scorer; state-exit-code D1 is optional (16o).
 
+## Status after the gate rounds (rounds A to D, `proof/README.md`)
+
+Done: T01 to T09 and T14, and the follow-ups above (confinement, one verify per defect, external callers, parts thresholds, optional defects and adjudication in the scorer, per-step reads). The new engine's runs of rounds B to D have 0 reads outside the repository; the recorded results are in `proof/runs/round-*`.
+
+Not done, in the order the owner works through them:
+
+- [ ] **T10 Verification before removal.** Open ticket above. The gate should show: branch, range, PR and loop modes each print their verdict line on a fixture, and the Q1 precedence result and the run cost are written in the ticket note.
+- [ ] **T11 to T13** (removal of the old entries, docs and changelog, owner migration). Open tickets above. They start after T10; the gate should show `compare` PASS on the quick set against the old engine's runs before T11.
+- [ ] **T15 Evidence levels and the prove step.** The verifier sets `evidenceKind: run` only when it executed something; no recorded run has any (`proved` is 0 in every round). The gate should show: on the cases with a reproducible defect, `proved` above 0 with the command and its result named, and the union recall not lower.
+- [ ] **T16 Adaptive security auditor** (the Cloudflare skill's approach). The security step today reads one prompt for every change. The gate should show: a security-relevant case (todo-auth-bypass, todo-injection) found at expected severity at equal or lower tokens than the current step, and no decoy charged on the case with none.
+- [ ] **T17 Depth tiers and budgets.** The cost of one review ranges from about 330k tokens (one small defect) to about 1.1M (the brain change, whole). The gate should show: a small change costs less than today's median for its case, a large one does not lose a defect it finds today, and `compare --against` passes the cost rule.
+- [ ] **T18 Repository signals** (history, ownership and recent fixes fed to the finders). The gate should show: a case that has a history signal (a file with a later fix) finds its defect in more runs than today (stable defects up) with no new decoy.
+- [ ] **T19 A case above 3,000 changed source lines.** The part thresholds (16j) are provisional until one exists. The gate should show: the split and the unsplit review of that case, with tokens, seconds and defects found, and the thresholds kept or moved on that evidence.
+
 ## Dependencies
 
 | Ticket | Depends on |
@@ -118,6 +132,11 @@ Changes made after the quality gate runs, each in its own commit on the branch; 
 | T12 | T11 |
 | T13 | T12 |
 | T14 | T09 (the comparison gates T11 once the lead has run the reviews) |
+| T15 | T10 |
+| T16 | T10 |
+| T17 | T10, T15 |
+| T18 | T10 |
+| T19 | T10 |
 
 **Order:**
 1. Owner answers Q1 and Q2. T01, then T02.
