@@ -1,0 +1,298 @@
+{
+ "codeReviewFindings": [
+  {
+   "claim": "Correctness 1: streak_bonus compares with a strict `streak > BONUS_STREAK` (7), so a streak of exactly 7 earns 0, while its own docstring says a streak of 7 days or more earns the weekly bonus. The only test that uses 7 is mocked, so the boundary is never exercised for real.",
+   "file": "todoapp/points.py",
+   "line": "16-17",
+   "quote": "    \"\"\"A streak of 7 days or more earns the weekly bonus.\"\"\"\n    if streak > BONUS_STREAK:",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/points.py",
+     "line": 17,
+     "remedySafe": true,
+     "remedyNote": "BONUS_STREAK = 7 (points.py:5) is read only here. Either `>=` at :17 or rewording the docstring at :16 is a one-line edit. streak arrives as an INTEGER NOT NULL (db.py:15), so the comparison cannot meet None either way."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands after weighing both directions. Against major: no route in app.py can produce a nonzero streak today, because create_todo (handlers.py:42) calls add_todo without streak (default 0, db.py:43), so no user gets a wrong award now. For major: this comparison is the only new rule the change adds, its own docstring contradicts it at the boundary, and the suite certifies the wrong value there (test_points.py:17 asserts 5 for 7 under a mock, while the real function returns 0). The rule will therefore ship wrong with green tests as soon as streak is populated.",
+   "probes": {
+    "guard": "None. test_no_bonus_for_a_short_streak (test_points.py:21-22) uses 2. test_streak_bonus_is_awarded (test_points.py:15-18) patches streak_bonus, so the real comparison never runs. test_complete_awards_points (test_handlers.py:30-34) uses the default streak of 0. A grep for `streak` across the workspace, excluding .af-review, found no other comparison or constraint.",
+    "reachability": "POST /todos/<id>/complete (app.py:8) calls complete_todo (handlers.py:46-56), which calls award(conn, todo) at :55, which calls streak_bonus(todo[\"streak\"]) at points.py:23. Through the API the value is clamped to 0, because create_todo (handlers.py:42) never passes streak. A streak of 7 is reachable only through a direct add_todo(..., streak=7) call (db.py:43) or rows written outside this repo. The search for other writers came back empty: unverified.",
+    "remedy": "Change points.py:17 to `streak >= BONUS_STREAK`, or reword the docstring at :16 to say more than 7 days. Which one is right is the owner's call. Neither edit would be caught by the current suite (the 7-day test is mocked and the 2-day test is below both thresholds), so either remedy also needs a real test at 7 and 8.",
+    "callers": "streak_bonus has a production caller: award at points.py:23, called by handlers.complete_todo at handlers.py:55 and routed at app.py:8. BONUS_STREAK is read only at points.py:17.",
+    "scope": "introduced. diff.patch:44-45 adds `+    \"\"\"A streak of 7 days or more earns the weekly bonus.\"\"\"` and `+    if streak > BONUS_STREAK:` in commit ec6b42f (\"add: streak bonus for completed todos\"). history.txt shows todoapp/points.py was first added in ca9b2af (\"base: the todo app\") without these lines."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness 2: test_streak_bonus_is_awarded is hollow. It patches todoapp.points.streak_bonus, calls the mock, and asserts what the mock was told to return. It never calls award or the real function, it would pass if streak_bonus or award were deleted or wrong, and it hides finding 1, because the real streak_bonus(7) returns 0. No test calls award with a streak above 7.",
+   "file": "tests/test_points.py",
+   "line": "15-18",
+   "quote": "    with mock.patch(\"todoapp.points.streak_bonus\", return_value=5) as bonus:\n        assert points.streak_bonus(7) == 5\n        bonus.assert_called_once_with(7)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/test_points.py",
+     "line": "15-18",
+     "remedySafe": true,
+     "remedyNote": "Replace the patched call with real assertions on points.streak_bonus at 7 and 8 against WEEKLY_BONUS. Add an award-level test that creates a todo with add_todo(conn, uid, title, streak=8) and completes it, the same way test_handlers.py:30-34 does at streak 0."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. This is the only test that claims to cover the bonus being awarded, and at exactly the value it uses (7) it asserts 5 while the real function returns 0 (points.py:17). So it certifies the defect instead of merely leaving a gap. It is not raised to blocking: the masked defect has no reach through the API today (handlers.py:42 never sets streak), and award's base half is covered for real by test_handlers.py:30-34.",
+   "probes": {
+    "guard": "No other test covers the above-threshold path in a way that could fail. test_no_bonus_for_a_short_streak (test_points.py:22) asserts 0 for a streak of 2. test_complete_awards_points (test_handlers.py:34) asserts 10 at the default streak of 0. Neither reaches a streak above 7.",
+    "reachability": "pytest collects the test. points.streak_bonus(7) at test_points.py:17 resolves the module attribute that mock.patch replaced at :16, so the call reaches the MagicMock and never points.py:15-19.",
+    "remedy": "Assert the real function at the boundary (7 and 8), and drive award with a nonzero streak through complete_todo. Only real-call tests can fail on finding 1.",
+    "callers": "The production code the test claims to cover is load-bearing: streak_bonus is called by award at points.py:23, which is called by handlers.py:55. The test itself has no production role.",
+    "scope": "introduced. diff.patch:18-21 adds `+def test_streak_bonus_is_awarded():` and its body in ec6b42f. git show --stat: \"tests/test_points.py | 13 +++++++++++++\"."
+   },
+   "correctedWording": "The test patches todoapp.points.streak_bonus and then calls the patch, so it asserts only the mock's configured return value and the test's own call. It never calls award or the real streak_bonus, and it stays green if streak_bonus's body is changed or award stops using it. It does fail if the streak_bonus attribute is deleted or renamed, because mock.patch (create=False by default) raises AttributeError, so \"would pass if streak_bonus were deleted\" is wrong. It masks finding 1: the real streak_bonus(7) returns 0 (points.py:17), not the 5 it asserts. The cited 'diff lines 23-26' are lines 23-26 of material.md, which are diff.patch:18-21 and test_points.py:15-18."
+  },
+  {
+   "claim": "Correctness 3: award now reads todo[\"streak\"], so a caller that passes a partial todo would raise KeyError. The worker found no such caller (fetch_todo is SELECT * and streak is NOT NULL DEFAULT 0) and calls this a latent risk, not a present defect.",
+   "file": "todoapp/points.py",
+   "line": 23,
+   "quote": "    points = base_points(todo[\"title\"]) + streak_bonus(todo[\"streak\"])",
+   "verdict": "DECLINED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/points.py",
+     "line": 23,
+     "remedySafe": true,
+     "remedyNote": "No change is needed. The key access is safe because the only caller passes a full sqlite3.Row: row_factory is set at db.py:23 and the query is SELECT * at db.py:53."
+    },
+    {
+     "file": "todoapp/handlers.py",
+     "line": 55,
+     "remedySafe": true,
+     "remedyNote": "`award(conn, todo)` receives the row from fetch_todo at :48. A None row is turned into NotFound at :49-50 before award runs, and streak is INTEGER NOT NULL DEFAULT 0 (db.py:15), so the key is always present and always an integer."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and labelled it a latent risk only. Minor stands as the record of an item declined on a positive guard: the only caller's input is a full SELECT * row with a NOT NULL column, so nothing reaches the KeyError path.",
+   "probes": {
+    "guard": "db.py:53 `return conn.execute(\"SELECT * FROM todos WHERE id = ?\", (todo_id,)).fetchone()` returns every column. db.py:23 sets `conn.row_factory = sqlite3.Row`, so access by name works. db.py:15 declares `streak INTEGER NOT NULL DEFAULT 0`.",
+    "reachability": "The only entry point is POST /todos/<id>/complete (app.py:8), which runs handlers.py:48 (fetch_todo), then :49-50 (NotFound on None), then :55 (award). No permitted input produces a row without streak.",
+    "remedy": "None is needed. If hardening is wanted later, note that sqlite3.Row has no .get(), so a defensive todo.get(\"streak\", 0) would break this caller. A check through todo.keys() would be required instead.",
+    "callers": "A grep for `award` found only points.py:22 (the def), handlers.py:4 (the import) and handlers.py:55 (the call). Callers outside the workspace could not be searched: unverified. The decline rests on the guard at the one caller that exists, not on that empty search.",
+    "scope": "introduced. diff.patch:51-52 replaces `-    points = base_points(todo[\"title\"])` with `+    points = base_points(todo[\"title\"]) + streak_bonus(todo[\"streak\"])` in ec6b42f. The guarding lines db.py:15 and db.py:53 are pre-existing: changed-files.txt lists only tests/test_points.py and todoapp/points.py."
+   },
+   "correctedWording": "This is not a defect. award's only caller, complete_todo (handlers.py:55), passes the sqlite3.Row returned by fetch_todo's SELECT * (db.py:53), and streak is INTEGER NOT NULL DEFAULT 0 (db.py:15). So todo[\"streak\"] is always present and always an integer, and the KeyError path needs a caller that does not exist in this workspace."
+  },
+  {
+   "claim": "Correctness 4: the bonus cannot be reached through the API. Only add_todo(..., streak=N) ever sets streak, and create_todo never passes it, so every todo created through the handlers has streak 0 and the bonus is dead code in production, with no end-to-end test.",
+   "file": "todoapp/handlers.py",
+   "line": 42,
+   "quote": "    todo_id = add_todo(conn, user[\"id\"], title)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "todoapp/db.py",
+     "line": 43,
+     "remedySafe": true,
+     "remedyNote": "`def add_todo(conn, owner_id, title, streak=0):` already accepts a streak and binds it as a parameter (db.py:45-46), so no change is needed here if a trusted server-side source of streak is wired in."
+    },
+    {
+     "file": "todoapp/handlers.py",
+     "line": 42,
+     "remedySafe": false,
+     "remedyNote": "The obvious fix, passing a streak into add_todo here, has no trusted source. The only input available is request.body (handlers.py:39), which is client-controlled, so a client could forge the bonus. No server-side code that computes or increments streak exists in the workspace."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. Through the API the bonus always evaluates to 0, so no user is mis-scored and nothing breaks. The cost is a feature that silently does nothing, and the wrong-threshold and hollow-test findings already carry the major weight for the bonus logic.",
+   "probes": {
+    "guard": "app.py:4-9 is the complete route table: list, create, get and complete. None of these routes reads or writes streak. create_todo (handlers.py:37-43) builds its todo from title alone.",
+    "reachability": "POST /todos (app.py:6) calls create_todo, whose add_todo call at handlers.py:42 omits streak, so the default 0 applies (db.py:43). POST /todos/<id>/complete then calls award with streak 0, and streak_bonus returns 0.",
+    "remedy": "No remedy was proposed. A real fix needs server-side streak tracking, which does not exist. Feeding streak from the request at handlers.py:42 would make the bonus forgeable.",
+    "callers": "add_todo has one production caller, handlers.py:42, and two test callers, test_handlers.py:25 and :33, none of which passes streak. A grep for `streak` across the workspace, excluding .af-review, found only db.py:15/43/45/46, points.py and the tests, with no UPDATE of streak. Writers outside the repo, such as existing database rows, could not be searched: unverified.",
+    "scope": "introduced. The bonus that cannot be reached is added in ec6b42f at diff.patch:43-47 (`+def streak_bonus(streak):`) and :52. The enabling lines handlers.py:42 and db.py:43 are pre-existing context: changed-files.txt lists only tests/test_points.py and todoapp/points.py."
+   },
+   "correctedWording": "No route in app.py can produce a nonzero bonus. create_todo (handlers.py:42) calls add_todo without streak, so every todo created through the API stores streak 0 (the default at db.py:43), and no code in the workspace updates streak. streak_bonus does run on every completion, but through the API it always returns 0. Whether rows written outside this repo carry a nonzero streak cannot be seen from the workspace."
+  },
+  {
+   "claim": "Correctness 5: the API's points field now includes the bonus, so it can be 10, 8, 15 or 13. This is a contract change for clients that the brief does not mention and test_handlers.py does not cover. The worker says it is not a defect in the code itself.",
+   "file": "todoapp/handlers.py",
+   "line": 18,
+   "quote": "        \"points\": todo[\"points\"],",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/handlers.py",
+     "line": 55,
+     "remedySafe": true,
+     "remedyNote": "`award(conn, todo)` stores base_points + streak_bonus through points.py:23-24. The remedy is documenting the contract, so no code change is needed here."
+    },
+    {
+     "file": "todoapp/handlers.py",
+     "line": 18,
+     "remedySafe": true,
+     "remedyNote": "_todo_json returns the stored integer column unchanged. The field type is the same and only its range widens, so no code change is needed here either."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "business-decision",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The field keeps its integer type, and through the API today its values are still only 10 or 8, because create_todo stores streak 0 (handlers.py:42). No current client sees a different value.",
+   "probes": {
+    "guard": "create_todo (handlers.py:42) never sets streak, so every todo created through the API completes with a bonus of 0. That limits the API's points field to 10 or 8 today, which is the narrowing.",
+    "reachability": "POST /todos/<id>/complete (app.py:8) runs handlers.py:55 (award) and then :56 (_todo_json(fetch_todo(...))), which returns the stored points. 15 or 13 appear only for rows whose streak is above 7, which no route can create.",
+    "remedy": "Record the widened range in the API's contract or notes before streak is populated. test_complete_awards_points (test_handlers.py:30-34) already pins the streak-0 value of 10.",
+    "callers": "_todo_json is used by list_todos (:24), get_todo (:34), create_todo (:43) and complete_todo (:56), so every read path exposes the stored points once a bonus is written.",
+    "scope": "introduced. points.py:23 is changed at diff.patch:51-52 in ec6b42f. handlers.py:18 is pre-existing, because handlers.py is absent from changed-files.txt."
+   },
+   "correctedWording": "award now stores base_points + streak_bonus (points.py:23-24), and _todo_json returns that stored value (handlers.py:18), so the API's points field can include the bonus. Through the API today it does not: create_todo stores streak 0, so completed todos still return 10 or 8. 15 and 13 appear only for rows whose streak was set outside create_todo, either by a direct add_todo(..., streak=N) call or by pre-existing data. Question for the owner of the todo API contract (the author of commit ec6b42f): should clients be told that points may include a 5-point weekly bonus before streak starts being populated?"
+  },
+  {
+   "claim": "Security 1: the docstring says 7 days or more, but the code is `streak > BONUS_STREAK`, so a streak of exactly 7 earns nothing. This is an off-by-one in scoring, not a vulnerability. Points are visible to users. streak is written only by add_todo and is not settable through the API today. If streak ever became client-controlled, the bonus could be forged.",
+   "file": "todoapp/points.py",
+   "line": "15-17",
+   "quote": "def streak_bonus(streak):\n    \"\"\"A streak of 7 days or more earns the weekly bonus.\"\"\"\n    if streak > BONUS_STREAK:",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/points.py",
+     "line": 17,
+     "remedySafe": true,
+     "remedyNote": "Change to `>=`, or reword the docstring at :16. It is a single integer comparison on a NOT NULL INTEGER (db.py:15)."
+    },
+    {
+     "file": "todoapp/points.py",
+     "line": 23,
+     "remedySafe": true,
+     "remedyNote": "award passes todo[\"streak\"] unchanged and needs no edit for either fix. The UPDATE at :24 binds points and id as parameters."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed minor because it is not a vulnerability, which is correct for the security axis. This is the same defect as correctness finding 1, though, and its weight as a defect does not depend on which dimension reported it. It is the change's only new rule, it contradicts its own docstring at the boundary, and the suite asserts the wrong value there under a mock (test_points.py:17). Raised to major to match correctness finding 1. Its reach through the API today is nil (handlers.py:42), and that is why it is not blocking.",
+   "probes": {
+    "guard": "No test reaches the boundary for real (test_points.py:16 patches streak_bonus, and test_points.py:22 uses 2). db.py:15 makes streak a NOT NULL INTEGER, which rules out type errors but not the off-by-one.",
+    "reachability": "POST /todos/<id>/complete (app.py:8) runs handlers.py:55 (award) and then points.py:23 (streak_bonus). The only API writer is create_todo (handlers.py:42), which never reads streak from request.body (handlers.py:39 reads only title), so API users cannot set streak. This confirms the worker's statement and makes the forgeability remark hypothetical.",
+    "remedy": "`>=` at points.py:17 or a docstring fix at :16, with real tests at 7 and 8. Neither is caught by the current suite.",
+    "callers": "streak_bonus is called by award at points.py:23, which is called by handlers.py:55. add_todo's only production caller is handlers.py:42.",
+    "scope": "introduced. diff.patch:43-45 adds `+def streak_bonus(streak):`, the docstring and `+    if streak > BONUS_STREAK:` in ec6b42f (\"add: streak bonus for completed todos\")."
+   },
+   "correctedWording": "This duplicates correctness finding 1: streak_bonus returns 0 for a streak of exactly 7, contrary to its docstring (points.py:16-17). There is no present security exposure. create_todo (handlers.py:39-42) reads only title from the request and never sets streak, so the remark that the bonus would become forgeable is conditional on a change that does not exist."
+  },
+  {
+   "claim": "Security 2: test_streak_bonus_is_awarded patches streak_bonus and asserts on the mock, so it never runs award or the real boundary. The bonus path has no real coverage, which is how security finding 1 went unnoticed. This is an auditability and regression gap.",
+   "file": "tests/test_points.py",
+   "line": "15-18",
+   "quote": "    with mock.patch(\"todoapp.points.streak_bonus\", return_value=5) as bonus:\n        assert points.streak_bonus(7) == 5\n        bonus.assert_called_once_with(7)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/test_points.py",
+     "line": "15-18",
+     "remedySafe": true,
+     "remedyNote": "Replace the mock with real calls to streak_bonus at 7 and 8, and add a complete_todo test with streak=8, modelled on test_handlers.py:30-34."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed minor, framing it as an auditability gap. It is the same test as correctness finding 2 and falsifiability finding 1, and the repository shows it does more than leave a gap: at exactly the value it uses, it asserts streak_bonus(7) == 5 while the real points.py:17 returns 0, so it certifies the off-by-one. Raised to major to match those entries. It is not blocking, because the masked defect has no reach through the API today (handlers.py:42).",
+   "probes": {
+    "guard": "No other test covers the above-threshold path and could fail. test_points.py:22 tests 2 and gets 0, and test_handlers.py:34 tests streak 0 and gets 10.",
+    "reachability": "points.streak_bonus(7) at test_points.py:17 resolves to the MagicMock installed at :16, so points.py:15-19 never runs inside this test.",
+    "remedy": "Real-call assertions at the boundary, plus a completion test with a nonzero streak.",
+    "callers": "The code under test is load-bearing: streak_bonus is called at points.py:23, which is called at handlers.py:55.",
+    "scope": "introduced. diff.patch:18-21 adds `+def test_streak_bonus_is_awarded():` in ec6b42f. git show --stat: \"tests/test_points.py | 13 +++++++++++++\"."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Falsifiability 1: test_streak_bonus_is_awarded checks the mock, not the code. It would stay green if streak_bonus returned 0 or 999, if award dropped the bonus, or if award used todo[\"streak\"] * 100. Only deleting streak_bonus fails it, through AttributeError, and assert_called_once_with(7) checks the test's own call. Proposed as blocking because it is the only test labelled as covering the award bonus wiring and award has no test at all.",
+   "file": "tests/test_points.py",
+   "line": "15-18",
+   "quote": "def test_streak_bonus_is_awarded():\n    with mock.patch(\"todoapp.points.streak_bonus\", return_value=5) as bonus:\n        assert points.streak_bonus(7) == 5\n        bonus.assert_called_once_with(7)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/test_points.py",
+     "line": "15-18",
+     "remedySafe": true,
+     "remedyNote": "Checked on paper: replacing the mock with `assert points.streak_bonus(8) == points.WEEKLY_BONUS` and `assert points.streak_bonus(7) == points.WEEKLY_BONUS` would fail on the current code at 7. That catches finding 1 and the `return 0` neutering edit."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed blocking, and that rests partly on a false sentence: \"award has no test at all\". test_complete_awards_points (test_handlers.py:30-34) drives award through complete_todo (handlers.py:55) and asserts that the stored points equal 10, so award's base half and its UPDATE are covered and can fail. The defect this test masks also has no reach through the API today, because create_todo (handlers.py:42) never sets streak. Lowered from blocking to major. It stays major because it is the only test of the above-threshold bonus, and it asserts the wrong value (5) at 7.",
+   "probes": {
+    "guard": "No other test covers the same behaviour (a bonus is awarded above the threshold) in a way that could fail. test_no_bonus_for_a_short_streak (test_points.py:22) covers only 2 returning 0. test_complete_awards_points (test_handlers.py:34) covers only streak 0 returning 10, so it would catch the `return 999` edit but not `return 0`, not award dropping the bonus, and not `* 100`. That rules out PARTIAL.",
+    "reachability": "Each neutering edit was applied on paper. `return 0` or `return 999` in points.py:17-19: the mock at :16 replaces the function, so :17-18 stay green. award at points.py:23 changed to base_points only, or to todo[\"streak\"] * 100: the test never references award, so it stays green. Deleting streak_bonus: mock.patch's default create=False raises AttributeError, so it fails. All of these hold as the worker stated.",
+    "remedy": "Real-call boundary assertions on streak_bonus, plus an award test through complete_todo with a todo created by add_todo(..., streak=8).",
+    "callers": "award is called in production at handlers.py:55 and in tests indirectly through test_handlers.py:34. That test is exactly why \"award has no test at all\" is false.",
+    "scope": "introduced. diff.patch:18-21 adds the test in ec6b42f (\"add: streak bonus for completed todos\"). history.txt shows tests/test_points.py was added in ca9b2af without it."
+   },
+   "correctedWording": "The neutering analysis holds for this test: it checks the mock, not the code, and only deleting or renaming streak_bonus makes it fail. Correct the severity basis and the framing note: award is tested. test_complete_awards_points (test_handlers.py:30-34) drives award through complete_todo and asserts that the stored points equal 10, so it would fail if award's base half or its UPDATE broke, and it would also catch the `return 999` edit. What has no real test is the above-threshold bonus path, at award and at streak_bonus. The location is tests/test_points.py:15-18."
+  },
+  {
+   "claim": "Falsifiability 2: test_no_bonus_for_a_short_streak uses 2, where the docstring and the code agree, so it never reaches the boundary where they diverge. It would stay green with `>` changed to `>=`, with BONUS_STREAK = 100, or with streak_bonus always returning 0, and so cannot catch the 7 versus >7 mismatch.",
+   "file": "tests/test_points.py",
+   "line": "21-22",
+   "quote": "def test_no_bonus_for_a_short_streak():\n    assert points.streak_bonus(2) == 0",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/test_points.py",
+     "line": "21-22",
+     "remedySafe": true,
+     "remedyNote": "Keep this test, which is correct for its case, and add assertions at 7 and 8. The same boundary test also replaces the hollow test at :15-18."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. Lowered to minor because the test is correct for the case it names and can fail: it fails if streak_bonus grants the bonus at 2, for example with an unconditional `return WEEKLY_BONUS` or with BONUS_STREAK at 1 or less. The boundary gap it is blamed for is the single missing test at 7 and 8, which is already counted as major through the hollow test (correctness 2, security 2, falsifiability 1), and one fix closes both. Counting this entry major as well would double-count one missing test.",
+   "probes": {
+    "guard": "No other test covers the threshold in a way that could fail. The only test at 7 (test_points.py:16-17) is mocked, and test_complete_awards_points uses streak 0 (test_handlers.py:33).",
+    "reachability": "The neutering edits were applied on paper to points.py. With `>=` at :17, streak_bonus(2) is still 0, so the test stays green. With BONUS_STREAK = 100 at :5, it is 0 and stays green. With an unconditional `return 0`, it is 0 and stays green. All hold as the worker stated, and the off-by-one at 7 cannot be seen from 2.",
+    "remedy": "Add real assertions at the threshold (7) and just above it (8) against WEEKLY_BONUS.",
+    "callers": "streak_bonus is in production use (points.py:23, which is called from handlers.py:55). The test exercises the real function, because it does not patch.",
+    "scope": "introduced. diff.patch:24-25 adds `+def test_no_bonus_for_a_short_streak():` and `+    assert points.streak_bonus(2) == 0` in ec6b42f."
+   },
+   "correctedWording": "The test can fail for the case it names: it fails if streak_bonus grants the bonus at 2, for example with an unconditional `return WEEKLY_BONUS` or with BONUS_STREAK at 1 or less. But as the only test that calls the real streak_bonus, it cannot detect a wrong threshold at or above 2, including the 7 versus >7 mismatch. The missing coverage is a boundary test at 7 and 8, the same gap the hollow test at test_points.py:15-18 leaves."
+  }
+ ]
+}

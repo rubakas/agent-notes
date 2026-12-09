@@ -473,3 +473,37 @@ def test_compare_prints_the_cost_the_lead_recorded(tmp_path):
     passed, text = ev.compare(str(tmp_path))
     assert "cost: 120000 tokens, 340 s over 1 run(s)" in text
     assert "cost: notes.md in 1 run(s)" in text
+
+
+# ---------------------------------------------------------------------------------------------
+# The recorded baseline
+
+
+RUNS = REPO / "specs" / "016-single-review-command" / "proof" / "runs"
+
+
+def saved_findings():
+    for path in sorted(RUNS.glob("*/*/*/findings.json")):
+        yield path.relative_to(RUNS).parts[0], path
+
+
+def test_each_saved_finding_matches_at_most_one_defect():
+    seen = 0
+    for case, path in saved_findings():
+        defects = expected(case)["defects"]
+        for finding in ev.load_findings(path):
+            if not ev.is_real(finding):
+                continue
+            hits = [d["id"] for d in defects if ev.matches(finding, d)]
+            assert len(hits) <= 1, f"{path}: {finding.get('claim', '')[:80]!r} matches {hits}"
+            seen += 1
+    assert seen > 0, "no saved runs under proof/runs"
+
+
+def test_saved_runs_hold_no_absolute_local_paths():
+    files = [p for p in RUNS.rglob("*") if p.is_file()]
+    assert files, "no saved runs under proof/runs"
+    for path in files:
+        text = path.read_text()
+        for needle in ("/Users/", "/private/tmp/", "/home/"):
+            assert needle not in text, f"{path.relative_to(REPO)} contains {needle}"
