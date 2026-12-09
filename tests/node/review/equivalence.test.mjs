@@ -26,7 +26,7 @@ const ADDED_STEPS = ["standards", "spec", "writeup"];
 const REMOVED_STEPS = ["synthesis"];
 const APPENDED_PROMPTS = ["verify"];
 // Prompts that gained a severity rule: every line of the original is still there, in order.
-const EXTENDED_PROMPTS = ["verify", "correctness", "security"];
+const EXTENDED_PROMPTS = ["verify", "correctness", "security", "radius"];
 // Prompts whose output instructions were shortened (one evidence line, a short quote instead of the whole
 // requirement): at most this many lines of the original differ, every other line is carried in order.
 const SHORTENED_PROMPTS = ["delivery"];

@@ -45,6 +45,18 @@ Return a list of correctness findings. For each finding:
 - **Severity** — one of: blocking (must not merge as written), major (will cause a defect), minor (worth fixing but not blocking).
 - **Severity rule** — a defect that is reachable through a path that exists today and has a concrete wrong outcome (wrong data written or returned, data lost, a check bypassed, a crash) is at least major. Propose minor only when you can quote the guard that prevents the outcome, with `file:line`; "unlikely" and "an edge case" are not guards. A missing or hollow test takes the severity of the defect it would have caught when that defect is in the change, and is minor otherwise.
 
+The `External callers` section of the blast-radius report is part of your input: check every caller it names against the changed behaviour, and raise a finding where a caller would now misbehave.
+
+Defect classes to check, one line each. In a section headed `Checklist`, give each one `checked, clean` or point to the finding you raised for it:
+
+- A changed exit status or raised error on a path that something outside the change runs or parses.
+- A changed default, or a behaviour that now differs when an option is absent.
+- A public name removed or renamed that is still imported or referenced elsewhere.
+- A resource (file, connection, handle, lock) opened on a path that does not close it.
+- State written or recorded before the input that justifies it has been validated.
+- Cleanup or rollback that runs outside the scope that recorded what needs cleaning.
+- A test that cannot fail: the code under test could be wrong and every assertion would still hold.
+
 Include only real defects: logic errors, missing cases, type mismatches, broken invariants, changes that contradict existing code, and comments or documentation the change makes false. Do not include stylistic preferences or speculative improvements.
 
 Then a section headed exactly `Invariants relied on`. It is required and it is never empty: a change that depends on nothing holding is one you have not yet read closely enough. List every invariant the change relies on — a value's range, an ordering that must already have happened, a state that must already be true, a uniqueness, a nullability, a pairing between two columns or two fields. For each, one entry:

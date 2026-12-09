@@ -20,6 +20,10 @@ Answer four questions, in this order:
 - **Divergent siblings** — does another place in the repository implement the same pattern with a different rule? Name both sides and state exactly where they now disagree.
 - **Newly reachable states** — what combination of data or control flow does the change make possible that was not possible before? Name the state and the path that reaches it.
 
+Then answer a fifth question, which is required in every reply:
+
+- **External callers** — for every command-line entry point, exit status, error path, output format, file format or public function the change alters, list each KIND of caller outside the changed code: hooks and other command strings that a tool's settings or configuration run, CI workflows, shell scripts, other tools' configuration, and documentation that tells users to script it. Search for each kind by the entry point's name and by the strings that would register it, and cite the `file:line` where the caller is registered. For each caller, say what it does with the changed behaviour: how it reads an exit status, parses the output or depends on the file's layout. "None found, searched X, Y, Z" is a valid answer for a kind; silence is not: every kind is named, with what you searched for it.
+
 The brief you were given frames the change a certain way — which paths it touches, which concern it belongs to. That framing is the operator's hypothesis, not the change's boundary. Restate it in one sentence, then name one thing it excludes and search that too, reporting whatever you find there.
 
 State facts about the repository, not verdicts: "X calls Y, which now returns null when Z" rather than "X is broken". Whether a dependency you name is a defect is the correctness reviewer's judgement and the verifier's to settle; a verdict from you only narrows theirs.
@@ -38,11 +42,15 @@ Change under review — the brief an earlier step in this pipeline wrote from th
 <output_format>
 Return the four sections above, each a list of entries. For each entry give the file path and identifier, what it depends on in the change, and why that dependency matters.
 
+The `External callers` section comes last and is never omitted: one entry per kind of caller, with the `file:line` where it is registered and what it does with the changed behaviour, or `none found, searched X, Y, Z`. When the change alters nothing that anything outside it can call, say that in one line under the heading instead.
+
 Then a line naming the framing you were given and the one thing outside it you searched, with what that search returned.
 
 If, after searching all four questions, nothing outside the change turns out to bear on its correctness, reply with exactly:
 
 "No blast radius found — nothing outside the change depends on it."
+
+The `External callers` section still follows that reply: it covers the four sections above only.
 
 Before concluding that, name the searches you ran. An empty search over an identifier that does not exist proves nothing, and a name you never searched for is not an absence.
 </output_format>

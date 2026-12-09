@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -324,5 +324,54 @@ describe("check.mjs findings: the length limits of the verifier's output", () =>
     entry.severityRationale = "s".repeat(2000);
     entry.correctedWording = "w".repeat(2000);
     assert.equal(run(write(entry)).status, 0);
+  });
+});
+
+describe("the callers outside the change reach the finders", () => {
+  const PROMPT_DIR = join(SKILL, "references", "prompts");
+  const prompt = (name) => readFileSync(join(PROMPT_DIR, `${name}.md`), "utf8");
+
+  it("makes the radius step answer an External callers section for every kind of caller, with a valid empty answer", () => {
+    const text = prompt("radius");
+    assert.match(text, /\*\*External callers\*\*/);
+    for (const kind of ["hooks", "CI workflows", "shell scripts", "other tools' configuration", "documentation that tells users to script it"]) {
+      assert.ok(text.includes(kind), kind);
+    }
+    assert.match(text, /file:line/);
+    assert.match(text, /"None found, searched X, Y, Z" is a valid answer for a kind; silence is not/);
+    assert.match(text, /what it does with the changed behaviour/);
+    assert.match(text, /The `External callers` section comes last and is never omitted/);
+  });
+
+  it("gives correctness a short checklist of defect classes, each answered `checked, clean` or a finding", () => {
+    const text = prompt("correctness");
+    const start = text.indexOf("Defect classes to check");
+    const block = text.slice(start, text.indexOf("Include only real defects:"));
+    const items = block.split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 7);
+    assert.ok(block.split("\n").filter((line) => line.trim() !== "").length < 15, "under 15 lines");
+    assert.match(block, /`checked, clean`/);
+    assert.match(text, /The `External callers` section of the blast-radius report is part of your input/);
+    assert.match(prompt("security"), /The `External callers` section of the blast-radius report is part of your input/);
+  });
+
+  it("names no evaluation case and no specific exit status or tool in any prompt: the gate is not taught the answer", () => {
+    const cases = readdirSync(join(SKILL, "..", "..", "..", "..", "tests", "eval", "review", "cases"));
+    assert.ok(cases.length > 0);
+    for (const name of readdirSync(PROMPT_DIR)) {
+      const text = readFileSync(join(PROMPT_DIR, name), "utf8");
+      for (const id of cases) assert.ok(!text.includes(id), `${name} names the case ${id}`);
+      assert.ok(!/exit (code )?2\b|treats? .{0,20}as block|Claude Code/i.test(text), `${name} carries a specific exit status or tool`);
+    }
+  });
+
+  it("hands the whole radius output, section included, to correctness and security, whole-change and by part", async () => {
+    const radius = "blast radius output\n## External callers\n- settings.json:12 registers the command";
+    for (const parts of [undefined, PARTS]) {
+      const { calls } = await runEngine({ parts, hasSpecs: false }, (label) => (label === "radius" ? radius : undefined));
+      const wanted = calls.filter((call) => /^(correctness|security)\b/.test(call.opts.label));
+      assert.ok(wanted.length >= 2);
+      for (const call of wanted) assert.ok(call.prompt.includes(radius), `${call.opts.label} did not receive the External callers section`);
+    }
   });
 });
