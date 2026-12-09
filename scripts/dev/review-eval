@@ -52,7 +52,8 @@ defect is the highest severity of the merged findings that carry it; the under-r
 Reads. A step that reads a file outside the repository under review reviews the wrong code without any
 sign of it (the session's working directory may be another checkout). `reads` counts, from the agent-*.jsonl
 transcripts of one run, the tool calls whose `file_path` or `path` is inside and outside the eval copy
-(a relative path counts as outside: it resolves in the session's directory), prints the outside paths and
+(a relative path counts as outside: it resolves in the session's directory; a harness result file,
+`.../tool-results/toolu_*`, counts as neither), prints the outside paths and
 writes {inside, outside} as reads.json beside the run's findings.json. `compare` marks a run whose
 reads.json has outside > 0 as CONTAMINATED: it is listed, excluded from recall, union and stability, and the
 gate says so. Run `reads` after every gate run.
@@ -635,14 +636,18 @@ def _tool_inputs(value):
             yield from _tool_inputs(v)
 
 
-def count_reads(transcripts, root):
-    """{inside, outside, outside_paths} over the agent-*.jsonl files under `transcripts`.
+HARNESS_FILE = re.compile(r"/tool-results/toolu_[^/]*$")
 
-    A path is inside when it is absolute and under `root`. Anything else is outside, a relative path
-    included: the step agent resolves it in the session's working directory, not in the repository."""
+
+def count_reads(transcripts, root):
+    """{inside, outside, harness, outside_paths} over the agent-*.jsonl files under `transcripts`.
+
+    A path is inside when it is absolute and under `root`. A file the harness saved a long tool result to
+    (`.../tool-results/toolu_<id>...`) is `harness`: neither inside nor outside. Anything else is outside, a
+    relative path included: the step agent resolves it in the session's working directory, not in the repository."""
     base = str(Path(root).resolve())
     prefixes = {v for r in (str(root).rstrip("/"), base) for v in _variants(r)}
-    inside, outside = 0, {}
+    inside, harness, outside = 0, 0, {}
     for file in sorted(Path(transcripts).rglob("agent-*.jsonl")):
         for line in file.read_text(errors="replace").splitlines():
             try:
@@ -652,9 +657,11 @@ def count_reads(transcripts, root):
             for path in _tool_inputs(record_):
                 if path.startswith("/") and any(path == p or path.startswith(p + "/") for p in prefixes):
                     inside += 1
+                elif path.startswith("/") and HARNESS_FILE.search(path):
+                    harness += 1
                 else:
                     outside[path] = outside.get(path, 0) + 1
-    return {"inside": inside, "outside": sum(outside.values()), "outside_paths": outside}
+    return {"inside": inside, "outside": sum(outside.values()), "harness": harness, "outside_paths": outside}
 
 
 def read_counts(run):
@@ -989,11 +996,11 @@ def main(argv=None):
         return 0
     if args.command == "reads":
         counts = count_reads(args.transcripts, args.root)
-        print(f"inside {counts['inside']}, outside {counts['outside']}")
+        print(f"inside {counts['inside']}, outside {counts['outside']}, harness {counts['harness']}")
         for path, n in sorted(counts["outside_paths"].items()):
             print(f"  outside: {path}" + (f" (x{n})" if n > 1 else ""))
         if args.out:
-            Path(args.out).write_text(json.dumps({"inside": counts["inside"], "outside": counts["outside"]}) + "\n")
+            Path(args.out).write_text(json.dumps({"inside": counts["inside"], "outside": counts["outside"], "harness": counts["harness"]}) + "\n")
         return 1 if counts["outside"] else 0
     only = cases_in_set(args.case_set, cases_dir=args.cases_dir) if args.case_set else None
     passed, text = compare(args.results, args.cases_dir, only, args.against)

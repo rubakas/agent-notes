@@ -127,6 +127,32 @@ describe("the self-report of reads outside the root", () => {
     assert.ok(value.coverage.ran.includes("correctness"));
   });
 
+  it("ignores a harness result file by its path, with or without a note in parentheses", async () => {
+    const saved = "/private/tmp/session/tool-results/toolu_01AbC.txt";
+    const line = `x\nREADS OUTSIDE ROOT: ${saved} (Grep output persistence only, not opened)`;
+    const { value } = await runEngine({}, (label) => (label === "correctness" ? line : undefined));
+    assert.deepEqual(value.coverage.failed, []);
+    const field = await runEngine({}, (label) =>
+      label === "delivery" ? { specSourcesProvided: true, codeReviewDelivery: [], readsOutsideRoot: [saved, `${saved} (not opened)`] } : undefined
+    );
+    assert.deepEqual(field.value.coverage.failed, []);
+  });
+
+  it("still fails for a real outside path listed beside a harness file, and for a lookalike", async () => {
+    const mixed = "x\nREADS OUTSIDE ROOT: /real/checkout/a.py, /s/tool-results/toolu_9.txt (saved, not opened)";
+    const { value } = await runEngine({}, (label) => (label === "security" ? mixed : undefined));
+    assert.deepEqual(value.coverage.failed, [{ step: "security", reason: "read outside the repository under review: /real/checkout/a.py" }]);
+    for (const lookalike of ["/s/tool-results/notes.txt", "/s/other/toolu_9.txt", "/s/tool-results/sub/toolu_9.txt/x.py"]) {
+      const out = await runEngine({}, (label) => (label === "security" ? `x\nREADS OUTSIDE ROOT: ${lookalike}` : undefined));
+      assert.deepEqual(out.value.coverage.failed.map((entry) => entry.step), ["security"], lookalike);
+    }
+  });
+
+  it("tells every step that opening a saved tool result is allowed and is not reported", async () => {
+    const { calls } = await runEngine({});
+    for (const call of calls) assert.match(blockOf(call.prompt), /harness may save it to a file outside the root and name that file: opening that file is allowed and is not reported/, call.opts.label);
+  });
+
   it("fails the delivery dimension from its readsOutsideRoot field", async () => {
     const { value } = await runEngine({}, (label) =>
       label === "delivery" ? { specSourcesProvided: true, codeReviewDelivery: [], readsOutsideRoot: ["/real/checkout/spec.md"] } : undefined

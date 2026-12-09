@@ -969,7 +969,7 @@ def test_reads_subcommand_prints_the_outside_paths_and_writes_reads_json(tmp_pat
     text = capsys.readouterr().out
     assert code == 1
     assert "inside 1, outside 1" in text and "outside: /real/a.py" in text
-    assert json.loads(out.read_text()) == {"inside": 1, "outside": 1}
+    assert json.loads(out.read_text()) == {"inside": 1, "outside": 1, "harness": 0}
 
 
 def test_compare_excludes_a_contaminated_run_and_says_so(tmp_path):
@@ -1015,3 +1015,19 @@ def test_compare_counts_runs_with_no_reads_json(tmp_path):
     put_run(tmp_path, case, "new", 1, all_but(case))
     _, text = ev.compare(str(tmp_path))
     assert "2 run(s) have no reads.json" in text
+
+
+def test_reads_counts_a_harness_result_file_as_neither_inside_nor_outside(tmp_path):
+    root = tmp_path / "copy"
+    root.mkdir()
+    steps = tmp_path / "t"
+    steps.mkdir()
+    _transcript(steps, "agent-a.jsonl", [
+        ("Read", {"file_path": f"{root}/a.py"}),
+        ("Read", {"file_path": "/private/tmp/s/tool-results/toolu_01AbC.txt"}),
+        ("Read", {"file_path": "/private/tmp/s/tool-results/notes.txt"}),
+        ("Read", {"file_path": "/private/tmp/s/other/toolu_01AbC.txt"}),
+    ])
+    counts = ev.count_reads(steps, root)
+    assert (counts["inside"], counts["harness"], counts["outside"]) == (1, 1, 2)
+    assert "/private/tmp/s/tool-results/toolu_01AbC.txt" not in counts["outside_paths"]

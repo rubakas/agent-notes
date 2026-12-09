@@ -855,7 +855,7 @@ function confinement(name) {
   const base =
     '\n\n<repository-root>\nThe repository under review is at \x60' + ROOT + '\x60. Every path you pass to Read, Grep or Glob MUST be absolute and under \x60' + ROOT +
     '\x60 or under the run directory \x60' + runDir + '\x60; a relative path is forbidden. The paths in the material files are relative to the root: prefix them with \x60' + ROOT +
-    '/\x60. Your session\u0027s working directory is a DIFFERENT checkout that may hold other code under the same file names, and reading it would make you review the wrong code without any sign of it, so never read it.'
+    '/\x60. Your session\u0027s working directory is a DIFFERENT checkout that may hold other code under the same file names, and reading it would make you review the wrong code without any sign of it, so never read it. When a tool result is too long, the harness may save it to a file outside the root and name that file: opening that file is allowed and is not reported.'
   const report = SCHEMA_STEPS.indexOf(name) >= 0
     ? ' Fill \x60readsOutsideRoot\x60 with every path you opened outside the root, and leave it an empty array when there is none.'
     : ' End your answer with one last line, \x60' + READS_LINE + ' none\x60, or \x60' + READS_LINE + '\x60 followed by every path you opened outside the root, separated by commas.'
@@ -867,16 +867,36 @@ function confinement(name) {
 
 // What a step says it read outside the root: the `readsOutsideRoot` field of an object, or the last
 // READS OUTSIDE ROOT line of a text answer. A step that says nothing is taken to have read nothing.
+// A file the harness saved a long tool result to (.../tool-results/toolu_<id>.txt) is not a read of
+// another checkout: it is ignored by its path, whatever the step says about it (a trailing note in
+// parentheses is not part of the path).
+const isHarnessFile = (item) => /\/tool-results\/toolu_[^/]*$/.test(item.replace(/\s*\(.*$/, '').trim())
+// Splits a reported list at the commas outside parentheses.
+function splitReported(value) {
+  const items = []
+  let depth = 0
+  let current = ''
+  for (const ch of value) {
+    if (ch === '(') depth += 1
+    if (ch === ')' && depth > 0) depth -= 1
+    if (ch === ',' && depth === 0) {
+      items.push(current)
+      current = ''
+    } else current += ch
+  }
+  items.push(current)
+  return items.map((item) => item.trim()).filter((item) => item !== '')
+}
 function outsideReads(out) {
   if (out && typeof out === 'object' && !Array.isArray(out)) {
-    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '') : []
+    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '' && !isHarnessFile(item)) : []
   }
   if (typeof out !== 'string') return []
   const lines = out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) === 0)
   if (lines.length === 0) return []
   const value = lines[lines.length - 1].trim().slice(READS_LINE.length).trim().replace(/\x60/g, '')
   if (value === '' || /^(none|n\/a|-|\(none\))\.?$/i.test(value)) return []
-  return value.split(',').map((item) => item.trim()).filter((item) => item !== '')
+  return splitReported(value).filter((item) => !isHarnessFile(item))
 }
 const withoutReadsLine = (out) =>
   typeof out === 'string' ? out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) !== 0).join('\n').replace(/\s+$/, '') : out
