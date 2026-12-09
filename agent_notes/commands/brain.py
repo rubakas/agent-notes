@@ -82,9 +82,14 @@ def add(args) -> int:
     if not body.strip():
         return _err("body is empty")
     note = _build_note(args, title, body, title_hits + body_hits)
-    if note.source == "user" and not (sys.stdin.isatty() and sys.stdout.isatty()):
+    on_terminal = sys.stdin.isatty() and sys.stdout.isatty()
+    if note.source == "user" and not on_terminal:
         note.source = "agent"
         print("source recorded as agent: --source user needs a terminal", file=sys.stderr)
+    foreign = bool(args.project) and not on_terminal and args.project != project_slug(Path.cwd())
+    if foreign:
+        print(f"note addressed to project {args.project!r}, not this one: --project for another "
+              "project needs a terminal; held for review", file=sys.stderr)
     try:
         notemod.validate(note)
     except notemod.NoteError as exc:
@@ -95,11 +100,11 @@ def add(args) -> int:
         print(f"Duplicate of {duplicate}: not written")
         return 0
     try:
-        path = fs.create_note(root, note)
+        path = fs.create_note(root, note, foreign)
     except FileExistsError:
         return _err("a note with this name already exists")
     print(f"Note saved: {path}")
-    if fs.held_for_review(note):
+    if fs.held_for_review(note, foreign):
         print(f"held in {fs.REVIEW_DIR}/ until a person moves it into the brain; it is not recalled before that")
     else:
         try:

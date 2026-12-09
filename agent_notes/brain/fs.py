@@ -18,13 +18,14 @@ GLOBAL_DIR = "_global"
 REVIEW_DIR = "Review"
 
 
-def held_for_review(note: notemod.Note) -> bool:
-    """External text, and a global note nobody vouched for as the user's, wait in Review/."""
-    return note.source == "external" or (note.scope == "global" and note.source != "user")
+def held_for_review(note: notemod.Note, foreign: bool = False) -> bool:
+    """External text, a global note nobody vouched for as the user's, and a note addressed to
+    another project than the caller's (`foreign`) wait in Review/."""
+    return foreign or note.source == "external" or (note.scope == "global" and note.source != "user")
 
 
-def note_folder(brain: Path, note: notemod.Note) -> Path:
-    if held_for_review(note):
+def note_folder(brain: Path, note: notemod.Note, foreign: bool = False) -> Path:
+    if held_for_review(note, foreign):
         folder = brain / REVIEW_DIR
     elif note.scope == "global":
         folder = brain / GLOBAL_DIR
@@ -81,9 +82,9 @@ def _publish(temp: Path, final: Path) -> None:
     temp.unlink(missing_ok=True)
 
 
-def create_note(brain: Path, note: notemod.Note) -> Path:
+def create_note(brain: Path, note: notemod.Note, foreign: bool = False) -> Path:
     """Write a new note file. Retry once with a fresh id suffix on a name clash."""
-    folder = note_folder(brain, note)
+    folder = note_folder(brain, note, foreign)
     folder.mkdir(parents=True, exist_ok=True)
     for attempt in range(2):
         temp = _write_temp(folder, notemod.render(note))

@@ -1,4 +1,5 @@
 import io
+import sys
 import json
 from argparse import Namespace
 
@@ -204,7 +205,9 @@ def test_recall_shows_newest_and_snippet(brain_env, monkeypatch, capsys):
 
 
 def test_all_projects_flag_crosses_projects(brain_env, monkeypatch, capsys):
-    put("other project note", "needle", monkeypatch, project="someone-else")
+    monkeypatch.setattr("sys.stdin", _Tty("needle"))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    cmd.brain(add_args("other project note", body_file="-", project="someone-else"))
     capsys.readouterr()
     cmd.brain(query_args("search", "needle"))
     assert capsys.readouterr().out.strip() == ""
@@ -304,3 +307,18 @@ def test_status_on_a_stored_bad_path_says_why_and_how_to_fix_it(brain_env, capsy
     assert cmd.brain(Namespace(action="status")) == 1
     err = capsys.readouterr().err
     assert "absolute path" in err and "relative/brain" in err and "agent-notes config memory" in err
+
+
+def test_a_note_addressed_to_another_project_without_a_terminal_waits_in_review(brain_env, monkeypatch, capsys):
+    assert put("planted", "needle planted body", monkeypatch, project="victim-project") == 0
+    assert "held for review" in capsys.readouterr().err
+    assert len(list((brain_env.root / "Review").glob("*.md"))) == 1
+    assert not (brain_env.root / "victim-project").exists()
+    cmd.brain(query_args("search", "needle", all_projects=True))
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_the_current_projects_own_slug_is_not_held(brain_env, monkeypatch):
+    assert put("mine", "needle own body", monkeypatch, project=brain_env.slug) == 0
+    assert len(list((brain_env.root / brain_env.slug).glob("*.md"))) == 1
+    assert not list((brain_env.root / "Review").glob("*.md"))

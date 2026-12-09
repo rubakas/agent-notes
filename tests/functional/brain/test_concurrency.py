@@ -11,6 +11,7 @@ import io, sys
 from argparse import Namespace
 from agent_notes.commands import brain as cmd
 
+cmd.project_slug = lambda cwd: "load-test"  # the writers act as that project, so nothing is held
 worker = sys.argv[1]
 for i in range({per}):
     sys.stdin = io.StringIO(f"body of worker {{worker}} note {{i}}")
