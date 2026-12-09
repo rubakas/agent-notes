@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from ..brain.settings import BrainPathError, validate_brain_path
 from ..config import default_brain_dir
 from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 
@@ -439,7 +440,11 @@ def _wizard_memory(state, before: str) -> bool:
         default_brain = str(default_brain_dir())
         print("  Press Tab to autocomplete paths")
         raw = _path_input(f"  Brain folder [{default_brain}]: ", default_brain).strip()
-        path = str(Path(raw or default_brain).expanduser())
+        try:
+            path = str(validate_brain_path(raw or default_brain))
+        except BrainPathError as exc:
+            print(f"{exc}. No changes made.")
+            return False
         print(f"  → {path}")
 
     state.memory.backend = backend

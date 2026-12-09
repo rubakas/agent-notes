@@ -300,7 +300,12 @@ def edit_obsidian(ui, memory: MemoryConfig) -> None:
 
 def _validate_brain_path(text: str) -> str:
     """Empty when the folder can be the brain: it may not exist yet, but it may not be a file."""
-    return "that path is a file, not a folder" if Path(text).expanduser().is_file() else ""
+    from ...brain.settings import BrainPathError, validate_brain_path
+    try:
+        path = validate_brain_path(text)
+    except BrainPathError as exc:
+        return str(exc)
+    return "that path is a file, not a folder" if path.is_file() else ""
 
 
 def edit_brain(ui, memory: MemoryConfig) -> None:
@@ -311,7 +316,8 @@ def edit_brain(ui, memory: MemoryConfig) -> None:
                      complete=complete_path,
                      validate=lambda text: _validate_brain_path(text or current))
     if chosen is not None:
-        memory.path = str(Path(chosen.strip() or current).expanduser())
+        from ...brain.settings import validate_brain_path
+        memory.path = str(validate_brain_path(chosen.strip() or current))
 
 
 def toggle_row(ui, name: str, label: str, plugins: dict) -> Row:

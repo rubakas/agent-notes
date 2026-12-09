@@ -45,6 +45,8 @@ class ObsidianBackend(MemoryBackend):
 class BrainBackend(MemoryBackend):
     def init(self, path: Path) -> None:
         from ..brain import fs, index
+        from ..brain.settings import validate_brain_path
+        path = validate_brain_path(str(path))
         fs.init_brain(path)
         try:
             index.connect(root=path).close()
