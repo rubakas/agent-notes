@@ -122,9 +122,9 @@ const RULES = {
     [/\bjava\.sql\.|\bJdbcTemplate\b|\bEntityManager\b/, JV],
   ],
   auth_session: [
-    [/^\s*(?:from|import)\s+(?:flask_login|jwt|passlib|authlib|itsdangerous)\b|\blogin_required\b|django\.contrib\.auth|\bsession\[/m, PY],
+    [/^\s*(?:from|import)\s+(?:flask_login|jwt|passlib|authlib|itsdangerous)\b|\blogin_required\b|\b(?:check|verify)_password\b|\bjwt\.decode\b|\bSessionMiddleware\b|django\.contrib\.(?:auth|sessions)|\brequest\.session\b|\bsession\[['"](?:user|user_id|uid|username|logged_in)['"]\]/m, PY],
     [/(?:from|require\(?)\s*['"](?:passport|jsonwebtoken|express-session|cookie-session|next-auth|bcrypt|bcryptjs)['"]|\breq\.session\b/, JS],
-    [/\bdevise\b|\bhas_secure_password\b|\bbefore_action\s*:authenticate|\bsession\[|\bOmniAuth\b|\bwarden\b/i, RB],
+    [/\bdevise\b|\bhas_secure_password\b|\bbefore_action\s*:authenticate|\bsession\[:(?:user|user_id|current_user)\w*\]|\bcurrent_user\b|\bOmniAuth\b|\bwarden\b/i, RB],
     [/\bjwt\.|\bsessions\.NewCookieStore\b|"github\.com\/golang-jwt/, GO],
     [/\bjsonwebtoken::|\bactix_session\b/, RS],
     [/\bSpringSecurity\b|\bHttpSession\b|\bAuthenticationManager\b/, JV],
@@ -191,7 +191,8 @@ const RULES = {
 const PATH_RULES = {
   network_listener: [/(?:^|\/)config\/routes\.rb$|(?:^|\/)app\/controllers\//],
   database: [/(?:^|\/)db\/migrate\/|(?:^|\/)migrations\/[^/]+\.(?:py|rb|sql|js|ts)$|(?:^|\/)schema\.rb$|\.sqlite3?$/],
-  auth_session: [/(?:^|\/)(?:auth|authn|authz|oauth|login|sessions?|permissions?|policies)(?:\/|\.[a-z]+$)/i],
+  // `session` alone is not auth (a terminal or a build session): only a name that says login, auth or a session controller.
+  auth_session: [/(?:^|\/)(?:auth|authn|authz|oauth|login|permissions?|policies)(?:\/|\.[a-z]+$)/i, /(?:^|\/)sessions_controller\.rb$|(?:^|\/)(?:session_?middleware|login_session|auth_session)\.[a-z]+$/i],
   secrets_handling: [/(?:^|\/)\.env(?:\.|$)|(?:^|\/)credentials?(?:\.|\/)|(?:^|\/)secrets?(?:\.|\/)|\.(?:pem|key)$/i],
   browser_ui: [/\.(?:html?|erb|haml|slim|jsx|tsx|vue|svelte)$/i, /(?:^|\/)app\/views\//],
   llm_prompt_surface: [/(?:^|\/)(?:prompts?|agents|skills)\/|(?:^|\/)(?:SKILL|CLAUDE|AGENTS)\.md$/],
@@ -201,6 +202,9 @@ const PATH_RULES = {
 
 const languageOf = (path) => EXT_LANGUAGE.get(extOf(path));
 const BARE_SHELL = (path, text) => !extOf(path) && /^#!.*\b(?:ba|z)?sh\b/.test(text);
+
+const TABLE_DECLARATION = /^\s*(?:export\s+)?const\s+(?:RULES|PATH_RULES|DEPENDENCIES|SECURITY_CLASSES)\s*=/m;
+const definesDetectionTables = (text) => TABLE_DECLARATION.test(text) && /\bnetwork_listener\b/.test(text);
 
 /**
  * @param {{files: string[], changed: string[], read: (path: string) => string | undefined}} input
@@ -269,6 +273,8 @@ export function deriveSurface({ files, changed, read }) {
     if (language === undefined && BARE_SHELL(path, text)) language = "shell";
     if (language === undefined) continue;
     languages.add(language);
+    // A file that defines detection tables names signals, it does not exhibit them: its patterns would match themselves.
+    if (definesDetectionTables(text)) continue;
     for (const [signal, patterns] of Object.entries(RULES)) {
       for (const [re, groups] of patterns) if ((groups === null || groups.includes(language)) && re.test(text)) { note(signal, path); break; }
     }

@@ -155,6 +155,52 @@ describe("deriveSurface", () => {
   });
 });
 
+describe("false positives the profile no longer has", () => {
+  it("a terminal session is not an auth session, whatever the file is called", () => {
+    const tree = {
+      "app/tui/session.py": "def open_session(stdin=None, stdout=None):\n    session = Terminal(stdin)\n    return session\n",
+      "app/tui/sessions.py": "class Sessions:\n    def get(self, key):\n        return self.items[key]\n",
+      "app/main.py": "import sys\nprint(sys.argv)\n",
+    };
+    const surface = surfaceOf(tree, ["app/tui/session.py"]);
+    assert.equal(signal(surface, "auth_session").state, "no");
+    assert.equal(signal(surface, "auth_session").touched_by_change, false);
+  });
+
+  it("a login, a password check, a token verify and a session middleware still are", () => {
+    const cases = {
+      "app/auth/login.py": "x = 1\n",
+      "app/web.py": "from flask import Flask\nsession['user'] = name\n",
+      "app/pw.py": "def ok(h, p):\n    return check_password(h, p)\n",
+      "app/tok.py": "import jwt\nclaims = jwt.decode(t, key)\n",
+      "app/mw.py": "app.add_middleware(SessionMiddleware, secret_key=k)\n",
+      "app/controllers/sessions_controller.rb": "class SessionsController\nend\n",
+      "app/c.rb": "def show\n  @u = current_user\nend\n",
+    };
+    for (const [path, text] of Object.entries(cases)) {
+      assert.equal(signal(surfaceOf({ [path]: text }, [path]), "auth_session").state, "yes", path);
+    }
+  });
+
+  it("a file that defines detection tables is not a hit on what it describes, and a plain file with eval is", () => {
+    const own = readFileSync(join(SKILL, "scripts", "profile.mjs"), "utf8");
+    const classes = readFileSync(join(SKILL, "scripts", "security-classes.mjs"), "utf8");
+    const surface = surfaceOf({ "scripts/profile.mjs": own, "scripts/security-classes.mjs": classes }, ["scripts/profile.mjs"]);
+    for (const name of ["deserialisation", "auth_session", "shell_exec", "network_listener"]) assert.equal(signal(surface, name).state, "no", name);
+    const plain = surfaceOf({ "src/run.js": "const out = eval(userText);\n" }, ["src/run.js"]);
+    assert.equal(signal(plain, "deserialisation").state, "yes");
+    const businessRules = surfaceOf({ "src/rules.js": "const RULES = [1, 2];\nconst x = eval(userText);\n" }, ["src/rules.js"]);
+    assert.equal(signal(businessRules, "deserialisation").state, "yes", "a table named RULES that names no signal is still scanned");
+  });
+
+  it("still leaves a signal unknown, not no, where the surface is incomplete", () => {
+    const tree = { "app/tui/session.py": "session = 1\n", "native/x.c": "int x;\n" };
+    const surface = surfaceOf(tree, ["native/x.c"]);
+    assert.equal(signal(surface, "auth_session").state, "unknown");
+    assert.equal(signal(surface, "deserialisation").state, "unknown");
+  });
+});
+
 describe("classStates and the security block", () => {
   const states = (surface) => Object.fromEntries(classStates(surface).map((s) => [s.id, s.state]));
 
