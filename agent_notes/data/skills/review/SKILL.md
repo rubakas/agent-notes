@@ -52,7 +52,7 @@ Run these before anything else, except for `loop stop` and `loop status`, which 
 1. Find the spec sources and the standards files: `references/standards-spec.md`.
 2. Write the plan: one line per commit saying what it was meant to do, mapped to its ticket; the acceptance criteria; the repository's known traps. A thin plan produces a thin review.
 3. Capture: `references/capture.md`. Capture reads committed work only. When `git status --porcelain` is not empty, say so in the answer: the uncommitted changes were not reviewed. In branch mode pass no `--base`. In range mode pass `--base '<ref>'`.
-4. Run the engine, then the checks: `references/engine.md`. Pass the capture output's `parts` and `partNotes` to the engine args: a change over 1,200 changed source lines or 20 source files (tests, docs and config do not count) is captured as parts (`material.part-<n>.md`) built from source files, with each test file in the part of the source it tests, and reviewed part by part.
+4. Run the engine, then the checks: `references/engine.md`. Pass the capture output's `root`, `parts` and `partNotes` to the engine args (a step never reads outside the repository under review: `root` is how the engine tells every step where that is): a change over 1,200 changed source lines or 20 source files (tests, docs and config do not count) is captured as parts (`material.part-<n>.md`) built from source files, with each test file in the part of the source it tests, and reviewed part by part.
 5. Write the report and answer: `references/output.md`. The report has one fixed format in every mode.
 
 Output stays under `<repo>/.af-review/<run-id>/`, which ignores itself. The review writes nothing else into the repository.

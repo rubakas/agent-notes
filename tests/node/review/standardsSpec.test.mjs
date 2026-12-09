@@ -18,7 +18,7 @@ const RUN = vm.runInThisContext(
 
 const FINDINGS = { codeReviewFindings: [] };
 const DELIVERY = { specSourcesProvided: true, codeReviewDelivery: [] };
-const ARGS = { runDir: "/tmp/review.X1", plan: "Add the lot deadline.", hasSpecs: true };
+const ARGS = { runDir: "/tmp/review.X1", root: "/work/repo", plan: "Add the lot deadline.", hasSpecs: true };
 
 async function run(args, answer = (label) => `${label} output`) {
   const calls = [];

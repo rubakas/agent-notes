@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { diffFileStats, needsParts, partitionFiles, renderPartMaterial } from "./parts.mjs";
+import { diffFileStats, needsParts, partitionFiles, renderPartMaterial, repositoryNote } from "./parts.mjs";
 
 import {
   CAPTURE_DENY_PATTERNS,
@@ -539,7 +539,7 @@ export function runCapture(argv, cwd, gh) {
   if (planBody !== undefined) writePrivate(join(runDir, "plan.md"), planBody);
   writePrivate(
     join(runDir, "material.md"),
-    renderReviewMaterial(material, paths, resolvedSpecs) + "\n"
+    `${repositoryNote(realpathSync(root))}\n\n` + renderReviewMaterial(material, paths, resolvedSpecs) + "\n"
   );
 
   // A large change is also written as parts, one material file per part, for a review that reads
@@ -552,7 +552,7 @@ export function runCapture(argv, cwd, gh) {
     parts = split.parts;
     partNotes = split.notes;
     for (const part of parts) {
-      writePrivate(join(runDir, `material.part-${String(part.n)}.md`), renderPartMaterial(part, parts.length, stats, runDir));
+      writePrivate(join(runDir, `material.part-${String(part.n)}.md`), renderPartMaterial(part, parts.length, stats, runDir, realpathSync(root)));
     }
   }
 

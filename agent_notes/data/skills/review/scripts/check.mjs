@@ -6,12 +6,15 @@
 // those schemas use and THROWS on any other keyword, so a future schema edit cannot
 // be silently left unchecked. It is the gate the review runs on verify and delivery output.
 //
-//   node check.mjs <findings|delivery> <file.json>
+//   node check.mjs <findings|delivery> <file.json> [--root <dir>]
 //   node check.mjs verdict <runDir>
 //   node check.mjs report <runDir>
 //   exit 0 valid; exit 1 invalid - an unreadable file, text that is not JSON (a fenced code
 //   block, say) or a schema/rule violation - with one readable line per problem on stdout;
 //   exit 2 only for a usage error (bad argv, unknown schema name), on stderr
+//
+// `findings` also holds each entry to the repository under review (--root, else the root in the run's meta.json):
+// an absolute `file` outside it, or a relative one that leaves it or does not exist under it, is a problem.
 //
 // `verdict` computes the merge verdict line from <runDir>/out/verify.json (checked against the
 // findings schema) and <runDir>/out/coverage.json: exit 0 and the line on stdout, also written
@@ -24,8 +27,8 @@
 // blocking or major entry, a finding is never older (pre-existing) than a source, and a question
 // is well formed. Exit 0 and "report ok", or exit 1 and one line per problem.
 
-import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** Keywords that carry no validation meaning. */
@@ -192,6 +195,74 @@ export function loadSchema(name) {
 }
 
 /** The review's worker axes, as the engine names them. */
+/**
+ * Findings whose location is not in the repository under review. A finding is read against the
+ * wrong code when its file is outside the root; this catches it from the file alone.
+ *   - an absolute `file` outside the root: any entry that is not DECLINED (a declined `outside-root`
+ *     entry is the verifier doing its job);
+ *   - a relative `file` that leaves the root through `..`, or that does not exist under it: a
+ *     CONFIRMED or PARTIAL entry, unless its evidence is the absence of that file.
+ * `sites` are held to the same rules. Returns one line per problem.
+ */
+export function confinementErrors(value, root) {
+  const errors = [];
+  if (typeOf(value) !== "object" || !Array.isArray(value.codeReviewFindings)) return errors;
+  const roots = new Set([resolve(root)]);
+  try {
+    roots.add(realpathSync(root));
+  } catch {
+    // a root that does not exist leaves only the lexical form
+  }
+  const under = (path) => [...roots].some((base) => path === base || path.startsWith(base + sep));
+  const check = (where, entry, file) => {
+    if (typeof file !== "string" || file === "") return;
+    const real = entry.verdict === "CONFIRMED" || entry.verdict === "PARTIAL";
+    if (isAbsolute(file)) {
+      let path = resolve(file);
+      if (!under(path)) {
+        try {
+          path = realpathSync(path);
+        } catch {
+          // keep the lexical form
+        }
+      }
+      if (!under(path) && entry.verdict !== "DECLINED") {
+        errors.push(`${where}: ${display(file)} is outside the repository under review (${display(root)})`);
+      }
+      return;
+    }
+    if (!real) return;
+    const path = resolve(root, file);
+    if (!under(path)) errors.push(`${where}: ${display(file)} leaves the repository under review (${display(root)})`);
+    else if (entry.evidenceBasis !== "absence-of-file" && !existsSync(path)) {
+      errors.push(`${where}: ${display(file)} does not exist under the repository under review (${display(root)})`);
+    }
+  };
+  value.codeReviewFindings.forEach((entry, index) => {
+    if (typeOf(entry) !== "object") return;
+    check(`codeReviewFindings[${String(index)}].file`, entry, entry.file);
+    if (Array.isArray(entry.sites)) {
+      entry.sites.forEach((site, at) => {
+        if (typeOf(site) === "object") check(`codeReviewFindings[${String(index)}].sites[${String(at)}].file`, entry, site.file);
+      });
+    }
+  });
+  return errors;
+}
+
+/** The root of the run a findings file belongs to: <runDir>/meta.json, one or two levels above it. */
+function runRootOf(file) {
+  for (const dir of [dirname(file), dirname(dirname(file))]) {
+    try {
+      const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+      if (typeOf(meta) === "object" && typeof meta.root === "string" && meta.root !== "") return meta.root;
+    } catch {
+      // no meta here
+    }
+  }
+  return undefined;
+}
+
 export const AXES = ["falsifiability", "correctness", "security", "radius", "delivery", "standards", "spec"];
 
 const oneLine = (text) => clean(text).replace(/\s+/g, " ").trim();
@@ -368,6 +439,12 @@ function verdictMain(runDir) {
       );
     }
     findings = value.codeReviewFindings;
+    if (Array.isArray(value.readsOutsideRoot) && value.readsOutsideRoot.length > 0) {
+      return refuse(`the verifier read outside the repository under review: ${value.readsOutsideRoot.join(", ")}`);
+    }
+    const root = runRootOf(verifyFile);
+    const outside = root === undefined ? [] : confinementErrors(value, root);
+    if (outside.length > 0) return refuse(`${verifyFile}: ${outside[0]}`);
   } catch (err) {
     return refuse(`${verifyFile} is not a readable bare JSON object - ${reason(err)}`);
   }
@@ -493,9 +570,10 @@ function main(argv) {
     return 2;
   }
   const [name, file] = argv;
-  if (argv.length !== 2 || !SCHEMAS.includes(name)) {
+  const rootFlag = argv.length === 4 && argv[2] === "--root" ? argv[3] : undefined;
+  if ((argv.length !== 2 && rootFlag === undefined) || !SCHEMAS.includes(name)) {
     process.stderr.write(
-      "usage: node check.mjs <findings|delivery> <file.json> | node check.mjs verdict|report <runDir>\n"
+      "usage: node check.mjs <findings|delivery> <file.json> [--root <dir>] | node check.mjs verdict|report <runDir>\n"
     );
     return 2;
   }
@@ -510,6 +588,9 @@ function main(argv) {
     return 1;
   }
   const errors = validate(loadSchema(name), value);
+  // The location rule needs the root: --root, else the meta.json of the run the file belongs to.
+  const root = name === "findings" ? (rootFlag ?? runRootOf(file)) : undefined;
+  if (errors.length === 0 && root !== undefined) errors.push(...confinementErrors(value, root));
   if (errors.length > 0) process.stdout.write(errors.join("\n") + "\n");
   return errors.length > 0 ? 1 : 0;
 }

@@ -59,8 +59,8 @@ function compile(source) {
 const OLD_RUN = compile(OLD_SRC);
 const NEW_RUN = compile(NEW_SRC);
 
-const ARGS_SPECS = { runDir: "/tmp/af-review.X1", plan: "Add the lot deadline.", hasSpecs: true };
-const ARGS_NO_SPECS = { runDir: "/tmp/af-review.X1", plan: "", hasSpecs: false };
+const ARGS_SPECS = { runDir: "/tmp/af-review.X1", root: "/work/repo", plan: "Add the lot deadline.", hasSpecs: true };
+const ARGS_NO_SPECS = { runDir: "/tmp/af-review.X1", root: "/work/repo", plan: "", hasSpecs: false };
 
 const FINDINGS = { codeReviewFindings: [] };
 const DELIVERY = {
@@ -153,9 +153,16 @@ function withoutAddedSteps(outcome) {
   };
 }
 
+// Every output schema gained the self-report of reads outside the repository under review; nothing else.
+function withoutReadsField(schema) {
+  const copy = structuredClone(schema);
+  delete copy.properties.readsOutsideRoot;
+  return copy;
+}
+
 // The verify schema gained the nit severity and the optional decision object; nothing else.
 function withoutAddedVerifyFields(schema) {
-  const copy = structuredClone(schema);
+  const copy = withoutReadsField(schema);
   const props = copy.properties.codeReviewFindings.items.properties;
   delete props.decision;
   delete props.title;
@@ -166,7 +173,7 @@ function withoutAddedVerifyFields(schema) {
 
 function withoutAddedFields(schemas) {
   const { report, ...rest } = schemas;
-  return { ...rest, verify: withoutAddedVerifyFields(schemas.verify) };
+  return { ...rest, delivery: withoutReadsField(schemas.delivery), verify: withoutAddedVerifyFields(schemas.verify) };
 }
 
 // The models and efforts are set per step in the new engine's table; the original used its own.
@@ -177,8 +184,23 @@ const withoutModelChoice = (opts) => {
 
 const optsOf = (call) =>
   withoutModelChoice(
-    call.opts.label === "verify" && call.opts.schema ? { ...call.opts, schema: withoutAddedVerifyFields(call.opts.schema) } : call.opts
+    call.opts.label === "verify" && call.opts.schema
+      ? { ...call.opts, schema: withoutAddedVerifyFields(call.opts.schema) }
+      : call.opts.label === "delivery" && call.opts.schema
+        ? { ...call.opts, schema: withoutReadsField(call.opts.schema) }
+        : call.opts
   );
+
+// Every prompt ends with the one confinement block; the original prompt (and the verify extra) come before it.
+const BLOCK_OPEN = "\n\n<repository-root>\n";
+function splitBlock(prompt) {
+  const at = prompt.lastIndexOf(BLOCK_OPEN);
+  assert.notEqual(at, -1, "the prompt has no repository-root block");
+  const block = prompt.slice(at);
+  assert.ok(block.endsWith("\n</repository-root>"), "the block is last");
+  assert.ok(block.includes("/work/repo"), "the block names the root");
+  return { head: prompt.slice(0, at), block };
+}
 
 describe("the built engine is equivalent to the agent-flows engine at d746331", () => {
   for (const scenario of SCENARIOS) {
@@ -195,12 +217,13 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       );
       for (const [index, call] of inherited.entries()) {
         const expected = original[index].prompt;
+        const { head } = splitBlock(call.prompt);
         if (EXTENDED_PROMPTS.includes(call.opts.label)) {
-          assert.ok(carriesEveryLine(call.prompt, expected), `${call.opts.label}: a line of the original prompt is missing or reordered`);
+          assert.ok(carriesEveryLine(head, expected), `${call.opts.label}: a line of the original prompt is missing or reordered`);
         } else if (APPENDED_PROMPTS.includes(call.opts.label)) {
-          assert.ok(call.prompt.startsWith(expected), `${call.opts.label}: the original prompt is not carried first`);
+          assert.ok(head.startsWith(expected), `${call.opts.label}: the original prompt is not carried first`);
         } else {
-          assert.equal(call.prompt, expected, `${call.opts.label}: prompt differs`);
+          assert.equal(head, expected, `${call.opts.label}: prompt differs`);
         }
       }
       assert.deepEqual(after.phases.slice(0, 3), before.phases.slice(0, 3));

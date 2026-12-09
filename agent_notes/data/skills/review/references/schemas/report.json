@@ -2,6 +2,7 @@
   "type": "object",
   "title": "reviewReport",
   "properties": {
+    "readsOutsideRoot": { "type": "array", "items": { "type": "string" } },
     "findings": {
       "type": "array",
       "items": {

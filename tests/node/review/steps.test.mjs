@@ -70,7 +70,7 @@ describe("the engine's step table", () => {
       return opts.label === "verify" ? { codeReviewFindings: [] } : opts.label === "delivery" ? { specSourcesProvided: true, codeReviewDelivery: [] } : `${opts.label} output`;
     };
     const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
-    await run({ runDir: "/tmp/run", hasSpecs: true }, agent, parallel, () => {}, () => {});
+    await run({ runDir: "/tmp/run", root: "/work/repo", hasSpecs: true }, agent, parallel, () => {}, () => {});
     assert.deepEqual(calls.map((c) => c.label).sort(), Object.keys(EXPECTED).sort());
     for (const call of calls) {
       assert.equal(call.model, EXPECTED[call.label][0], `${call.label}: model`);

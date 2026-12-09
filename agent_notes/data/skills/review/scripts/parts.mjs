@@ -246,13 +246,17 @@ export function partitionFiles(files) {
   return { parts: numbered, notes };
 }
 
+/** The first line of every material file: the step agents start elsewhere, so the root is stated. */
+export const repositoryNote = (root) => `Repository under review: ${root}. All paths below are relative to it.`;
+
 /** The text of one part's material file: its files and their diff hunks only. */
-export function renderPartMaterial(part, total, stats, runDir) {
+export function renderPartMaterial(part, total, stats, runDir, root) {
   const byPath = new Map(stats.map((file) => [file.path, file]));
   const inPart = new Set(part.files);
   const everything = part.files.reduce((sum, path) => sum + (byPath.get(path)?.lines ?? 0), 0);
   const context = (part.context ?? []).filter((path) => !inPart.has(path));
   const lines = [
+    ...(root === undefined ? [] : [repositoryNote(root), ""]),
     `# Review material, part ${String(part.n)} of ${String(total)}`,
     "",
     `This file holds the diff hunks of this part only: ${String(part.lines)} changed source lines, ${String(everything)} changed lines in ${String(part.files.length)} file(s) with the tests that go with that source. The full material of the whole change is ${runDir}/material.md; the other parts are material.part-<n>.md beside this file.`,

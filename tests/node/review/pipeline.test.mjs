@@ -79,7 +79,8 @@ async function runEngine(runDir, args, { verify, failing = [] }) {
     for (const thunk of thunks) out.push(await thunk());
     return out;
   };
-  const result = await ENGINE({ runDir, ...args }, agent, parallel, () => {}, () => {});
+  const root = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8")).root;
+  const result = await ENGINE({ runDir, root, ...args }, agent, parallel, () => {}, () => {});
   mkdirSync(join(runDir, "out"), { recursive: true });
   writeFileSync(join(runDir, "out", "verify.json"), JSON.stringify(result.verify));
   writeFileSync(join(runDir, "out", "coverage.json"), JSON.stringify(result.coverage));

@@ -913,3 +913,105 @@ def test_saved_runs_have_no_confirmed_finding_without_a_file():
                 assert str(finding.get("file") or "").strip(), f"{path.relative_to(REPO)}: {finding.get('claim', '')[:60]!r}"
                 seen += 1
     assert seen > 0
+
+
+# ---------------------------------------------------------------------------------------------
+# Reads outside the repository under review
+
+
+def _transcript(dir_, name, calls):
+    """A transcript with one assistant line per tool call: [(tool, input)]."""
+    lines = []
+    for tool, tool_input in calls:
+        lines.append(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "x"}, {"type": "tool_use", "name": tool, "input": tool_input}]}}))
+    (dir_ / name).write_text("\n".join(lines) + "\n")
+
+
+def test_reads_counts_paths_inside_and_outside_the_root(tmp_path):
+    root = tmp_path / "copy"
+    root.mkdir()
+    steps = tmp_path / "transcripts"
+    steps.mkdir()
+    _transcript(steps, "agent-correctness.jsonl", [
+        ("Read", {"file_path": f"{root}/todoapp/handlers.py"}),
+        ("Grep", {"pattern": "x", "path": f"{root}/todoapp"}),
+        ("Read", {"file_path": "/real/checkout/todoapp/handlers.py"}),
+        ("Read", {"file_path": "todoapp/app.py"}),
+        ("Glob", {"pattern": "**/*.py"}),
+        ("Bash", {"command": "ls"}),
+    ])
+    _transcript(steps, "agent-verify.jsonl", [("Read", {"file_path": "/real/checkout/todoapp/handlers.py"})])
+    (steps / "notes.jsonl").write_text(json.dumps({"type": "tool_use", "input": {"file_path": "/ignored"}}) + "\n")
+    counts = ev.count_reads(steps, root)
+    assert counts["inside"] == 2
+    assert counts["outside"] == 3
+    assert counts["outside_paths"] == {"/real/checkout/todoapp/handlers.py": 2, "todoapp/app.py": 1}
+
+
+def test_reads_treats_a_prefix_lookalike_as_outside_and_the_private_alias_as_inside(tmp_path):
+    root = tmp_path / "copy"
+    root.mkdir()
+    steps = tmp_path / "t"
+    steps.mkdir()
+    _transcript(steps, "agent-a.jsonl", [("Read", {"file_path": f"{root}-other/x.py"}), ("Read", {"file_path": f"{root.resolve()}/x.py"})])
+    counts = ev.count_reads(steps, root)
+    assert (counts["inside"], counts["outside"]) == (1, 1)
+
+
+def test_reads_subcommand_prints_the_outside_paths_and_writes_reads_json(tmp_path, capsys):
+    root = tmp_path / "copy"
+    root.mkdir()
+    steps = tmp_path / "t"
+    steps.mkdir()
+    _transcript(steps, "agent-a.jsonl", [("Read", {"file_path": f"{root}/a.py"}), ("Read", {"file_path": "/real/a.py"})])
+    out = tmp_path / "reads.json"
+    code = ev.main(["reads", str(steps), "--root", str(root), "--out", str(out)])
+    text = capsys.readouterr().out
+    assert code == 1
+    assert "inside 1, outside 1" in text and "outside: /real/a.py" in text
+    assert json.loads(out.read_text()) == {"inside": 1, "outside": 1}
+
+
+def test_compare_excludes_a_contaminated_run_and_says_so(tmp_path):
+    case = "todo-hollow-test"
+    put_run(tmp_path, case, "old", 1, all_but(case))
+    put_run(tmp_path, case, "new", 1, all_but(case))
+    put_run(tmp_path, case, "new", 2, all_but(case, skip={"P1", "P2"}))
+    (tmp_path / case / "new" / "2" / "reads.json").write_text(json.dumps({"inside": 10, "outside": 4}))
+    (tmp_path / case / "new" / "1" / "reads.json").write_text(json.dumps({"inside": 12, "outside": 0}))
+    passed, text = ev.compare(str(tmp_path))
+    assert "CONTAMINATED 2: 4 read(s) outside the repository" in text
+    assert "1 run(s) CONTAMINATED and excluded" in text
+    assert passed, text
+    row = next(line for line in text.splitlines() if line.startswith(case) and " new " in line[:30] and "CONTAMINATED" not in line)
+    assert row.split()[2] == "1", f"only the clean run is counted: {row}"
+    assert "2/2" in row
+
+
+def test_compare_does_not_let_a_contaminated_run_supply_recall(tmp_path):
+    case = "todo-hollow-test"
+    put_run(tmp_path, case, "old", 1, all_but(case))
+    put_run(tmp_path, case, "new", 1, all_but(case, skip={"P1"}))
+    put_run(tmp_path, case, "new", 2, all_but(case))
+    (tmp_path / case / "new" / "2" / "reads.json").write_text(json.dumps({"inside": 1, "outside": 1}))
+    passed, text = ev.compare(str(tmp_path))
+    assert not passed
+    assert f"{case}: new recall 1/2 below old 2/2" in text
+
+
+def test_compare_fails_when_every_run_of_an_engine_is_contaminated(tmp_path):
+    case = "todo-hollow-test"
+    put_run(tmp_path, case, "old", 1, all_but(case))
+    put_run(tmp_path, case, "new", 1, all_but(case))
+    (tmp_path / case / "new" / "1" / "reads.json").write_text(json.dumps({"inside": 0, "outside": 3}))
+    passed, text = ev.compare(str(tmp_path))
+    assert not passed
+    assert f"{case}: every new run is CONTAMINATED" in text
+
+
+def test_compare_counts_runs_with_no_reads_json(tmp_path):
+    case = "todo-hollow-test"
+    put_run(tmp_path, case, "old", 1, all_but(case))
+    put_run(tmp_path, case, "new", 1, all_but(case))
+    _, text = ev.compare(str(tmp_path))
+    assert "2 run(s) have no reads.json" in text

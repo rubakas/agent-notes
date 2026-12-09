@@ -1,0 +1,265 @@
+// A step never reads outside the repository under review: the block every prompt carries, the
+// self-report that fails a dimension, the location rule of check.mjs, and the root the capture states.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
+const CAPTURE = join(SKILL, "scripts", "capture.mjs");
+const CHECK = join(SKILL, "scripts", "check.mjs");
+const ENGINE_SRC = readFileSync(join(SKILL, "engine", "review.js"), "utf8");
+const TEMPLATE_SRC = readFileSync(join(SKILL, "engine", "review.template.js"), "utf8");
+
+const ENGINE = vm.runInThisContext(
+  `(async function (args, agent, parallel, phase, log, pipeline) {\n${ENGINE_SRC.replace("export const meta", "const meta")}\n})`,
+  { filename: "engine.js" }
+);
+
+const ROOT = "/work/under review/repo";
+const RUN = "/work/under review/repo/.af-review/r1";
+const SCHEMA_STEPS = ["delivery", "verify", "writeup"];
+const PARTS = [
+  { n: 1, files: ["a/x.py"], lines: 500 },
+  { n: 2, files: ["b/y.py"], lines: 400 },
+];
+
+async function runEngine(args, answer = () => undefined) {
+  const calls = [];
+  const logs = [];
+  const agent = async (prompt, opts) => {
+    calls.push({ prompt, opts });
+    const custom = answer(opts.label, prompt);
+    if (custom !== undefined) return custom;
+    if (opts.label.startsWith("verify")) return { codeReviewFindings: [] };
+    if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };
+    if (opts.label === "writeup") return { findings: [], questions: [], nits: [], dropped: { raised: 0, refuted: 0, answered: 0 } };
+    return `${opts.label} output`;
+  };
+  const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
+  const pipeline = async (items, fn) => Promise.all(items.map((item) => fn(item).catch(() => null)));
+  const value = await ENGINE({ runDir: RUN, root: ROOT, hasSpecs: true, ...args }, agent, parallel, () => {}, (line) => logs.push(line), pipeline);
+  return { calls, logs, value };
+}
+
+const blockOf = (prompt) => prompt.slice(prompt.lastIndexOf("\n\n<repository-root>\n"));
+// The sentences every step shares: the block up to the sentence that says how the step reports.
+const sharedPart = (block) => block.slice(0, block.indexOf(" Fill `readsOutsideRoot`") >= 0 ? block.indexOf(" Fill `readsOutsideRoot`") : block.indexOf(" End your answer"));
+
+describe("the confinement block in every step prompt", () => {
+  it("names the root, requires absolute paths under it, forbids relative ones and gives the reason", async () => {
+    const { calls } = await runEngine({});
+    assert.deepEqual(
+      calls.map((call) => call.opts.label).sort(),
+      ["brief", "correctness", "delivery", "falsifiability", "radius", "security", "spec", "standards", "verify", "writeup"]
+    );
+    for (const { prompt, opts } of calls) {
+      const block = blockOf(prompt);
+      assert.ok(block.includes(`\`${ROOT}\``), `${opts.label}: the root is missing`);
+      assert.match(block, /MUST be absolute and under/, opts.label);
+      assert.ok(block.includes(`under the run directory \`${RUN}\``), opts.label);
+      assert.match(block, /a relative path is forbidden/, opts.label);
+      assert.ok(block.includes(`prefix them with \`${ROOT}/\``), `${opts.label}: no prefix instruction`);
+      assert.match(block, /DIFFERENT checkout/, opts.label);
+      assert.match(block, /review the wrong code without any sign of it/, `${opts.label}: no reason`);
+      assert.ok(block.endsWith("\n</repository-root>"), opts.label);
+    }
+  });
+
+  it("is one fragment: the shared part is byte-identical across the steps", async () => {
+    const { calls } = await runEngine({});
+    const shared = new Set(calls.map((call) => sharedPart(blockOf(call.prompt))));
+    assert.equal(shared.size, 1, [...shared].join("\n---\n"));
+    assert.equal(TEMPLATE_SRC.split("<repository-root>").length - 1, 1, "the template holds the fragment once");
+    assert.ok(ENGINE_SRC.includes("<repository-root>"), "the built review.js carries it");
+  });
+
+  it("says how each step reports: a field for the schema steps, a closing line for the text steps", async () => {
+    const { calls } = await runEngine({});
+    for (const { prompt, opts } of calls) {
+      const block = blockOf(prompt);
+      if (SCHEMA_STEPS.includes(opts.label)) assert.match(block, /Fill `readsOutsideRoot`/, opts.label);
+      else assert.match(block, /End your answer with one last line, `READS OUTSIDE ROOT: none`/, opts.label);
+    }
+  });
+
+  it("tells the verifier to decline an entry outside the root as outside-root", async () => {
+    const { calls } = await runEngine({});
+    for (const call of calls) {
+      const has = /`outside-root:`/.test(blockOf(call.prompt));
+      assert.equal(has, call.opts.label === "verify", call.opts.label);
+    }
+  });
+
+  it("is in every part's prompts too, and the part material names the root", async () => {
+    const { calls } = await runEngine({ parts: PARTS, hasSpecs: false });
+    const labels = calls.map((call) => call.opts.label);
+    assert.ok(labels.includes("correctness 2/2") && labels.includes("verify 1/2"));
+    for (const call of calls) assert.ok(blockOf(call.prompt).includes(`\`${ROOT}\``), call.opts.label);
+  });
+
+  it("refuses to start without an absolute root", async () => {
+    await assert.rejects(runEngine({ root: undefined }), /requires args\.root/);
+    await assert.rejects(runEngine({ root: "relative/repo" }), /requires args\.root/);
+  });
+});
+
+describe("the self-report of reads outside the root", () => {
+  it("accepts `none` and a missing line, and does not pass the line on", async () => {
+    const { value, calls } = await runEngine({}, (label) => (label === "correctness" ? "a finding\nREADS OUTSIDE ROOT: none" : undefined));
+    assert.deepEqual(value.coverage.failed, []);
+    const verify = calls.find((call) => call.opts.label === "verify").prompt;
+    assert.ok(verify.includes("a finding"));
+    assert.ok(!verify.includes("READS OUTSIDE ROOT: none\n") || verify.indexOf("READS OUTSIDE ROOT: none") > verify.indexOf("<repository-root>"));
+  });
+
+  it("fails a text dimension that names a path, with the paths in the reason", async () => {
+    const { value } = await runEngine({}, (label) => (label === "security" ? "x\nREADS OUTSIDE ROOT: /real/checkout/a.py, /real/checkout/b.py" : undefined));
+    assert.deepEqual(value.coverage.failed, [
+      { step: "security", reason: "read outside the repository under review: /real/checkout/a.py, /real/checkout/b.py" },
+    ]);
+    assert.ok(!value.coverage.ran.includes("security"));
+    assert.ok(value.coverage.ran.includes("correctness"));
+  });
+
+  it("fails the delivery dimension from its readsOutsideRoot field", async () => {
+    const { value } = await runEngine({}, (label) =>
+      label === "delivery" ? { specSourcesProvided: true, codeReviewDelivery: [], readsOutsideRoot: ["/real/checkout/spec.md"] } : undefined
+    );
+    assert.deepEqual(value.coverage.failed.map((entry) => entry.step), ["delivery"]);
+    assert.match(value.coverage.failed[0].reason, /\/real\/checkout\/spec\.md/);
+  });
+
+  it("names the failed part when one part reads outside the root", async () => {
+    const { value } = await runEngine({ parts: PARTS, hasSpecs: false }, (label) =>
+      label === "correctness 2/2" ? "x\nREADS OUTSIDE ROOT: /real/checkout/y.py" : undefined
+    );
+    assert.deepEqual(value.coverage.failed.map((entry) => entry.step), ["correctness[part 2]"]);
+  });
+
+  it("ends the run when the radius or the verifier read outside the root, and drops a writeup that did", async () => {
+    await assert.rejects(runEngine({}, (label) => (label === "radius" ? "r\nREADS OUTSIDE ROOT: /real/a.py" : undefined)), /radius read outside the repository under review: \/real\/a\.py/);
+    await assert.rejects(
+      runEngine({}, (label) => (label === "verify" ? { codeReviewFindings: [], readsOutsideRoot: ["/real/a.py"] } : undefined)),
+      /verify read outside the repository under review/
+    );
+    const { value, logs } = await runEngine({}, (label) => (label === "writeup" ? { findings: [], questions: [], nits: [], dropped: {}, readsOutsideRoot: ["/real/a.py"] } : undefined));
+    assert.ok(!("report" in value));
+    assert.ok(logs.some((line) => /writeup read outside the repository under review/.test(line)));
+  });
+});
+
+describe("check.mjs findings: the location rule", () => {
+  const run = (...args) => spawnSync(process.execPath, [CHECK, ...args], { encoding: "utf8" });
+  const entry = (over) => ({
+    claim: "c", file: "src/a.py", line: 1, quote: "q", verdict: "CONFIRMED", citationAccurate: true, evidenceBasis: "file-content",
+    remedyScope: "single-site", sites: [], scope: "introduced", kind: "defect", severity: "major", severityRationale: "r",
+    probes: { guard: "none", reachability: "reachable", remedy: "fix", callers: "one", scope: "diff" }, correctedWording: "", ...over,
+  });
+  function fixture(entries, meta = true) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "review-conf.")));
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "a.py"), "x = 1\n");
+    const runDir = join(dir, "run");
+    mkdirSync(join(runDir, "out"), { recursive: true });
+    if (meta) writeFileSync(join(runDir, "meta.json"), JSON.stringify({ root: repo }));
+    const file = join(runDir, "out", "verify.json");
+    writeFileSync(file, JSON.stringify({ codeReviewFindings: entries }));
+    return { dir, repo, runDir, file };
+  }
+
+  it("accepts a relative file that exists and an absolute one under the root", () => {
+    const relative = fixture([entry({})]);
+    assert.equal(run("findings", relative.file).status, 0, run("findings", relative.file).stdout);
+    const abs = fixture([entry({})]);
+    writeFileSync(abs.file, JSON.stringify({ codeReviewFindings: [entry({ file: join(abs.repo, "src", "a.py") })] }));
+    assert.equal(run("findings", abs.file).status, 0);
+  });
+
+  it("rejects an absolute file outside the root, naming it", () => {
+    const { file } = fixture([entry({ file: "/real/checkout/src/a.py" })]);
+    const out = run("findings", file);
+    assert.equal(out.status, 1);
+    assert.match(out.stdout, /codeReviewFindings\[0\]\.file: "\/real\/checkout\/src\/a\.py" is outside the repository under review/);
+  });
+
+  it("rejects a relative file that is missing under the root or leaves it through ..", () => {
+    const missing = run("findings", fixture([entry({ file: "src/gone.py" })]).file);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stdout, /does not exist under the repository under review/);
+    const escaping = run("findings", fixture([entry({ file: "../outside.py" })]).file);
+    assert.equal(escaping.status, 1);
+    assert.match(escaping.stdout, /leaves the repository under review/);
+  });
+
+  it("holds the sites to the same rule", () => {
+    const { file } = fixture([entry({ remedyScope: "sites-differ", sites: [{ file: "/real/checkout/b.py", line: 2, remedySafe: true, remedyNote: "n" }] })]);
+    const out = run("findings", file);
+    assert.equal(out.status, 1);
+    assert.match(out.stdout, /sites\[0\]\.file/);
+  });
+
+  it("lets a declined entry and an absence-of-file entry through, as the verifier writes them", () => {
+    const { file } = fixture([
+      entry({ file: "/real/checkout/src/a.py", verdict: "DECLINED", citationAccurate: false, severityRationale: "outside-root: read in another checkout" }),
+      entry({ file: "src/never-written.py", evidenceBasis: "absence-of-file" }),
+      entry({ file: "radius", verdict: "UNVERIFIABLE", line: 0 }),
+    ]);
+    assert.equal(run("findings", file).status, 0, run("findings", file).stdout);
+  });
+
+  it("takes the root from --root, and applies no rule without any root", () => {
+    const { file, repo } = fixture([entry({ file: "src/gone.py" })], false);
+    assert.equal(run("findings", file).status, 0, "no meta.json and no --root: the rule is off");
+    assert.equal(run("findings", file, "--root", repo).status, 1);
+  });
+
+  it("makes the verdict refuse on an outside file or a self-reported outside read", () => {
+    const outside = fixture([entry({ file: "/real/checkout/src/a.py" })]);
+    assert.match(run("verdict", outside.runDir).stdout, /^Verdict not established: .*outside the repository under review/);
+    const reported = fixture([]);
+    writeFileSync(reported.file, JSON.stringify({ codeReviewFindings: [], readsOutsideRoot: ["/real/checkout/a.py"] }));
+    writeFileSync(join(reported.runDir, "out", "coverage.json"), JSON.stringify({ ran: ["falsifiability", "correctness", "security", "radius", "standards"], failed: [], skipped: [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }] }));
+    assert.match(run("verdict", reported.runDir).stdout, /^Verdict not established: the verifier read outside the repository under review: \/real\/checkout\/a\.py/);
+  });
+});
+
+describe("the capture states the root", () => {
+  function repo() {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "review-root.")));
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1" };
+    const git = (...args) => {
+      const out = spawnSync("git", args, { cwd: dir, encoding: "utf8", env });
+      assert.equal(out.status, 0, out.stderr);
+    };
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "README.md"), "base\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    for (let i = 0; i < 24; i++) {
+      mkdirSync(join(dir, `pkg${String(i % 3)}`, "mod"), { recursive: true });
+      writeFileSync(join(dir, `pkg${String(i % 3)}`, "mod", `f${String(i)}.py`), Array.from({ length: 30 }, (_, n) => `v_${String(i)}_${String(n)} = ${String(n)}`).join("\n") + "\n");
+    }
+    git("add", "-A");
+    git("commit", "-q", "-m", "change");
+    const out = spawnSync(process.execPath, [CAPTURE, "--base", "HEAD~1"], { cwd: dir, encoding: "utf8", env });
+    return { dir, meta: JSON.parse(out.stdout) };
+  }
+
+  it("writes the root as the first line of material.md and of every part file", () => {
+    const { dir, meta } = repo();
+    const note = `Repository under review: ${dir}. All paths below are relative to it.`;
+    assert.equal(meta.root, dir);
+    assert.ok(meta.parts.length >= 2);
+    assert.equal(readFileSync(join(meta.runDir, "material.md"), "utf8").split("\n")[0], note);
+    for (const part of meta.parts) {
+      assert.equal(readFileSync(join(meta.runDir, `material.part-${String(part.n)}.md`), "utf8").split("\n")[0], note);
+    }
+  });
+});

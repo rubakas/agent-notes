@@ -396,7 +396,7 @@ async function runEngine(args, answer = () => undefined) {
   };
   const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
   const pipeline = async (items, fn) => Promise.all(items.map((item) => fn(item).catch(() => null)));
-  const value = await ENGINE({ runDir: "/run", hasSpecs: false, ...args }, agent, parallel, () => {}, (line) => logs.push(line), pipeline);
+  const value = await ENGINE({ runDir: "/run", root: "/work/repo", hasSpecs: false, ...args }, agent, parallel, () => {}, (line) => logs.push(line), pipeline);
   return { calls, logs, value };
 }
 
@@ -444,7 +444,7 @@ describe("the engine with parts", () => {
     };
     const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
     const pipeline = async (items, fn) => Promise.all(items.map((item) => fn(item)));
-    await ENGINE({ runDir: "/run", hasSpecs: false, parts: PARTS }, agent, parallel, () => {}, () => {}, pipeline);
+    await ENGINE({ runDir: "/run", root: "/work/repo", hasSpecs: false, parts: PARTS }, agent, parallel, () => {}, () => {}, pipeline);
     assert.ok(order.indexOf("start verify 1/3") < order.indexOf("start verify 3/3"), order.join(", "));
   });
 

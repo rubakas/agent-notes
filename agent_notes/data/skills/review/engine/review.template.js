@@ -52,6 +52,12 @@ if (!ARGS || !ARGS.runDir) {
   throw new Error('review requires args {runDir, plan?, hasSpecs} - start it through /review')
 }
 const runDir = String(ARGS.runDir)
+// The repository under review (meta.json `root`). Step agents start in the session's working
+// directory, which may be another checkout, so every prompt names the root and says to use it.
+if (!ARGS.root || !/^(\/|[A-Za-z]:[\\/])/.test(String(ARGS.root))) {
+  throw new Error('review requires args.root, the absolute path of the repository under review (the root in meta.json) - start it through /review')
+}
+const ROOT = String(ARGS.root).replace(/[\\/]+$/, '')
 const hasSpecs = ARGS.hasSpecs === true
 
 // A change that comes from a fork is read, never run: Standards and Spec then use the read-only
@@ -75,6 +81,42 @@ const PARTS = (Array.isArray(ARGS.parts) ? ARGS.parts : [])
   .sort((a, b) => a.n - b.n)
 const PART_NOTES = Array.isArray(ARGS.partNotes) ? ARGS.partNotes.map(String) : []
 const PART_FILES = [].concat(...PARTS.map((part) => part.files.map(String)))
+
+// The confinement block, appended to every step prompt by render(): one fragment, so it cannot
+// drift between steps. The last sentence says how the step reports its reads: a step with an output
+// schema has a field for it, a text step ends with a line the engine reads.
+const SCHEMA_STEPS = ['delivery', 'verify', 'writeup']
+const READS_LINE = 'READS OUTSIDE ROOT:'
+function confinement(name) {
+  const base =
+    '\n\n<repository-root>\nThe repository under review is at \x60' + ROOT + '\x60. Every path you pass to Read, Grep or Glob MUST be absolute and under \x60' + ROOT +
+    '\x60 or under the run directory \x60' + runDir + '\x60; a relative path is forbidden. The paths in the material files are relative to the root: prefix them with \x60' + ROOT +
+    '/\x60. Your session\u0027s working directory is a DIFFERENT checkout that may hold other code under the same file names, and reading it would make you review the wrong code without any sign of it, so never read it.'
+  const report = SCHEMA_STEPS.indexOf(name) >= 0
+    ? ' Fill \x60readsOutsideRoot\x60 with every path you opened outside the root, and leave it an empty array when there is none.'
+    : ' End your answer with one last line, \x60' + READS_LINE + ' none\x60, or \x60' + READS_LINE + '\x60 followed by every path you opened outside the root, separated by commas.'
+  const verifier = name === 'verify'
+    ? ' An entry whose \x60file\x60 is not under the root, or whose \x60quote\x60 you can find only in a file outside the root, is \x60DECLINED\x60 with \x60citationAccurate\x60 false and a \x60severityRationale\x60 that begins \x60outside-root:\x60.'
+    : ''
+  return base + report + verifier + '\n</repository-root>'
+}
+
+// What a step says it read outside the root: the `readsOutsideRoot` field of an object, or the last
+// READS OUTSIDE ROOT line of a text answer. A step that says nothing is taken to have read nothing.
+function outsideReads(out) {
+  if (out && typeof out === 'object' && !Array.isArray(out)) {
+    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '') : []
+  }
+  if (typeof out !== 'string') return []
+  const lines = out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) === 0)
+  if (lines.length === 0) return []
+  const value = lines[lines.length - 1].trim().slice(READS_LINE.length).trim().replace(/\x60/g, '')
+  if (value === '' || /^(none|n\/a|-|\(none\))\.?$/i.test(value)) return []
+  return value.split(',').map((item) => item.trim()).filter((item) => item !== '')
+}
+const withoutReadsLine = (out) =>
+  typeof out === 'string' ? out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) !== 0).join('\n').replace(/\s+$/, '') : out
+const outsideReason = (paths) => 'read outside the repository under review: ' + paths.join(', ')
 
 const NO_SPECS = '{"specSourcesProvided":false,"codeReviewDelivery":[]}'
 const NO_SPEC_FINDINGS =
@@ -112,12 +154,12 @@ function placeholdersIn(template) {
 }
 
 // A placeholder with no value is a wiring bug, not an empty section: fail loudly.
-function render(template, vars) {
+function render(template, vars, step) {
   const missing = placeholdersIn(template).filter(
     (name) => !Object.prototype.hasOwnProperty.call(vars, name)
   )
   if (missing.length > 0) throw new Error('prompt placeholder(s) with no value: ' + missing.join(', '))
-  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name])
+  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + confinement(step)
 }
 
 function text(value) {
@@ -141,12 +183,15 @@ const FAILED = {}
 // rendered outside the try so a wiring error is never mistaken for a step failure.
 async function optional(name, phaseTitle, vars, extra, key) {
   const slot = key || name
-  const prompt = render(PROMPTS[name], vars)
+  const prompt = render(PROMPTS[name], vars, name)
   let reason
   try {
     const out = await agent(prompt, options(name, phaseTitle, extra))
-    if (out !== null && out !== undefined) return out
-    reason = 'the step returned no output'
+    if (out !== null && out !== undefined) {
+      const outside = outsideReads(out)
+      if (outside.length === 0) return withoutReadsLine(out)
+      reason = outsideReason(outside)
+    } else reason = 'the step returned no output'
   } catch (err) {
     reason = err && err.message ? String(err.message) : String(err)
   }
@@ -161,11 +206,13 @@ const worker = (name, vars, extra) => optional(name, 'Review', vars, extra)
 // has no placeholder through which a marker for radius could reach it, so a failed radius
 // would vanish silently. A null result or a thrown agent() ends the run.
 async function required(name, phaseTitle, vars, extra, suffix) {
-  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars), options(name, phaseTitle, extra))
+  const out = await agent(render(PROMPTS[name] + (suffix || ''), vars, name), options(name, phaseTitle, extra))
   if (out === null || out === undefined) {
     throw new Error(name + ' returned no output - the review cannot continue without it')
   }
-  return out
+  const outside = outsideReads(out)
+  if (outside.length > 0) throw new Error(name + ' ' + outsideReason(outside) + ' - the review cannot continue on it')
+  return withoutReadsLine(out)
 }
 
 phase('Brief')
@@ -317,10 +364,15 @@ const entryLines =
 async function writeup() {
   try {
     const out = await agent(
-      render(PROMPTS.writeup, { verify: entryLines }),
+      render(PROMPTS.writeup, { verify: entryLines }, 'writeup'),
       options('writeup', 'Writeup', { schema: SCHEMAS.report })
     )
-    if (out !== null && out !== undefined) return out
+    if (out !== null && out !== undefined) {
+      const outside = outsideReads(out)
+      if (outside.length === 0) return out
+      log('writeup ' + outsideReason(outside) + ' - the report will be drawn from the verifier entries')
+      return null
+    }
     log('writeup returned no output - the report will be drawn from the verifier entries')
   } catch (err) {
     log('writeup failed (' + (err && err.message ? String(err.message) : String(err)) + ') - the report will be drawn from the verifier entries')

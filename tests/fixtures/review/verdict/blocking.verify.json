@@ -2,7 +2,7 @@
   "codeReviewFindings": [
     {
       "claim": "Spec: a bid placed after the extension is accepted when the lot's closing time has not moved",
-      "file": "app/models/bid.rb",
+      "file": "app/models/lot.rb",
       "line": 11,
       "quote": "lot.open?(now) && amount.positive?",
       "verdict": "CONFIRMED",

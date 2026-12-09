@@ -228,7 +228,8 @@ function cliView(built) {
 
   const runDir = json.runDir;
   const bodies = {};
-  let rendered = readFileSync(join(runDir, "material.md"), "utf8").replace(/\n$/u, "");
+  // The CLI states the repository root on the first line; the core renderer has no root to state.
+  let rendered = readFileSync(join(runDir, "material.md"), "utf8").replace(/\n$/u, "").replace(/^Repository under review: [^\n]*\n\n/u, "");
   for (const name of Object.keys(CLI_FILES)) {
     bodies[name] = readFileSync(join(runDir, CLI_FILES[name]), "utf8");
     rendered = rendered.split(join(runDir, CLI_FILES[name])).join(PATH_NAMES[name]);

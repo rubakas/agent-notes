@@ -1,6 +1,10 @@
 {
   "type": "object",
   "properties": {
+    "readsOutsideRoot": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "codeReviewFindings": {
       "type": "array",
       "items": {
