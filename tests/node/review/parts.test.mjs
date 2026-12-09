@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -41,14 +41,14 @@ const shuffled = (list, seed) => {
 
 describe("the threshold", () => {
   const files = (count, lines) => Array.from({ length: count }, (_, i) => file(`src/f${String(i)}.py`, lines));
-  it("needs parts above 1,500 changed source lines or above 25 source files, not at them", () => {
-    assert.equal(PARTS_MIN_LINES, 1500);
-    assert.equal(PARTS_MIN_FILES, 25);
-    assert.equal(PART_TARGET_LINES, 800);
-    assert.equal(needsParts(files(2, 750)), false);
-    assert.equal(needsParts([file("a.py", 750), file("b.py", 751)]), true);
-    assert.equal(needsParts(files(25, 1)), false);
-    assert.equal(needsParts(files(26, 1)), true);
+  it("needs parts above 3,000 changed source lines or above 60 source files, not at them", () => {
+    assert.equal(PARTS_MIN_LINES, 3000);
+    assert.equal(PARTS_MIN_FILES, 60);
+    assert.equal(PART_TARGET_LINES, 1500);
+    assert.equal(needsParts(files(2, 1500)), false);
+    assert.equal(needsParts([file("a.py", 1500), file("b.py", 1501)]), true);
+    assert.equal(needsParts(files(60, 1)), false);
+    assert.equal(needsParts(files(61, 1)), true);
     assert.equal(needsParts([]), false);
   });
 });
@@ -56,13 +56,13 @@ describe("the threshold", () => {
 describe("partitionFiles", () => {
   it("groups by the top two path segments", () => {
     const { parts } = partitionFiles([
-      file("app/models/a.rb", 700),
-      file("app/models/b.rb", 100),
-      file("app/views/c.erb", 700),
-      file("lib/x/d.rb", 800),
+      file("app/models/a.rb", 1300),
+      file("app/models/b.rb", 200),
+      file("app/views/c.erb", 1300),
+      file("lib/x/d.rb", 1500),
     ]);
     assert.deepEqual(parts.map((p) => p.files), [["app/models/a.rb", "app/models/b.rb"], ["app/views/c.erb"], ["lib/x/d.rb"]]);
-    assert.deepEqual(parts.map((p) => p.lines), [800, 700, 800]);
+    assert.deepEqual(parts.map((p) => p.lines), [1500, 1300, 1500]);
     assert.deepEqual(parts.map((p) => p.n), [1, 2, 3]);
   });
 
@@ -81,15 +81,15 @@ describe("partitionFiles", () => {
   });
 
   it("makes a single file over the target a part of its own and says so", () => {
-    const { parts, notes } = partitionFiles([file("a/b/small.py", 50), file("a/b/huge.py", 2500), file("a/b/tiny.py", 20)]);
+    const { parts, notes } = partitionFiles([file("a/b/small.py", 50), file("a/b/huge.py", 4500), file("a/b/tiny.py", 20)]);
     const huge = parts.find((p) => p.files.includes("a/b/huge.py"));
     assert.deepEqual(huge.files, ["a/b/huge.py"]);
-    assert.equal(huge.lines, 2500);
-    assert.ok(notes.some((note) => /part \d+ has 2500 changed lines, above the target of 800 \(one file\)/.test(note)), notes.join("|"));
+    assert.equal(huge.lines, 4500);
+    assert.ok(notes.some((note) => /part \d+ has 4500 changed lines, above the target of 1500 \(one file\)/.test(note)), notes.join("|"));
   });
 
   it("never makes more than eight parts, merging the smallest and recording it", () => {
-    const many = Array.from({ length: 12 }, (_, i) => file(`d${String(i).padStart(2, "0")}/x/f.py`, 550));
+    const many = Array.from({ length: 12 }, (_, i) => file(`d${String(i).padStart(2, "0")}/x/f.py`, 1000));
     const { parts, notes } = partitionFiles(many);
     assert.equal(MAX_PARTS, 8);
     assert.equal(parts.length, 8);
@@ -99,9 +99,9 @@ describe("partitionFiles", () => {
     assert.ok(notes.some((note) => /above the target/.test(note)), "a merged part above the target is recorded");
   });
 
-  it("spreads the parts evenly: 1,585 lines are two parts of about 800, not a full part and a short tail", () => {
-    const { parts } = partitionFiles([file("a/x/one.py", 745), file("b/x/two.py", 400), file("c/x/three.py", 400), file("d/x/four.py", 40)]);
-    assert.deepEqual(parts.map((p) => p.lines), [785, 800]);
+  it("spreads the parts evenly: 2,980 lines are two parts of about 1,500, not a full part and a short tail", () => {
+    const { parts } = partitionFiles([file("a/x/one.py", 1400), file("b/x/two.py", 750), file("c/x/three.py", 750), file("d/x/four.py", 80)]);
+    assert.deepEqual(parts.map((p) => p.lines), [1480, 1500]);
   });
 
   it("is deterministic on shuffled input", () => {
@@ -195,7 +195,7 @@ describe("partitioning by source files, with tests following their source", () =
     assert.equal(kinds.test.length, 23);
     assert.deepEqual(kinds.other.map((f) => f.path), ["CHANGELOG.md", "README.md", "agent_notes/data/cli/claude.yaml", "docs/BRAIN-DEMO.md"]);
     assert.equal(kinds.source.reduce((sum, f) => sum + f.lines, 0), 1585);
-    assert.equal(needsParts(BRAIN), true);
+    assert.equal(needsParts(BRAIN), false, "1,585 source lines is below the threshold: the brain change is reviewed whole");
   });
 
   it("has two parts, none without source, each within the target of source lines", () => {
@@ -243,15 +243,34 @@ describe("partitioning by source files, with tests following their source", () =
   });
 
   it("does not count tests or other files toward the thresholds or the part size", () => {
-    assert.equal(needsParts([file("pkg/a.py", 1000), file("tests/test_a.py", 900)]), false);
-    assert.equal(needsParts([file("pkg/a.py", 1500)]), false);
-    assert.equal(needsParts([file("pkg/a.py", 1000), file("CHANGELOG.md", 900)]), false);
-    assert.equal(needsParts([file("pkg/a.py", 1501)]), true);
-    assert.equal(needsParts(Array.from({ length: 26 }, (_, i) => file(`pkg/f${String(i)}.py`, 1))), true);
-    assert.equal(needsParts(Array.from({ length: 30 }, (_, i) => file(`tests/test_f${String(i)}.py`, 100))), false);
+    assert.equal(needsParts([file("pkg/a.py", 2000), file("tests/test_a.py", 2000)]), false);
+    assert.equal(needsParts([file("pkg/a.py", 3000)]), false);
+    assert.equal(needsParts([file("pkg/a.py", 2000), file("CHANGELOG.md", 2000)]), false);
+    assert.equal(needsParts([file("pkg/a.py", 3001)]), true);
+    assert.equal(needsParts(Array.from({ length: 61 }, (_, i) => file(`pkg/f${String(i)}.py`, 1))), true);
+    assert.equal(needsParts(Array.from({ length: 70 }, (_, i) => file(`tests/test_f${String(i)}.py`, 100))), false);
     const { parts: sized } = partitionFiles([file("pkg/a.py", 500), file("pkg/b.py", 90), file("tests/test_b.py", 800)]);
     assert.equal(sized.length, 1);
     assert.equal(sized[0].lines, 590);
+  });
+
+  it("reviews every current eval case whole: none comes out above the thresholds", () => {
+    const cases = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "eval", "review", "cases");
+    const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+    for (const id of readdirSync(cases)) {
+      const text = readFileSync(join(cases, id, "case.yaml"), "utf8");
+      if (!/^materialise: this-repo$/m.test(text)) continue;
+      const base = /^base: "?([^"\n]+)"?$/m.exec(text)[1];
+      const head = /^head: "?([^"\n]+)"?$/m.exec(text)[1];
+      const out = spawnSync("git", ["diff", "--numstat", `${base}..${head}`], { cwd: repo, encoding: "utf8" });
+      if (out.status !== 0) continue; // the commit is not in this clone
+      const files = out.stdout.split("\n").filter(Boolean).map((line) => {
+        const [added, removed, path] = line.split("\t");
+        return file(path, (Number(added) || 0) + (Number(removed) || 0));
+      });
+      assert.ok(files.length > 0, id);
+      assert.equal(needsParts(files), false, `${id} would be split`);
+    }
   });
 
   it("has no parts for a change with no source file", () => {
@@ -356,7 +375,7 @@ describe("capture", () => {
   });
 
   it("writes material.part-<n>.md beside material.md and records the parts in the output and meta.json", () => {
-    const meta = capture(repoWith(28, 30));
+    const meta = capture(repoWith(62, 30));
     assert.ok(meta.parts.length >= 2, JSON.stringify(meta.parts));
     assert.ok(existsSync(join(meta.runDir, "material.md")));
     const all = [];
@@ -370,7 +389,7 @@ describe("capture", () => {
       const others = meta.parts.filter((other) => other.n !== part.n).flatMap((other) => other.files);
       for (const path of others) assert.ok(!text.includes(`diff --git a/${path} b/${path}`), `${path} leaked into part ${String(part.n)}`);
     }
-    assert.equal(all.length, 28);
+    assert.equal(all.length, 62);
     assert.deepEqual(JSON.parse(readFileSync(join(meta.runDir, "meta.json"), "utf8")).parts, meta.parts);
     assert.ok(meta.parts.every((part) => Number.isInteger(part.lines) && part.lines > 0));
   });

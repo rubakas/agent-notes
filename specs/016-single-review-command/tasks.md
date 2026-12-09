@@ -91,7 +91,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 Changes made after the quality gate runs, each in its own commit on the branch; the requirement text is in `spec.md` (16j, 16k, 16l, 16m).
 
 - Path recording: `review-eval record` finds the repository root from the paths and refuses an empty or absolute `file` (`score` refuses a real finding with no file).
-- Parts: the partition builds parts from source files, tests follow their source; thresholds 1,500 source lines or 25 source files, target about 800 lines, spread evenly (16j).
+- Parts: the partition builds parts from source files, tests follow their source; thresholds 3,000 source lines or 60 source files, target about 1,500 lines, spread evenly; provisional, raised from 1,500 / 25 / 800 after the gate measured a split at 1,585 lines at +40% tokens for no gain (16j).
 - Confinement: every step prompt names the repository root; a step reports reads outside it; `check.mjs` and `review-eval reads` enforce it; a harness result file under `tool-results/toolu_*` is not a read (16k).
 - Callers outside the change: the radius step answers a required `External callers` section, which correctness and security already receive; a short defect-class checklist in the correctness prompt (16m).
 - One verify per defect: findings index, script merge, chunked verify, shorter verifier and spec/delivery output (16l).

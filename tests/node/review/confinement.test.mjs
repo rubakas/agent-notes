@@ -268,7 +268,7 @@ describe("the capture states the root", () => {
     writeFileSync(join(dir, "README.md"), "base\n");
     git("add", "-A");
     git("commit", "-q", "-m", "base");
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 62; i++) {
       mkdirSync(join(dir, `pkg${String(i % 3)}`, "mod"), { recursive: true });
       writeFileSync(join(dir, `pkg${String(i % 3)}`, "mod", `f${String(i)}.py`), Array.from({ length: 30 }, (_, n) => `v_${String(i)}_${String(n)} = ${String(n)}`).join("\n") + "\n");
     }

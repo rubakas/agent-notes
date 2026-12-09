@@ -4,10 +4,10 @@
 //   node:  import { classifyFiles, diffFileStats, needsParts, partitionFiles, renderPartMaterial } from "./parts.mjs"
 
 /** A change with more changed source lines than this, or more source files than the next constant, is reviewed in parts. */
-export const PARTS_MIN_LINES = 1500;
-export const PARTS_MIN_FILES = 25;
+export const PARTS_MIN_LINES = 3000;
+export const PARTS_MIN_FILES = 60;
 /** The size one part is packed to, in changed source lines. A single larger file is a part of its own. */
-export const PART_TARGET_LINES = 800;
+export const PART_TARGET_LINES = 1500;
 /** Never more parts than this: the smallest are merged. */
 export const MAX_PARTS = 8;
 
@@ -166,7 +166,7 @@ export function partitionFiles(files) {
     groups.get(key).push(file);
   }
 
-  // Packed to the target, but spread evenly: 1,585 lines are two parts of about 800, not 800 and 785 in
+  // Packed to the target, but spread evenly: 2,980 lines are two parts of about 1,500, not 1,500 and 1,480 in
   // two and a short tail in a third. The units (a directory group, or its files when the group is too big
   // for one part) are placed largest first into the part where they leave the least room (best fit), so
   // related files stay together and the number of parts is the least the sizes allow.
