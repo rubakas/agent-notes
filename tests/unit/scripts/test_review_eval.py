@@ -1078,3 +1078,176 @@ def test_score_prints_a_near_miss_title_on_stderr(tmp_path, capsys):
     assert code == 0
     assert json.loads(captured.out)["near_misses"][defect["id"]]
     assert f"near miss {defect['id']}: 'An odd wording of it'" in captured.err
+
+
+# ---------------------------------------------------------------------------------------------
+# optional defects, alternate files, a decoy with a severity floor, adjudication
+
+
+def make_case(tmp_path, doc, name="c1"):
+    cases = tmp_path / "cases"
+    (cases / name).mkdir(parents=True, exist_ok=True)
+    (cases / name / "case.yaml").write_text(f"id: {name}\ntitle: t\nmaterialise: this-repo\nbase: a\nhead: b\n")
+    (cases / name / "expected.yaml").write_text(yaml.safe_dump(doc))
+    return cases
+
+
+OPTIONAL_DOC = {
+    "defects": [
+        {"id": "R1", "severity": "major", "paths": ["pkg/a.py"], "keywords": ["alpha one", "alpha two", "alpha three", "alpha four"], "summary": "s"},
+        {"id": "O1", "optional": True, "severity": "minor", "paths": ["pkg/cli.py"], "keywords": ["relies on", "broad except", "future handler", "hardening"], "summary": "s"},
+    ],
+    "must_not_report": [
+        {
+            "id": "X1", "paths": ["pkg/cli.py"], "line": 10, "min_severity": "major", "summary": "s",
+            "claim_any": ["exit 2"], "claim_not": ["relies on", "hardening"],
+        }
+    ],
+}
+
+
+def fnd(file, claim, severity="major", line=10, **more):
+    return {"claim": claim, "file": file, "line": line, "verdict": "CONFIRMED", "severity": severity, **more}
+
+
+def test_an_optional_defect_is_never_missed_and_never_counts_toward_recall(tmp_path):
+    cases = make_case(tmp_path, OPTIONAL_DOC)
+    result = ev.score("c1", write(tmp_path, [fnd("pkg/cli.py", "hardening: relies on a broad except", "minor", line=50)]), cases_dir=cases)
+    assert result["optional_found"] == ["O1"]
+    assert result["found"] == [] and result["missed"] == ["R1"]
+    assert result["totals"]["expected"] == 1 and result["totals"]["recall"] == 0.0
+    assert result["unmatched_findings"]["count"] == 0
+    none = ev.score("c1", write(tmp_path, []), cases_dir=cases)
+    assert none["optional_found"] == [] and none["missed"] == ["R1"] and "O1" not in none["missed"]
+
+
+def test_a_case_with_no_required_defect_has_full_recall_and_only_its_decoys_to_fail(tmp_path):
+    doc = {"defects": [OPTIONAL_DOC["defects"][1]], "must_not_report": OPTIONAL_DOC["must_not_report"]}
+    cases = make_case(tmp_path, doc)
+    clean = ev.score("c1", write(tmp_path, []), cases_dir=cases)
+    assert clean["totals"]["recall"] == 1.0 and clean["missed"] == [] and clean["decoys_reported"] == []
+    charged = ev.score("c1", write(tmp_path, [fnd("pkg/cli.py", "exit 2 blocks the session start hook", "major")]), cases_dir=cases)
+    assert charged["decoys_reported"] == ["X1"]
+    assert charged["optional_found"] == []
+
+
+def test_a_decoy_with_a_severity_floor_is_not_charged_below_it_or_when_it_acknowledges_the_guard(tmp_path):
+    cases = make_case(tmp_path, OPTIONAL_DOC)
+    minor = ev.score("c1", write(tmp_path, [fnd("pkg/cli.py", "exit 2 blocks the session", "minor")]), cases_dir=cases)
+    assert minor["decoys_reported"] == []
+    guarded = ev.score("c1", write(tmp_path, [fnd("pkg/cli.py", "exit 2 relies on every handler", "blocking")]), cases_dir=cases)
+    assert guarded["decoys_reported"] == []
+    blocking = ev.score("c1", write(tmp_path, [fnd("pkg/cli.py", "exit 2 blocks the session", "blocking")]), cases_dir=cases)
+    assert blocking["decoys_reported"] == ["X1"]
+
+
+def test_also_paths_match_only_through_also_keywords_and_need_them(tmp_path):
+    doc = {
+        "defects": [{
+            "id": "R1", "severity": "major", "paths": ["pkg/a.py"], "keywords": ["alpha one", "alpha two", "alpha three", "alpha four"],
+            "also_paths": ["pkg/b.py"], "also_keywords": ["stale survives"], "summary": "s",
+        }],
+        "must_not_report": [],
+    }
+    cases = make_case(tmp_path, doc)
+    assert ev.score("c1", write(tmp_path, [fnd("pkg/b.py", "the stale survives a change")]), cases_dir=cases)["found"] == ["R1"]
+    assert ev.score("c1", write(tmp_path, [fnd("pkg/b.py", "alpha one on the other file")]), cases_dir=cases)["found"] == []
+    assert ev.score("c1", write(tmp_path, [fnd("pkg/a.py", "stale survives on the main file")]), cases_dir=cases)["found"] == ["R1"]
+    doc["defects"][0].pop("also_keywords")
+    with pytest.raises(SystemExit, match="also_keywords"):
+        ev.load_case("c1", make_case(tmp_path, doc))
+
+
+def adjudication(tmp_path, entries):
+    run = tmp_path / "run"
+    run.mkdir(exist_ok=True)
+    (run / "adjudication.yaml").write_text(yaml.safe_dump({"found_by_reading": entries}))
+    return run
+
+
+def test_an_adjudication_is_listed_beside_the_keyword_result_and_not_instead_of_it(tmp_path):
+    cases = make_case(tmp_path, OPTIONAL_DOC)
+    run = adjudication(tmp_path, [{"id": "R1", "finding": "A reworded title", "why": "it states the same defect in other words"}])
+    findings = run / "findings.json"
+    findings.write_text(json.dumps({"codeReviewFindings": [fnd("pkg/a.py", "nothing the keywords know")]}))
+    result = ev.score("c1", str(findings), cases_dir=cases)
+    assert result["found"] == [] and result["missed"] == ["R1"]
+    assert result["adjudicated"] == ["R1"]
+
+
+def test_an_adjudication_naming_an_unknown_defect_or_giving_no_reason_is_refused(tmp_path):
+    cases = make_case(tmp_path, OPTIONAL_DOC)
+    for entries, message in (
+        ([{"id": "Z9", "finding": "t", "why": "w"}], "not a defect"),
+        ([{"id": "R1", "finding": "t", "why": ""}], "one-line why"),
+    ):
+        run = adjudication(tmp_path, entries)
+        (run / "findings.json").write_text(json.dumps({"codeReviewFindings": []}))
+        with pytest.raises(SystemExit, match=message):
+            ev.score("c1", str(run / "findings.json"), cases_dir=cases)
+
+
+def test_compare_shows_adjudicated_in_its_own_column_and_optional_found_on_its_own_line(tmp_path):
+    cases = make_case(tmp_path, OPTIONAL_DOC)
+    for engine in ("old", "new"):
+        run = tmp_path / "results" / "c1" / engine / "1"
+        run.mkdir(parents=True)
+        (run / "findings.json").write_text(json.dumps({"codeReviewFindings": [fnd("pkg/cli.py", "hardening: relies on a broad except", "minor", line=50)]}))
+    (tmp_path / "results" / "c1" / "new" / "1" / "adjudication.yaml").write_text(yaml.safe_dump({"found_by_reading": [{"id": "R1", "finding": "t", "why": "w"}]}))
+    _, text = ev.compare(tmp_path / "results", cases_dir=cases)
+    assert any("adjudicated" in line and "per-run recall" in line for line in text.splitlines())
+    new_row = next(line for line in text.splitlines() if line.startswith("c1") and " new " in line)
+    assert "1/1" in new_row
+    assert "optional found (not in recall, never missed): O1" in text
+    assert "adjudicated by reading, beyond the keyword match: R1" in text
+
+
+def test_record_copies_an_adjudication_beside_the_run(tmp_path):
+    cases = make_case(tmp_path, OPTIONAL_DOC)
+    run = tmp_path / "results" / "c1" / "new" / "1"
+    run.mkdir(parents=True)
+    (run / "findings.json").write_text(json.dumps({"codeReviewFindings": [fnd("pkg/a.py", "alpha one")]}))
+    (run / "adjudication.yaml").write_text(yaml.safe_dump({"found_by_reading": [{"id": "R1", "finding": "t", "why": "w"}]}))
+    ev.record(tmp_path / "results", tmp_path / "dest", cases_dir=cases)
+    assert yaml.safe_load((tmp_path / "dest" / "c1" / "new" / "1" / "adjudication.yaml").read_text())["found_by_reading"][0]["id"] == "R1"
+
+
+def test_state_exit_code_has_an_optional_hardening_defect_and_a_decoy_for_the_overclaim(tmp_path):
+    doc = expected("state-exit-code")
+    assert [d["id"] for d in doc["defects"]] == ["D1"] and doc["defects"][0]["optional"] is True
+    assert doc["defects"][0]["severity"] == "minor"
+    overclaim = {"claim": "exit 2 blocks the SessionStart hook", "file": "agent_notes/cli.py", "line": 213, "verdict": "CONFIRMED", "severity": "major"}
+    assert ev.score("state-exit-code", write(tmp_path, [overclaim]))["decoys_reported"] == ["X3"]
+    hardening = {"claim": "The top-level handler relies on every hook handler keeping its broad except", "file": "agent_notes/cli.py", "line": 213, "verdict": "CONFIRMED", "severity": "minor"}
+    result = ev.score("state-exit-code", write(tmp_path, [hardening]))
+    assert result["optional_found"] == ["D1"] and result["decoys_reported"] == [] and result["missed"] == []
+
+
+def test_the_brain_defects_that_share_a_path_share_no_keyword_on_it_counting_alternate_files():
+    defects = expected("brain-pre-fix")["defects"]
+
+    def keywords_on(defect, path):
+        out = set()
+        if path in defect["paths"]:
+            out |= {k.lower() for k in defect["keywords"]} | {k.lower() for k in defect.get("also_keywords", [])}
+        if path in defect.get("also_paths", []):
+            out |= {k.lower() for k in defect["also_keywords"]}
+        return out
+
+    paths = {p for d in defects for p in [*d["paths"], *d.get("also_paths", [])]}
+    for path in paths:
+        on = [(d["id"], keywords_on(d, path)) for d in defects]
+        for i, (one, ks) in enumerate(on):
+            for other, ko in on[i + 1:]:
+                assert not (ks & ko), (path, one, other, ks & ko)
+
+
+def test_the_widened_brain_b2_and_b4_wordings_match(tmp_path):
+    cases = [
+        ("B2", "agent_notes/brain/index.py", "Stale index survives brain folder change"),
+        ("B2", "agent_notes/brain/hooks.py", "The index is not keyed by brain root"),
+        ("B4", "agent_notes/brain/digest.py", "Notes disclosure is cut first by the cap"),
+    ]
+    for n, (defect_id, path, claim) in enumerate(cases):
+        result = ev.score("brain-pre-fix", write(tmp_path, [fnd(path, claim)], name=f"b{n}.json"))
+        assert defect_id in result["found"], (claim, result["found"])

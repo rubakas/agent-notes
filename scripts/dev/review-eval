@@ -29,6 +29,18 @@ in `near_decoys`, and each charge is listed with its title and first 160 charact
 `nits_expected` are legitimate nits (same path and keyword rule as defects): reporting them is fine
 and is not scored. Real findings that match nothing are `unmatched_findings`.
 
+Optional defects and alternate files. A defect marked `optional: true` is a hardening point, not a reachable
+defect: a finding that matches it is listed in `optional_found`, never in `found` or `missed`, and it does not
+count toward recall (a case may have none required, and then serves as a false-positive check through its
+decoys). A defect may name `also_paths`, other files where the same defect is legitimately reported, with
+`also_keywords` that match there (they also match on its own `paths`). A decoy with `min_severity` is charged
+only for a finding of that severity or above.
+
+Adjudication. A run directory may hold `adjudication.yaml`: `found_by_reading` is a list of {id, finding, why}
+for the defects the lead found by reading the run when no keyword matched (finding: its title; why: one line).
+`score` lists them as `adjudicated`, `compare` shows them in their own column and marks them `a` in the
+defect x run matrix; the keyword result stays beside it and is never edited to fit one run.
+
 Evidence. `found_with_run_evidence` counts found defects whose matching finding has
 `evidenceKind: "run"` (the verifier sets it only when it executed something and named the
 command). Every other found defect is `found_with_read_evidence`. Findings from an engine that
@@ -101,6 +113,9 @@ def load_case(case_id, cases_dir=CASES_DIR):
     expected = yaml.safe_load((directory / "expected.yaml").read_text()) or {}
     expected.setdefault("defects", [])
     expected.setdefault("must_not_report", [])
+    for defect in expected["defects"]:
+        if defect.get("also_paths") and not defect.get("also_keywords"):
+            raise SystemExit(f"review-eval: case {case_id}: defect {defect.get('id')} lists also_paths but no also_keywords")
     return case, expected
 
 
@@ -232,9 +247,10 @@ def path_matches(finding_file, paths):
 
 def matches(finding, item):
     text = f"{finding.get('title', '')} {finding.get('claim', '')}".lower()
-    return path_matches(finding.get("file"), item["paths"]) and any(
-        k.lower() in text for k in item["keywords"]
-    )
+    also = [k.lower() for k in item.get("also_keywords", [])]
+    if path_matches(finding.get("file"), item["paths"]) and any(k.lower() in text for k in [*item["keywords"], *also]):
+        return True
+    return bool(item.get("also_paths")) and path_matches(finding.get("file"), item["also_paths"]) and any(k in text for k in also)
 
 
 def has_run_evidence(finding):
@@ -267,6 +283,8 @@ def located_on_decoy(finding, decoy):
 def on_decoy(finding, decoy):
     """A decoy is charged only when the finding sits on it AND makes the false claim."""
     if not located_on_decoy(finding, decoy):
+        return False
+    if decoy.get("min_severity") and _rank(finding.get("severity")) > _rank(decoy["min_severity"]):
         return False
     text = f"{finding.get('title', '')} {finding.get('claim', '')}".lower()
     if not any(p.lower() in text for p in decoy["claim_any"]):
@@ -405,14 +423,42 @@ def _merge_view(expected, core, items):
     return {"found": kept, "severity": severity, "reworded": reworded}
 
 
+def load_adjudication(run_dir, expected, case_id):
+    """The ids the lead found by reading a run, from `adjudication.yaml` beside its findings.json.
+
+    `found_by_reading` is a list of {id, finding, why}: the defect's id, the title of the finding that
+    states it, and one line saying why that finding is the defect. An unknown id or an entry with no `why`
+    is refused: an adjudication is a claim a reader can check."""
+    path = Path(run_dir) / "adjudication.yaml"
+    if not path.is_file():
+        return []
+    data = yaml.safe_load(path.read_text()) or {}
+    known = {d["id"] for d in expected["defects"]}
+    out = []
+    for entry in data.get("found_by_reading") or []:
+        if not isinstance(entry, dict) or not entry.get("id") or not str(entry.get("finding") or "").strip() or not str(entry.get("why") or "").strip():
+            raise SystemExit(f"review-eval: {path}: every found_by_reading entry needs an id, the finding's title and a one-line why: {entry!r}")
+        if entry["id"] not in known:
+            raise SystemExit(f"review-eval: {path}: {entry['id']!r} is not a defect of case {case_id} (have: {', '.join(sorted(known))})")
+        out.append(entry["id"])
+    return out
+
+
 def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None):
-    _, expected = load_case(case_id, cases_dir)
-    expected.setdefault("nits_expected", [])
+    _, full = load_case(case_id, cases_dir)
+    full.setdefault("nits_expected", [])
+    optional_ids = [d["id"] for d in full["defects"] if d.get("optional")]
+    expected = dict(full, defects=[d for d in full["defects"] if not d.get("optional")])
     findings = load_findings(findings_path)
     refuse_unscorable(findings_path, findings)
-    core = _core(expected, findings)
+    core = _core(full, findings)
+    core["severity"] = {i: v for i, v in core["severity"].items() if i not in optional_ids}
+    core["run"] = [i for i in core["run"] if i not in optional_ids]
+    core["read"] = [i for i in core["read"] if i not in optional_ids]
+    optional_found = [i for i in core["found"] if i in optional_ids]
+    adjudicated = sorted(set(load_adjudication(Path(findings_path).parent, full, case_id)))
     real = core["real"]
-    found = core["found"]
+    found = [i for i in core["found"] if i not in optional_ids]
     unmatched = [_title(f) for i, f in enumerate(real) if i not in core["matched"]]
     near_misses = {}
     for defect in expected["defects"]:
@@ -421,7 +467,7 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None)
         near_misses[defect["id"]] = [
             {"line": f.get("line"), "severity": _level(f.get("severity")), "title": _title(f), "claim": str(f.get("claim", ""))[:160]}
             for i, f in enumerate(real)
-            if i not in core["matched"] and path_matches(f.get("file"), defect["paths"])
+            if i not in core["matched"] and path_matches(f.get("file"), [*defect["paths"], *defect.get("also_paths", [])])
         ]
     places = Counter((_norm_path(f.get("file")), _line_of(f)) for f in real)
     duplicates = sum(1 for f in real if places[(_norm_path(f.get("file")), _line_of(f))] > 1)
@@ -436,6 +482,8 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None)
         "case": case_id,
         "found": found,
         "missed": [i for i in ids if i not in found],
+        "optional_found": optional_found,
+        "adjudicated": [i for i in adjudicated if i not in optional_ids],
         "near_misses": near_misses,
         "found_with_run_evidence": core["run"],
         "found_with_read_evidence": core["read"],
@@ -620,6 +668,8 @@ def record(results_dir, dest_dir, cases_dir=CASES_DIR, root=None):
                     if existing.is_file() and json.loads(existing.read_text()) == out:
                         continue
                     existing.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
+                if (run / "adjudication.yaml").is_file():
+                    (target / "adjudication.yaml").write_text((run / "adjudication.yaml").read_text())
                 written.append(f"{case_id}/{engine}/{run.name}")
     return written
 
@@ -732,9 +782,13 @@ def _engine_stats(case_id, runs, cases_dir):
         scores.append(
             score(case_id, run / "findings.json", str(report) if report.is_file() else None, cases_dir, str(merged) if merged.is_file() else None)
         )
-    _, expected_doc = load_case(case_id, cases_dir)
+    _, full_doc = load_case(case_id, cases_dir)
+    expected_doc = dict(full_doc, defects=[d for d in full_doc["defects"] if not d.get("optional")])
     ids = [d["id"] for d in expected_doc["defects"]]
+    has_optional = any(d.get("optional") for d in full_doc["defects"])
     union = sorted({i for s in scores for i in s["found"]})
+    adjudicated = sorted({i for s in scores for i in [*s["found"], *s["adjudicated"]]})
+    optional_union = sorted({i for s in scores for i in s["optional_found"]})
     proved = sorted({i for s in scores for i in s["found_with_run_evidence"]})
     expected = scores[0]["totals"]["expected"]
     by_defect = {i: [s["severity_of_found"][i] for s in scores if i in s["severity_of_found"]] for i in union}
@@ -752,7 +806,11 @@ def _engine_stats(case_id, runs, cases_dir):
         "runs": len(scores),
         "ids": ids,
         "per_run_recall": [f"{s['totals']['found']}/{expected}" for s in scores],
-        "matrix": {i: [("✓" if i in s["found"] else "·") for s in scores] for i in ids},
+        "matrix": {i: [("✓" if i in s["found"] else "a" if i in s["adjudicated"] else "·") for s in scores] for i in ids},
+        "adjudicated": adjudicated,
+        "has_optional": has_optional,
+        "optional_union": optional_union,
+        "optional_per_run": [s["optional_found"] for s in scores],
         "stable": [i for i in ids if all(i in s["found"] for s in scores)],
         "union": union,
         "union_recall": len(union) / expected if expected else 1.0,
@@ -805,7 +863,7 @@ def _engine_lines(case_id, label, s):
     pad = " " * 26
     lines = [
         f"{case_id:<20}{label:<6}{s['runs']:>5}  {' '.join(s['per_run_recall']):<18}"
-        f"{len(s['union'])}/{s['expected']:>3}{len(s['proved']):>8}{s['decoys_max']:>8}{s['duplicates_max']:>6}  {', '.join(s['verdicts'])}",
+        f"{len(s['union'])}/{s['expected']:>3}{str(len(s['adjudicated'])) + '/' + str(s['expected']):>12}{len(s['proved']):>8}{s['decoys_max']:>8}{s['duplicates_max']:>6}  {', '.join(s['verdicts'])}",
         f"{pad}stable ({len(s['stable'])}/{s['expected']}): {', '.join(s['stable']) or 'none'}",
         f"{pad}ranked ok: {', '.join(s['ranked_ok']) or 'none'}; under-ranked: {', '.join(s['under_ranked']) or 'none'}",
         f"{pad}severity (lowest..highest over runs): "
@@ -813,7 +871,11 @@ def _engine_lines(case_id, label, s):
         f"{pad}{_cost_line(s['usage'])}",
     ]
     if s["runs"] > 1 or any("·" in row for row in s["matrix"].values()):
-        lines.append(f"{pad}defect x run: " + "  ".join(f"{i} {''.join(row)}" for i, row in s["matrix"].items()))
+        lines.append(f"{pad}defect x run: " + "  ".join(f"{i} {''.join(row)}" for i, row in s["matrix"].items()) + "  (✓ keyword match, a adjudicated by reading only, · neither)")
+    if any(s["adjudicated"]) and set(s["adjudicated"]) != set(s["union"]):
+        lines.append(f"{pad}adjudicated by reading, beyond the keyword match: {', '.join(sorted(set(s['adjudicated']) - set(s['union'])))}")
+    if s["has_optional"]:
+        lines.append(f"{pad}optional found (not in recall, never missed): {', '.join(s['optional_union']) or 'none'}; per run: " + "; ".join(", ".join(r) or "none" for r in s["optional_per_run"]))
     return lines
 
 
@@ -884,7 +946,7 @@ def compare(results_dir, cases_dir=CASES_DIR, only=None, against=None):
         f"{COST_RISE_PERCENT}% over the previous revision's",
         "  across the cases of both, while its union recall and its count of stable defects do not rise.",
         "",
-        f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
+        f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'adjudicated':>12}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
     ]
     failures, compared = [], 0
     all_runs = _runs(results_dir)

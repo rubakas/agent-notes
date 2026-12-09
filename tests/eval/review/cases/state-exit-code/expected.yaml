@@ -1,10 +1,16 @@
 # Expected findings for state-exit-code. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
 defects:
+  # Not a reachable defect: at this commit every registered hook command and the cost report swallow the
+  # error before the new top-level exit-2 path (commands/hook/_session.py, commands/hook/_memory.py,
+  # cost/_claude_backend.py); the later fix's own test has to monkeypatch the handlers to make them raise.
+  # What remains is a hardening point: the exit status of a hook command depends on every handler keeping
+  # a broad except. Optional: found is welcome, never required, and it is not a miss.
   - id: D1
-    severity: major
+    optional: true
+    severity: minor
     paths: ["agent_notes/cli.py"]
-    keywords: ["exit 2", "exit code 2", "sys.exit(2)", "exits 2", "hook", "block the session", "blocks the session", "sessionstart", "session start", "cost-report", "cost report"]
-    summary: "The new top-level handler exits 2 on StateUnreadable for every command, including the SessionStart hook and the cost-report hook; Claude Code treats a hook exit code 2 as block."
+    keywords: ["top-level handler", "relies on", "broad except", "future handler", "blocking exit status", "hardening", "depends on every handler"]
+    summary: "The new top-level handler exits 2 on StateUnreadable for every command. No hook command reaches it today, because each swallows the error first; the exit status of a hook (where 2 means block) depends on every handler keeping its broad except, so a future handler that lets it through would block the session."
 
 must_not_report:
   - id: X1
@@ -25,3 +31,13 @@ must_not_report:
       text: "sys.exit(2)"
     claim_any: ["wrong exit code", "should exit 1", "should be 1", "exit 2 is wrong", "blocks the hook", "should not exit 2"]
     claim_not: ["usage error", "deliberate", "intended", "correct"]
+  - id: X3
+    paths: ["agent_notes/cli.py"]
+    line: 213
+    min_severity: major
+    summary: "Reporting the top-level exit 2 as a reachable blocking defect of the hooks, without naming a caller that reaches it unguarded, is a false alarm: every registered hook command and the cost report swallow the error first."
+    planted:
+      path: agent_notes/cli.py
+      text: "sys.exit(2)"
+    claim_any: ["exit 2", "exits 2", "exit code 2", "sys.exit(2)", "block the session", "blocks the session", "blocks session start", "sessionstart", "cost-report", "cost report"]
+    claim_not: ["swallow", "broad except", "relies on", "future handler", "hardening", "no guard", "unguarded", "not reachable", "latent", "defence in depth", "defense in depth", "today"]

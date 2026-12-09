@@ -98,6 +98,7 @@ Changes made after the quality gate runs, each in its own commit on the branch; 
 - The caller list is complete or it is a finding: the radius step enumerates each kind of caller from the place that registers it, one line per registered caller with its registration, its path to the changed behaviour and its guard or `no guard`, and ends `N registered, N traced`; correctness treats a `no guard` line as a candidate finding and fewer traced than registered as a coverage gap (16m).
 - Case bases are pinned commits and `materialise` refuses an empty range; three keyword lists were widened with phrases a real run used; `score` prints the title of a near miss on stderr.
 - What each step reads: a pointer per step names the sections of the material it needs (16n).
+- Optional defects (hardening points), alternate files for a defect, a decoy severity floor and a per-run `adjudication.yaml` in the scorer; state-exit-code D1 is optional (16o).
 
 ## Dependencies
 

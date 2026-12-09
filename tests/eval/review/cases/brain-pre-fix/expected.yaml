@@ -14,6 +14,9 @@ defects:
     paths: [agent_notes/memory/memory_backend.py]
     # Phrases from the findings that state it: one global index never checked against its root; reindex only when the file is missing.
     keywords: ["stale index", "global index", "only when the index", "which root", "index file is absent", "moved brain folder"]
+    # The same defect, reported where the index is read and where the hooks open it.
+    also_paths: [agent_notes/brain/index.py, agent_notes/brain/hooks.py]
+    also_keywords: ["stale index survives", "not keyed by brain root", "previous brain"]
     summary: The index is rebuilt only when missing, so changing the folder keeps the old folder's notes.
     confirmed_by: f183f42
   - id: B3
@@ -27,7 +30,7 @@ defects:
     severity: major
     paths: [agent_notes/brain/digest.py]
     # Bare "truncat" and "character cap" matched findings about redaction order, the title fallback and a cap-before-redact overflow. The found form: the Notes section is the first thing cut by the 6,000-character cap.
-    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later", "dropped at", "body cap", "last section", "section dropped"]
+    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later", "dropped at", "body cap", "last section", "section dropped", "cut first", "truncation notice", "notice is dropped", "cap cuts"]
     summary: One front-to-back cap drops the later digest sections.
     confirmed_by: d554b82
   - id: B5
