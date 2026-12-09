@@ -43,6 +43,7 @@ Return a list of security findings. For each finding:
 - **Issue** — the security concern, stated concisely: authentication/authorisation gaps, injection surfaces, data exposure, abuse vectors, secrets handling, auditability.
 - **Evidence** — what you read in the repository that supports the finding, including the path the value takes.
 - **Severity** — one of: blocking (must not merge as written), major (likely exploitable), minor (defence-in-depth improvement).
+- **Severity rule** — a weakness that is reachable through a path that exists today and has a concrete wrong outcome (data exposed, written or lost, a check bypassed, a crash) is at least major. Propose minor only when you can quote the guard that prevents the outcome, with `file:line`; "unlikely", "an edge case" and "the user controls it" are not guards. A missing or hollow test takes the severity of the weakness it would have caught when that weakness is in the change, and is minor otherwise.
 
 Include only findings grounded in this change and the existing codebase. Do not include generic security advice unrelated to what the change does.
 

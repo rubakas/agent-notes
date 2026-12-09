@@ -25,6 +25,19 @@ const NEW_AGENT_TYPE = "review-step";
 const ADDED_STEPS = ["standards", "spec", "writeup"];
 const REMOVED_STEPS = ["synthesis"];
 const APPENDED_PROMPTS = ["verify"];
+// Prompts that gained a severity rule: every line of the original is still there, in order.
+const EXTENDED_PROMPTS = ["verify", "correctness", "security"];
+
+function carriesEveryLine(text, original) {
+  const lines = text.split("\n");
+  let at = 0;
+  for (const line of original.split("\n")) {
+    const found = lines.indexOf(line, at);
+    if (found === -1) return false;
+    at = found + 1;
+  }
+  return true;
+}
 
 // The tables and meta are plain data above the engine body; evaluate just that part.
 function tablesOf(source) {
@@ -182,7 +195,9 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       );
       for (const [index, call] of inherited.entries()) {
         const expected = original[index].prompt;
-        if (APPENDED_PROMPTS.includes(call.opts.label)) {
+        if (EXTENDED_PROMPTS.includes(call.opts.label)) {
+          assert.ok(carriesEveryLine(call.prompt, expected), `${call.opts.label}: a line of the original prompt is missing or reordered`);
+        } else if (APPENDED_PROMPTS.includes(call.opts.label)) {
           assert.ok(call.prompt.startsWith(expected), `${call.opts.label}: the original prompt is not carried first`);
         } else {
           assert.equal(call.prompt, expected, `${call.opts.label}: prompt differs`);
@@ -247,7 +262,8 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     const before = tablesOf(OLD_SRC);
     const after = tablesOf(NEW_SRC);
     const inheritedKeys = Object.keys(before.PROMPTS).filter((key) => !REMOVED_STEPS.includes(key));
-    for (const key of inheritedKeys) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
+    for (const key of inheritedKeys.filter((key) => !EXTENDED_PROMPTS.includes(key))) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
+    for (const key of EXTENDED_PROMPTS) assert.ok(carriesEveryLine(after.PROMPTS[key], before.PROMPTS[key]), `${key}: the original prompt is not carried`);
     assert.deepEqual(withoutAddedFields(after.SCHEMAS), before.SCHEMAS);
     assert.deepEqual(Object.keys(after.SCHEMAS).filter((key) => key !== "report"), Object.keys(before.SCHEMAS));
     assert.ok(!("synthesis" in after.PROMPTS) && !("synthesis" in after.STEPS), "the prose synthesis step is gone");

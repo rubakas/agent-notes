@@ -43,6 +43,7 @@ Return a list of correctness findings. For each finding:
 - **Issue** — what is wrong or missing, stated concisely.
 - **Evidence** — what you read in the repository that supports the finding.
 - **Severity** — one of: blocking (must not merge as written), major (will cause a defect), minor (worth fixing but not blocking).
+- **Severity rule** — a defect that is reachable through a path that exists today and has a concrete wrong outcome (wrong data written or returned, data lost, a check bypassed, a crash) is at least major. Propose minor only when you can quote the guard that prevents the outcome, with `file:line`; "unlikely" and "an edge case" are not guards. A missing or hollow test takes the severity of the defect it would have caught when that defect is in the change, and is minor otherwise.
 
 Include only real defects: logic errors, missing cases, type mismatches, broken invariants, changes that contradict existing code, and comments or documentation the change makes false. Do not include stylistic preferences or speculative improvements.
 
