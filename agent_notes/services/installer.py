@@ -93,11 +93,20 @@ def install_all(scope: str, copy_mode: bool, registry: Optional[CLIRegistry] = N
 
     # SessionStart hooks — installed for every backend with features.session_hook == true
     for _hook_backend in registry.with_feature("session_hook"):
-        _hook_backend = _apply_overrides(_hook_backend, folder_overrides, global_home_override)
-        try:
-            _install_session_hook(_hook_backend, scope)
-        except Exception as e:
-            raise HookInstallError(_hook_backend.label, e) from e
+        sync_session_hook(_apply_overrides(_hook_backend, folder_overrides, global_home_override), scope)
+
+
+def sync_session_hook(backend, scope: str) -> None:
+    """Bring one CLI's session hook, memory hooks and allow entries in line with the saved state
+    (the memory backend and its path, the plugin toggles). Install and every command that applies
+    saved state (regenerate, config) call this, so settings.json never lags state.json.
+    A CLI without the session_hook feature is left alone; a failure is a HookInstallError."""
+    if not backend.supports("session_hook"):
+        return
+    try:
+        _install_session_hook(backend, scope)
+    except Exception as e:
+        raise HookInstallError(backend.label, e) from e
 
 
 def _home_is_trusted(backend, scope: str, project_path) -> bool:
@@ -391,6 +400,7 @@ __all__ = [
     "uninstall_all",
     "_apply_plugin_settings",
     "_install_session_hook",
+    "sync_session_hook",
     "_uninstall_session_hook",
     # Dependencies re-exported so tests can patch installer.load_state etc.
     "load_state",
