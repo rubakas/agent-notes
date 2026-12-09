@@ -84,7 +84,7 @@ Write `plan.md` in the same directory with the Write tool. It contains:
 - One line per commit: what it was meant to do, mapped to its ticket.
 - Acceptance criteria: what "correct" means for this PR, from the PR body and tickets.
 - The repository's landmines, from `<owner>__<repo>.landmines.md`, verbatim.
-- For `delta`: the previous report's open items to re-check (`previousReport`), and "commits that came in through a merge of `<base>` are not part of the PR; review the PR's own changes in `<reviewBase>..<head>`".
+- For `delta`: the previous report's findings to re-check (`previousReport`), and "commits that came in through a merge of `<base>` are not part of the PR; review the PR's own changes in `<reviewBase>..<head>`".
 - For `rewritten`: that the branch was force-pushed and `previousReport`'s findings may or may not still apply.
 
 ## 6. Review
@@ -113,15 +113,14 @@ Only after every review has finished (a suite run writes files that would bury t
 
 ## 8. Write the PR report
 
-Write `<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md`, with the date from `date +%F`. Sections:
+The PR report has the same fixed format as every other review (`references/output.md`), written by `report.mjs`. Before it runs:
 
-- **(a) Summary table.** PR, head, base, mode, fork or same repository, computed verdict (the line from `out/verdict.txt`, verbatim; or `Verdict not established: <why>`), suite, lint, CI, conflicts with the default branch.
-- **(b) Issues, ranked.** A: gates, owner questions and checks. B: code findings, each with file:line, the dimension that produced it, why it matters (inputs, wrong outcome, what bounds it) and a fix in words. C: the PR text (title, body, commit messages). End with `## Open items`, one line per open B item as `- B<k> <path>:<line> <summary>`, which the next delta review re-checks.
-- **(c) What each dimension found,** and what the verifier refuted, with the evidence that kills each.
-- **(d) Since last review**, for `delta` only. Each open item of the previous report marked fixed or still open, with evidence (file:line at the new head).
-- **(e) Manual actions**, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
+- `out/checks.json` lists the suite, each lint command, CI (`ci.txt`) and the merge-conflict check (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean.
+- `out/follow-up.json` lists the manual actions, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
 
-A "ready to merge" line summarises the dimensions that ran, nothing more. Mention `withheld` and `truncated` from capture and any `check-tree` changes.
+Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --out '<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md'`, with the date from `date +%F`. For a `delta` review, re-check each finding of the previous report (`previousReport`) by its id and say in the answer which are fixed and which are still open, with the file:line at the new head.
+
+Mention `withheld` and `truncated` from capture in the answer.
 
 ## 9. Finish
 

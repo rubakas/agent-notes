@@ -227,7 +227,7 @@ Brief, verify and synthesis keep their af roles. The Brief step is `review-step`
 - **3c. Agents.** The Standards and Spec steps use the agent-notes `reviewer` and `analyst`, with no copies (Requirement 7). Whether the Workflow tool accepts those agent types is TBD (verify).
 - **3d. Dropped.** The optional third agents in `dual-review/SKILL.md:71-74` (`security-auditor`, `database-specialist`) are not part of the pipeline. The five af dimensions cover security and data shape. The owner can still invoke those agents by hand (proposed).
 - **3e. Verdict.** `check.mjs verdict` keeps its rules. Its coverage now includes `standards` and `spec`. A failed Standards or Spec step makes the verdict "Readiness not established" (`check.mjs:271-278`).
-- **3f. No comparison.** The output has no side-by-side table of two reviews (decision 3).
+- **3f. No comparison.** The output has no side-by-side table of two reviews (decision 3). The report format is Requirement 16.
 
 ### Requirement 4 — Engine location and build (decision 4)
 
@@ -411,6 +411,18 @@ The order keeps at most one `/review` entry at every step. Before step 3 the old
 10. **Archive, do not delete.** `~/code/claude/` is moved to an archive location after step 3 and T13 pass. The owner decides where. The archive still contains the per-repository files, and it stays outside any repo.
 
 Rollback: reinstall the previous release. The hand links in steps 4-6 are removed only after step 3 passes, so the previous release works until then, except for the steps in step 2 that replace `review-step.md`.
+
+### Requirement 16 — Report format (owner decision, 2026-12-09)
+
+Every mode writes one fixed report, rendered by `scripts/report.mjs` from the verified findings, so the layout and the verdict are code.
+
+- **16a. Layout.** A title `# Review: <subject, at most 60 characters> · <VERDICT>`, then exactly five header lines in this order: `Verdict`, `Findings`, `Decisions`, `Reviewed`, `Checks`. Then five sections in this order: `## Decisions needed`, `## Findings`, `## Checked and clean`, `## Dropped claims`, `## Follow-up`. The header and the five sections are the six parts, and all always appear; an empty section reads `None.`.
+- **16b. Severity.** critical (data loss, a security hole, a core path broken in normal use; blocks), major (wrong behaviour or an unmet requirement in a realistic scenario; blocks), minor (a real defect with limited effect; does not block), nit (style and naming; never blocks). The verifier's `blocking` is shown as critical. The findings schema has no nit level, so the nit count is 0 until it has.
+- **16c. Verdict.** Derived: any new critical finding is `DO NOT MERGE`; any new major finding, or any question whose Blocks is `merge`, is `FIX THEN MERGE`; otherwise `MERGE`. Pre-existing findings never change it. A scope of `undetermined` counts as new. `READINESS NOT ESTABLISHED` (a required step failed, coverage is incomplete, or a critical or major claim is unverified) overrides, names why, and comes from `check.mjs verdict`, which stays. The reason is at most 100 characters.
+- **16d. Findings.** Each finding appears once, ordered by severity, then new before pre-existing, then path, with the fields Where, What, Why, Fix and Evidence. An unverified finding is never critical or major. The id is derived from the problem and the file, so it is stable across re-reviews. Status words (open, fixed, new) after the id are not rendered yet: a delta review states them in its answer.
+- **16e. Not in the report.** How the review ran, which reviewer or dimension found what, a restatement of the diff, praise, a second list of the findings. The engine's synthesis text is a working file, `out/synthesis.md`, and is not copied into the report.
+- **16f. Checks and follow-up.** The skill writes `out/checks.json` (every check that could run, with PASS, FAIL, NOT RUN or SKIPPED, and a skipped fork check carries its reason) and `out/follow-up.json` (manual actions, each with its command in backticks).
+- **16g. Test.** `tests/node/review/report.test.mjs` renders sample reports from invented todo-list content and asserts the five header lines, the five sections in order, `None.` for empty sections, and each verdict rule.
 
 ## Success Criteria
 

@@ -648,25 +648,16 @@ describe("the procedure runs the verdict", () => {
     assert.match(engine, /has no `coverage`.*verdict.*will refuse/s);
   });
 
-  it("the output file orders: refusal, warnings, verdict, synthesis, pointer", () => {
+  it("the output step writes the checks and the follow-up, then runs the report script", () => {
     const output = between(outputDoc, "## Write the output file", "## Answer");
-    inOrder(output, [
-      "Verdict not established",
-      "`changed` is non-empty",
-      "check.mjs reported errors",
-      "out/verdict.txt",
-      "The synthesis, exactly as produced",
-      "verify.json",
-    ]);
-    assert.match(output, /very first line of the file/);
-    assert.match(output, /unverified and is not a readiness claim/);
+    inOrder(output, ["out/checks.json", "out/follow-up.json", "scripts/report.mjs"]);
+    assert.match(output, /exactly five header lines/);
+    assert.match(output, /READINESS NOT ESTABLISHED/);
   });
 
-  it("the answer gives the computed line first, or the refusal, and calls it authoritative", () => {
+  it("the answer gives the report's verdict first and calls it authoritative", () => {
     const answer = between(outputDoc, "## Answer");
-    assert.match(answer, /computed verdict line verbatim first/);
-    assert.match(answer, /Verdict not established: <why>/);
-    assert.match(answer, /unverified and not a readiness claim/);
+    assert.match(answer, /`Verdict` line first, verbatim/);
     assert.match(answer, /authoritative/);
   });
 });

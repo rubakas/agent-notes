@@ -53,7 +53,7 @@ Run these before anything else, except for `loop stop` and `loop status`, which 
 2. Write the plan: one line per commit saying what it was meant to do, mapped to its ticket; the acceptance criteria; the repository's known traps. A thin plan produces a thin review.
 3. Capture: `references/capture.md`. Capture reads committed work only. When `git status --porcelain` is not empty, say so in the answer: the uncommitted changes were not reviewed. In branch mode pass no `--base`. In range mode pass `--base '<ref>'`.
 4. Run the engine, then the checks: `references/engine.md`.
-5. Write the output file and answer: `references/output.md`.
+5. Write the report and answer: `references/output.md`. The report has one fixed format in every mode.
 
 Output stays under `<repo>/.af-review/<run-id>/`, which ignores itself. The review writes nothing else into the repository.
 
