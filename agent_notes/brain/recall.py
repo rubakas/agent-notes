@@ -4,12 +4,11 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from .index import Hit
+from .index import SNIPPET_CHARS, Hit
 
 OUTPUT_CAP = 8000
 DEFAULT_LIMIT = 10
 MAX_LIMIT = 20
-SNIPPET_CHARS = 200
 
 
 def clamp_limit(limit: int | None) -> int:
