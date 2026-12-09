@@ -102,6 +102,9 @@
           "correctedWording": {
             "type": "string"
           },
+          "title": {
+            "type": "string"
+          },
           "decision": {
             "type": "object",
             "properties": {

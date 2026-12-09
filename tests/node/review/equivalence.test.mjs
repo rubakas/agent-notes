@@ -136,6 +136,7 @@ function withoutAddedVerifyFields(schema) {
   const copy = structuredClone(schema);
   const props = copy.properties.codeReviewFindings.items.properties;
   delete props.decision;
+  delete props.title;
   props.severity.enum = props.severity.enum.filter((value) => value !== "nit");
   return copy;
 }

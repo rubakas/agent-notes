@@ -91,7 +91,7 @@ function assertLayout(text) {
   assert.ok(!text.includes("[!"), "an alert marker");
   for (const line of lines.filter((l) => l.startsWith("**"))) assert.match(line, /^\*\*[A-Z][a-z]+:\*\*/);
   for (const line of lines.filter((l) => l.startsWith("### "))) {
-    const m = /^### (\S+) (Q\d+|F-[0-9a-f]+|N-\d+)\b/.exec(line);
+    const m = /^### (\S+) (Q\d+|F-\d+|N-\d+)\b/.exec(line);
     assert.ok(m, `heading without its dot and id: ${line}`);
     const word = /\b(critical|major|minor|nit)\b/.exec(line);
     if (word) assert.equal(m[1], DOT[word[1]], `dot and severity disagree: ${line}`);
@@ -134,12 +134,52 @@ describe("the report layout", () => {
   });
 
   it("renders a finding with bold labels joined by hard breaks and no mention of how the review ran", () => {
-    const text = render(runDir([entry()]));
-    assert.match(text, /### \u{1F7E0} F-[0-9a-f]{4,} · major · new · verified · Completing a task twice adds its points twice/u);
+    const text = render(runDir([entry({ title: "Points counted twice" })]));
+    assert.match(text, /### \u{1F7E0} F-01 · major · new · verified · Points counted twice\n/u);
     for (const field of ["Where", "What", "Why", "Fix", "Evidence"]) assert.match(text, new RegExp(`^\\*\\*${field}:\\*\\* `, "m"));
-    assert.ok(text.includes("**Where:** `src/tasks/complete.js:18`\\\n**What:**"), "labels are joined by a trailing backslash");
-    assert.match(text, /\*\*Evidence:\*\* read src\/tasks\/complete\.js:18/);
+    assert.ok(text.includes("**Where:** `src/tasks/complete.js:18`\\\n**What:** Completing a task twice adds its points twice\\\n"), "labels are joined by a trailing backslash");
+    assert.ok(text.includes("**Evidence:** read `src/tasks/complete.js:18` `score += task.points`"));
     assert.doesNotMatch(text, /verifier|synthesis|dimension|workflow/i);
+  });
+
+  it("never prints a What line equal to the heading: without a title the claim is the heading only", () => {
+    const text = render(runDir([entry(), entry({ title: "Points counted twice", file: "b.js" }), entry({ title: "Completing a task twice adds its points twice.", file: "c.js" })]));
+    const blocks = text.split("\n\n").filter((part) => part.startsWith("### ") && / F-\d+ /.test(part));
+    assert.equal(blocks.length, 3);
+    for (const part of blocks) {
+      const [heading, ...rest] = part.split("\n");
+      const title = heading.split(" · ").pop().toLowerCase().replace(/\.$/, "");
+      const what = rest.find((line) => line.startsWith("**What:**"));
+      if (what) assert.notEqual(what.replace("**What:** ", "").replace(/\\$/, "").toLowerCase().replace(/\.$/, ""), title);
+    }
+    assert.equal(blocks.filter((part) => part.includes("**What:**")).length, 1);
+  });
+
+  it("numbers findings F-01, F-02 in report order and questions Q1, Q2", () => {
+    const text = render(runDir([entry({ severity: "minor", file: "b.js", claim: "B" }), entry({ severity: "blocking", file: "z.js", claim: "A" }), entry({ file: "m.js", claim: "C" })]));
+    const heads = text.split("\n").filter((line) => /^### \S+ F-/.test(line));
+    assert.deepEqual(heads.map((line) => /F-\d+/.exec(line)[0]), ["F-01", "F-02", "F-03"]);
+    assert.deepEqual(heads.map((line) => line.split(" · ")[1]), ["critical", "major", "minor"]);
+    assert.doesNotMatch(text, /F-[0-9a-f]{4}/);
+    const qs = render(runDir([entry({ kind: "business-decision", file: "q1.js" }), entry({ kind: "business-decision", file: "q2.js", claim: "Another" })]));
+    assert.match(qs, /Q1 ·[\s\S]*Q2 ·/);
+  });
+
+  it("counts a verdict reason in singular and plural", () => {
+    const one = deriveVerdict(shapeFindings([entry({ severity: "blocking" })]));
+    const two = deriveVerdict(shapeFindings([entry({ severity: "blocking" }), entry({ severity: "blocking", file: "b.js" })]));
+    assert.equal(one.reason, "1 new critical finding must be fixed first");
+    assert.equal(two.reason, "2 new critical findings must be fixed first");
+    const major = (n) => deriveVerdict(shapeFindings(Array.from({ length: n }, (_, i) => entry({ file: `f${i}.js` })))).reason;
+    assert.equal(major(1), "1 new major finding to settle first");
+    assert.equal(major(2), "2 new major findings to settle first");
+  });
+
+  it("counts report entries in the Findings row: each finding once and the nit group once", () => {
+    const text = render(runDir([entry({ severity: "blocking" }), entry({ severity: "minor", file: "s.js", claim: "M" }), ...[1, 2, 3].map((i) => entry({ severity: "nit", file: `n${i}.js`, claim: `Nit ${i}` }))]));
+    assert.match(text, /1 critical · .* 0 major · .* 1 minor · .* 1 nit group \(new 3 · pre-existing 0\)/u);
+    const old = render(runDir([entry({ scope: "pre-existing" }), entry({ severity: "nit", scope: "pre-existing", file: "n.js", claim: "N" })]));
+    assert.match(old, /\(new 0 · pre-existing 2\)/);
   });
 
   it("keeps ids stable between two renders of the same finding, and orders by severity, newness, path", () => {
@@ -159,7 +199,7 @@ describe("the report layout", () => {
   it("maps the verifier's blocking to critical in one place", () => {
     assert.deepEqual(SEVERITY_OF, { blocking: "critical", major: "major", minor: "minor", nit: "nit" });
     const text = render(runDir([entry({ severity: "blocking" })]));
-    assert.match(text, /### \u{1F534} F-[0-9a-f]+ · critical/u);
+    assert.match(text, /### \u{1F534} F-01 · critical/u);
     assert.doesNotMatch(text, /blocking/);
   });
 
@@ -191,20 +231,45 @@ describe("the report layout", () => {
     assert.match(text, /1 needed \(none block the merge; 1 without options\)/);
   });
 
-  it("marks findings open, new or fixed on a delta review and carries no status on a first review", () => {
-    const stays = entry({ claim: "Stays broken", file: "a.js" });
+  it("writes a sidecar beside the report that maps each display id to an identity hash", () => {
+    const dir = runDir([entry(), entry({ claim: "Second", file: "b.js", severity: "minor" })]);
+    render(dir);
+    const ids = JSON.parse(readFileSync(join(dir, "report.ids.json"), "utf8"));
+    assert.deepEqual(Object.keys(ids), ["F-01", "F-02"]);
+    for (const hash of Object.values(ids)) assert.match(hash, /^[0-9a-f]{40}$/);
+  });
+
+  it("keeps ids on a re-review when the order changes, numbers new findings next, and lists fixed ones with their old id", () => {
+    const first = entry({ claim: "Stays broken", file: "a.js" });
     const goes = entry({ claim: "Gets fixed", file: "b.js", severity: "minor" });
-    const first = render(runDir([stays, goes]));
-    assert.doesNotMatch(first, / · (open|fixed|new) · (critical|major|minor)/);
-    const dir = runDir([stays, entry({ claim: "Freshly broken", file: "c.js" })]);
+    const firstDir = runDir([first, goes]);
+    const firstText = render(firstDir);
+    assert.doesNotMatch(firstText, / · (open|fixed|new) · (critical|major|minor)/);
+    assert.match(firstText, /F-01 · major .*Stays broken/u);
+    assert.match(firstText, /F-02 · minor .*Gets fixed/u);
+
+    // The surviving finding now ranks below a new critical one, so its position changes.
+    const dir = runDir([first, entry({ claim: "Freshly broken", file: "c.js", severity: "blocking" })]);
     const previous = join(dir, "previous.md");
-    writeFileSync(previous, first);
+    writeFileSync(previous, firstText);
+    writeFileSync(join(dir, "previous.ids.json"), readFileSync(join(firstDir, "report.ids.json")));
     const second = render(dir, ["--subject", "s", "--previous", previous]);
     const heads = second.split("\n").filter((line) => /^### \S+ F-/.test(line));
-    assert.equal(heads.filter((line) => /· open · major/.test(line)).length, 1);
-    assert.equal(heads.filter((line) => /· new · major/.test(line)).length, 1);
-    assert.equal(heads.filter((line) => /· fixed · minor/.test(line)).length, 1);
+    assert.equal(heads.length, 3);
+    assert.match(heads[0], /F-03 · new · critical .*Freshly broken/u);
+    assert.match(heads[1], /F-01 · open · major .*Stays broken/u);
+    assert.match(heads[2], /F-02 · fixed · minor .*Gets fixed/u);
     assertLayout(second);
+  });
+
+  it("numbers from 1 with no status words, and says so on stderr, when the previous report has no sidecar", () => {
+    const dir = runDir([entry()]);
+    const previous = join(dir, "lonely.md");
+    writeFileSync(previous, "# Review: x\n");
+    const result = spawnSync(process.execPath, [REPORT, dir, "--previous", previous], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /no .*lonely\.ids\.json; numbering from 1 with no status words/);
+    assert.match(readFileSync(join(dir, "report.md"), "utf8"), /### \u{1F7E0} F-01 · major · new · verified/u);
   });
 
   it("escapes pipes and flattens newlines inside a table cell", () => {

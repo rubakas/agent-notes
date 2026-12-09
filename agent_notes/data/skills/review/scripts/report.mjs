@@ -8,8 +8,10 @@
 // changed-files.txt and diff.patch, and optionally out/checks.json (a list of
 // {name, state, detail}, state one of PASS FAIL NOT RUN SKIPPED) and out/follow-up.json (a
 // list of strings). Writes <runDir>/report.md unless --out names another file, and prints
-// the path. --previous names the report of an earlier review of the same PR or branch: the
-// findings then carry a status word (open, fixed, new) after their id.
+// the path, and report.ids.json (named after the report) beside it, which maps each display id
+// to the finding's identity hash. --previous names the report of an earlier review of the same PR
+// or branch: its sidecar is read, kept findings keep their id, and every finding carries a status
+// word (open, fixed, new) after it.
 // Exit 0 written; 2 usage or unreadable input. Node >= 18, node builtins only.
 
 import { spawnSync } from "node:child_process";
@@ -52,6 +54,7 @@ const cut = (text, max) => {
   const line = oneLine(text);
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const sentence = (text, max) => cut(text, max).replace(/[.?!]*$/, "");
 const cell = (text) => String(text ?? "").replace(/\s*[\r\n]+\s*/g, " ").replace(/\|/g, "\\|");
 const real = (finding) => finding.verdict === "CONFIRMED" || finding.verdict === "PARTIAL";
@@ -100,43 +103,71 @@ export function deriveVerdict({ defects, decisions }) {
   const major = fresh.filter((finding) => finding.sev === "major").length;
   const blockingQuestions = decisions.filter(blocksMerge).length;
   if (critical > 0) {
-    return { word: "DO NOT MERGE", reason: cut(`${critical} new critical finding(s) must be fixed first`, 100) };
+    return { word: "DO NOT MERGE", reason: cut(`${plural(critical, "new critical finding")} must be fixed first`, 100) };
   }
   if (major > 0 || blockingQuestions > 0) {
     const parts = [];
-    if (major > 0) parts.push(`${major} new major finding(s)`);
-    if (blockingQuestions > 0) parts.push(`${blockingQuestions} blocking question(s)`);
+    if (major > 0) parts.push(plural(major, "new major finding"));
+    if (blockingQuestions > 0) parts.push(plural(blockingQuestions, "blocking question"));
     return { word: "FIX THEN MERGE", reason: cut(`${parts.join(" and ")} to settle first`, 100) };
   }
   return { word: "MERGE", reason: "no new critical or major finding, and no question blocks the merge" };
 }
 
-/** Stable across re-reviews: the same problem in the same place keeps its id. */
-function idFor(finding, taken) {
-  const identity = `${oneLine(finding.claim).toLowerCase()}|${finding.file}`;
-  const digest = createHash("sha1").update(identity).digest("hex");
-  for (let length = 4; length <= digest.length; length += 1) {
-    const id = `F-${digest.slice(0, length)}`;
-    if (!taken.has(id)) {
-      taken.add(id);
-      return id;
-    }
-  }
-  return `F-${digest}`;
-}
+/** The identity a finding keeps across re-reviews: the same problem in the same file. */
+export const identityOf = (finding) => createHash("sha1").update(`${oneLine(finding.claim).toLowerCase()}|${finding.file}`).digest("hex");
 
-const HEADING = /^### \S+ (F-[0-9a-f]+)(?: · (open|fixed|new))? · (critical|major|minor) · (new|pre-existing) · (verified|unverified) · (.*)$/;
+const HEADING = /^### \S+ (F-\d+)(?: · (open|fixed|new))? · (critical|major|minor) · (new|pre-existing) · (verified|unverified) · (.*)$/;
 
-/** The findings of an earlier report, by id, that were still standing in it. */
-export function parsePrevious(text) {
-  const found = new Map();
+/**
+ * The findings still standing in an earlier report. `sidecar` maps the display ids of that report
+ * to their identity hashes; an id without a hash cannot be matched and is left out.
+ */
+export function parsePrevious(text, sidecar) {
+  const entries = new Map();
+  const hashes = new Map();
+  let max = 0;
+  for (const id of Object.keys(sidecar)) max = Math.max(max, Number(id.replace(/\D/g, "")) || 0);
   for (const line of text.split("\n")) {
     const match = HEADING.exec(line);
-    if (match && match[2] !== "fixed") {
-      found.set(match[1], { id: match[1], sev: match[3], origin: match[4], verified: match[5], problem: match[6] });
-    }
+    if (!match || match[2] === "fixed" || !sidecar[match[1]]) continue;
+    entries.set(match[1], { id: match[1], hash: sidecar[match[1]], sev: match[3], origin: match[4], verified: match[5], problem: match[6] });
+    hashes.set(sidecar[match[1]], match[1]);
   }
-  return found;
+  return { entries, hashes, max };
+}
+
+/**
+ * Display ids for the findings, in report order: F-01, F-02, and so on. On a re-review a finding
+ * whose identity is in the earlier report keeps its id; a new one takes the next number after the
+ * highest earlier one. `sidecar` is what to write beside this report.
+ */
+export function assignIds(defects, previous) {
+  const hashes = defects.map(identityOf);
+  const numbers = Array.from({ length: defects.length }, () => 0);
+  const kept = new Set();
+  const taken = new Set();
+  let next = previous ? previous.max + 1 : 1;
+  hashes.forEach((hash, i) => {
+    const old = previous?.hashes.get(hash);
+    if (old && !taken.has(old)) {
+      taken.add(old);
+      kept.add(i);
+      numbers[i] = Number(old.replace(/\D/g, ""));
+    }
+  });
+  numbers.forEach((_, i) => {
+    if (!kept.has(i)) numbers[i] = next++;
+  });
+  const width = Math.max(...numbers, 0) > 99 ? 3 : 2;
+  const ids = numbers.map((n) => `F-${String(n).padStart(width, "0")}`);
+  const present = new Set(hashes);
+  return {
+    ids,
+    statuses: ids.map((_, i) => (previous ? (kept.has(i) ? "open" : "new") : "")),
+    fixed: previous ? [...previous.entries.values()].filter((entry) => !present.has(entry.hash)) : [],
+    sidecar: Object.fromEntries(ids.map((id, i) => [id, hashes[i]])),
+  };
 }
 
 const question = (text) => `${sentence(text, 160)}?`;
@@ -165,15 +196,19 @@ function fixLine(finding) {
 
 function renderFinding(finding, id, status) {
   const after = status ? ` · ${status}` : "";
+  const title = sentence(oneLine(finding.title) || finding.claim, 120);
+  // Without a separate title the claim is the heading and there is no What line to repeat it.
+  const what = oneLine(finding.title) ? cut(finding.claim, 240) : "";
+  const same = (a, b) => a.toLowerCase().replace(/[.?!\s]+$/, "") === b.toLowerCase().replace(/[.?!\s]+$/, "");
   const lines = [
     `**Where:** \`${finding.file}:${finding.line}\``,
-    `**What:** ${cut(finding.claim, 240)}`,
+    ...(what && !same(what, title) ? [`**What:** ${what}`] : []),
     `**Why:** ${cut(finding.severityRationale, 240)}`,
     `**Fix:** ${fixLine(finding)}`,
-    `**Evidence:** read ${finding.file}:${finding.line}${finding.quote ? ` \`${cut(finding.quote, 80)}\`` : ""}`,
+    `**Evidence:** read \`${finding.file}:${finding.line}\`${finding.quote ? ` \`${cut(finding.quote, 80)}\`` : ""}`,
   ];
   return [
-    `### ${SEVERITY_DOT[finding.sev]} ${id}${after} · ${finding.sev} · ${finding.origin} · verified · ${sentence(finding.claim, 120)}`,
+    `### ${SEVERITY_DOT[finding.sev]} ${id}${after} · ${finding.sev} · ${finding.origin} · verified · ${title}`,
     block(lines),
   ].join("\n");
 }
@@ -213,15 +248,15 @@ function decisionsCell(decisions) {
 /** Everything the template needs, already read. Returns the report text. */
 export function renderReport(data) {
   const { subject, verdict, defects, nits = [], decisions, counts, reviewed, checks, clean, followUp, previous } = data;
-  const taken = new Set();
-  const all = [...defects, ...nits];
   const tally = (sev) => defects.filter((finding) => finding.sev === sev).length;
-  const fresh = all.filter((finding) => finding.origin === "new").length;
+  // The counts are report entries: each finding once, and the nit group once.
+  const entries = [...defects, ...(nits.length > 0 ? [{ origin: nits.some((nit) => nit.origin === "new") ? "new" : "pre-existing" }] : [])];
+  const fresh = entries.filter((entry) => entry.origin === "new").length;
   const rows = [
     ["Verdict", `${VERDICT_DOT[verdict.word]} **${verdict.word}** · ${cell(cut(verdict.reason, 100))}`],
     [
       "Findings",
-      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nits.length > 0 ? 1 : 0} nit group (new ${fresh} · pre-existing ${all.length - fresh})`,
+      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nits.length > 0 ? 1 : 0} nit group (new ${fresh} · pre-existing ${entries.length - fresh})`,
     ],
     ["Decisions", cell(decisionsCell(decisions))],
     [
@@ -231,11 +266,9 @@ export function renderReport(data) {
     ["Checks", cell(checksCell(checks))],
   ];
 
-  const ids = defects.map((finding) => idFor(finding, taken));
-  const statusOf = (id) => (previous ? (previous.has(id) ? "open" : "new") : "");
-  const fixed = previous ? [...previous.values()].filter((entry) => !ids.includes(entry.id)) : [];
+  const { ids, statuses, fixed } = assignIds(defects, previous);
   const findingBlocks = [
-    ...defects.map((finding, i) => renderFinding(finding, ids[i], statusOf(ids[i]))),
+    ...defects.map((finding, i) => renderFinding(finding, ids[i], statuses[i])),
     ...(nits.length > 0 ? [renderNits(nits)] : []),
     ...fixed.map(renderFixed),
   ];
@@ -308,6 +341,19 @@ function readiness(runDir) {
   return null;
 }
 
+const sidecarOf = (reportFile) => `${reportFile.replace(/\.md$/, "")}.ids.json`;
+
+/** An earlier report and the sidecar beside it; without the sidecar there is nothing to match. */
+function loadPrevious(file) {
+  if (!file) return undefined;
+  const sidecar = sidecarOf(resolve(file));
+  if (!existsSync(sidecar)) {
+    process.stderr.write(`report.mjs: no ${sidecar}; numbering from 1 with no status words\n`);
+    return undefined;
+  }
+  return parsePrevious(readFileSync(file, "utf8"), readJson(sidecar));
+}
+
 function buildData(runDir, subject, previousFile) {
   const out = join(runDir, "out");
   const entries = readJson(join(out, "verify.json")).codeReviewFindings ?? [];
@@ -349,7 +395,7 @@ function buildData(runDir, subject, previousFile) {
     checks: readOptional(join(out, "checks.json"), []),
     clean,
     followUp: readOptional(join(out, "follow-up.json"), []),
-    previous: previousFile ? parsePrevious(readFileSync(previousFile, "utf8")) : undefined,
+    previous: loadPrevious(previousFile),
   };
 }
 
@@ -371,12 +417,14 @@ function main(argv) {
   }
   const runDir = resolve(runDirArg);
   let text;
+  let sidecar;
   try {
     const data = buildData(runDir, options.subject, options.previous);
     for (const check of data.checks) {
       if (!CHECK_STATES.includes(check.state)) throw new Error(`checks.json: "${check.state}" is not one of ${CHECK_STATES.join(", ")}`);
     }
     text = renderReport(data);
+    sidecar = assignIds(data.defects, data.previous).sidecar;
   } catch (error) {
     process.stderr.write(`report.mjs: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
@@ -384,6 +432,7 @@ function main(argv) {
   const target = resolve(options.out ?? join(runDir, "report.md"));
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, text);
+  writeFileSync(sidecarOf(target), `${JSON.stringify(sidecar, null, 2)}\n`);
   process.stdout.write(`${target}\n`);
   return 0;
 }
