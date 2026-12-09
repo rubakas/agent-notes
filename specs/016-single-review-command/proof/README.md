@@ -26,6 +26,8 @@ Set `CASE` (one of the four ids) and `ENGINE` (`old` or `new`), and `N` (1, 2, 3
    - Do not hint at the expected defects. Do not look at `expected.yaml` before the review is saved.
 3. Save the outputs in `specs/016-single-review-command/proof/runs/$CASE/$ENGINE/$N/`:
    - `findings.json`: the verifier's findings, the JSON object with `codeReviewFindings`. For `new` it is `<runDir>/out/verify.json`. For `old` it is the `verify` part of the workflow result, saved as it came. The scorer also accepts the whole engine result (`{"synthesis": ..., "verify": {...}}`), a bare list of findings, and a `findings` key. The old engine's on-disk output could not be inspected from this repository (its prompts and schemas are byte-identical copies, so its verify output has the same `codeReviewFindings` shape); if the old run's output differs, normalise it to one of those shapes.
+   - `report.json`: for `new`, `<runDir>/out/report.json`, the merged findings. `compare` then shows a third line `new (merged)` and fails on a defect lost in the merge.
+   - `usage.json` (optional): `{"tokens": <n>, "seconds": <n>}`, which `compare` prints as the cost.
    - `report.md`: the final report text, if there is one (optional). The scorer reads the verdict from it; without it the verdict is derived from the findings by the same rules the new report uses.
    - `notes.md`: the date, the commit of the skill under test, the model settings, and the wall-clock time (optional but wanted: the owner wants faster runs).
 4. Score the run, to check the file is readable:
@@ -37,7 +39,11 @@ Set `CASE` (one of the four ids) and `ENGINE` (`old` or `new`), and `N` (1, 2, 3
 
 It prints, per case and engine: the runs, recall per run and the union over runs, proved findings, decoys reported, the verdicts, and whether the verdicts agree. The last line is `RESULT: PASS` or `RESULT: FAIL` and the exit code is 0 or 1.
 
-PASS means: on every case that has runs of both engines, the new engine's union recall is at least the old one's, and the new engine's worst run reports no more decoys than the old one's. A case with runs of only one engine is listed but not compared; with no compared case the result is FAIL.
+PASS means, on every case that has runs of both engines:
+- the new engine's union recall is at least the old one's;
+- the new engine's worst run reports no more decoys than the old one's;
+- no defect is found by the new engine's union only two or more levels below its expected severity (a critical defect reported as minor or nit, a major one as nit) when the old engine's union found it at the expected level or one below (S3);
+- no defect found in `findings.json` is missing from the merged findings (`report.json`, when the run has one): `lost_in_merge` (S5). A case with runs of only one engine is listed but not compared; with no compared case the result is FAIL.
 
 Noise rule: a difference of one finding in one run is within noise. The gate does not hide it: a one-defect shortfall still reads FAIL, with a note, and the lead re-runs that case before deciding. Never accept a drop on one run.
 
@@ -46,7 +52,11 @@ Noise rule: a difference of one finding in one run is within noise. The gate doe
 - `found` and `missed`: expected defects, by id. A finding matches a defect when its file is one of the defect's paths and a keyword of the defect occurs in its title or claim. Only findings with verdict CONFIRMED or PARTIAL count.
 - `found_with_run_evidence` ("proved") and `found_with_read_evidence`: whether the matching finding has `evidenceKind: "run"`, which the new verifier sets only when it executed something and named the command. An engine that does not set the field (the old one) counts as read. The gate's recall rule does not depend on it; the table shows proved counts so that a rise is visible.
 - `decoys_reported`: a real finding whose own cited location is a known-good construct (listed under `must_not_report`): same file and the cited line is the decoy's line, or the quote holds the decoy's planted text. Naming a decoy in a claim does not count. `nits_expected` lists harmless nits that are fine to report and are not scored against.
-- `severity_of_found` and `duplicates`: the severity each found defect was given (depth), and how many findings share a file and line with another (noise).
+- `severity_of_found` and `duplicates`: the HIGHEST severity any finding matching the defect gave it in that run (blocking is shown as critical), and how many findings share a file and line with another (noise). `compare` shows the lowest and highest over runs.
+- `ranked_ok` and `under_ranked`: a defect found two or more levels below its expected severity is under-ranked.
+- `near_misses`: for every missed defect, the real findings located on one of its paths that matched no defect (title and the first 160 characters of the claim). Read them: a miss may be a keyword mismatch. Where a finding plainly is the defect, extend the defect's keywords in `expected.yaml` (and keep every defect's matches disjoint on the saved runs; a test checks it).
+- `stable` and the defect-by-run matrix in `compare`: which defects were found in every run. Not gated; it is the number later changes are meant to raise.
+- `lost_in_merge`: a defect found in `findings.json` but not in the merged findings of the same run.
 - `unmatched_findings`: real findings that match neither; they are not penalised, but read their titles, since a good unlisted finding is a reason to extend `expected.yaml` after review.
 - `verdict`: from the report when given, otherwise derived.
 

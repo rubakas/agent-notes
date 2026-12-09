@@ -148,7 +148,7 @@ def test_severity_of_found_and_duplicates(tmp_path):
     b = finding_for(defect, severity="blocking", line=17, claim="Another note on the boundary")
     c = finding_for(expected("todo-hollow-test")["defects"][1], line=3)
     result = ev.score("todo-hollow-test", write(tmp_path, [a, b, c]))
-    assert result["severity_of_found"] == {"P1": "blocking", "P2": "major"}
+    assert result["severity_of_found"] == {"P1": "critical", "P2": "major"}
     assert result["duplicates"] == 2
 
 
@@ -330,3 +330,146 @@ def test_the_head_tag_cannot_make_HEAD_ambiguous(tmp_path):
     ev.materialise("todo-injection", str(dest))
     tags = git(dest, "tag").split()
     assert sorted(tags) == ["eval-base", "eval-head"]
+
+
+# ---------------------------------------------------------------------------------------------
+# Severity, audit, stability, merged data, cost
+
+
+def test_severity_of_found_is_the_highest_of_all_matching_findings(tmp_path):
+    defect = expected("brain-pre-fix")["defects"][0]
+    major = finding_for(defect, severity="major", line=21)
+    blocking = finding_for(defect, severity="blocking", line=40, claim="Another path traversal note")
+    minor = finding_for(defect, severity="minor", line=50, claim="A third path traversal note")
+    result = ev.score("brain-pre-fix", write(tmp_path, [major, minor, blocking]))
+    assert result["severity_of_found"] == {"B1": "critical"}
+    assert ev.score("brain-pre-fix", write(tmp_path, [minor, major]))["severity_of_found"] == {"B1": "major"}
+
+
+def test_near_misses_list_unmatched_findings_on_a_missed_defects_paths(tmp_path):
+    defects = {d["id"]: d for d in expected("brain-pre-fix")["defects"]}
+    b4 = defects["B4"]
+    near = finding_for(b4, claim="The digest folder is built from the cwd slug and may change between runs " + "x" * 200, title="Session folder drift", line=146)
+    other_file = finding_for(b4, claim="Something unrelated", file="agent_notes/brain/note.py")
+    found = finding_for(defects["B7"])
+    result = ev.score("brain-pre-fix", write(tmp_path, [near, other_file, found]))
+    assert "B4" in result["missed"]
+    assert [n["title"] for n in result["near_misses"]["B4"]] == ["Session folder drift"]
+    assert len(result["near_misses"]["B4"][0]["claim"]) == 160
+    assert "B7" not in result["near_misses"]
+    # A finding that matched another defect is not a near miss of this one.
+    shared = finding_for(defects["B3"], file="agent_notes/brain/fs.py")
+    both = ev.score("brain-pre-fix", write(tmp_path, [shared]))
+    assert "B3" in both["found"]
+    assert all(n["title"] != shared["claim"][:100] for v in both["near_misses"].values() for n in v)
+
+
+def test_under_ranked_means_two_or_more_levels_below_expected(tmp_path):
+    a1 = expected("todo-auth-bypass")["defects"][0]  # expected critical
+    one_below = ev.score("todo-auth-bypass", write(tmp_path, [finding_for(a1, severity="major")]))
+    assert (one_below["ranked_ok"], one_below["under_ranked"]) == (["A1"], [])
+    two_below = ev.score("todo-auth-bypass", write(tmp_path, [finding_for(a1, severity="minor")]))
+    assert (two_below["ranked_ok"], two_below["under_ranked"]) == ([], ["A1"])
+    three_below = ev.score("todo-auth-bypass", write(tmp_path, [finding_for(a1, severity="nit")]))
+    assert three_below["under_ranked"] == ["A1"]
+    assert ev.score("todo-auth-bypass", write(tmp_path, [finding_for(a1, severity="blocking")]))["ranked_ok"] == ["A1"]
+
+
+def test_compare_fails_when_new_finds_a_defect_only_far_below_what_old_ranked_it(tmp_path):
+    a1 = expected("todo-auth-bypass")["defects"][0]
+    put_run(tmp_path, "todo-auth-bypass", "old", 1, [finding_for(a1, severity="major")])
+    put_run(tmp_path, "todo-auth-bypass", "new", 1, [finding_for(a1, severity="nit")])
+    passed, text = ev.compare(str(tmp_path))
+    assert not passed
+    assert "A1 found only as nit by new, but major by old" in text
+    assert "under-ranked: A1" in text
+
+
+def test_compare_passes_when_both_engines_under_rank_the_same_defect_or_new_ranks_it_well(tmp_path):
+    a1 = expected("todo-auth-bypass")["defects"][0]
+    put_run(tmp_path, "todo-auth-bypass", "old", 1, [finding_for(a1, severity="nit")])
+    put_run(tmp_path, "todo-auth-bypass", "new", 1, [finding_for(a1, severity="nit")])
+    assert ev.compare(str(tmp_path))[0]
+    better = tmp_path / "better"
+    better.mkdir()
+    put_run(better, "todo-auth-bypass", "old", 1, [finding_for(a1, severity="nit")])
+    put_run(better, "todo-auth-bypass", "new", 1, [finding_for(a1, severity="blocking")])
+    assert ev.compare(str(better))[0]
+
+
+def test_compare_shows_the_defect_by_run_matrix_stable_defects_and_the_severity_range(tmp_path):
+    case = "todo-hollow-test"
+    p1, p2 = expected(case)["defects"]
+    put_run(tmp_path, case, "old", 1, [finding_for(p1, severity="major"), finding_for(p2)])
+    put_run(tmp_path, case, "old", 2, [finding_for(p1, severity="minor")])
+    put_run(tmp_path, case, "new", 1, [finding_for(p1), finding_for(p2)])
+    put_run(tmp_path, case, "new", 2, [finding_for(p1), finding_for(p2)])
+    passed, text = ev.compare(str(tmp_path))
+    assert passed, text
+    assert "stable (1/2): P1" in text
+    assert "stable (2/2): P1, P2" in text
+    assert "defect x run: P1 ✓✓  P2 ✓·" in text
+    assert "P1 minor..major" in text
+
+
+def merged_for(defects, skip=()):
+    findings = [
+        {
+            "title": f"Problem {d['id']}",
+            "severity": "major",
+            "scope": "introduced",
+            "where": {"file": d["paths"][0], "line": 5},
+            "what": f"A problem about {d['keywords'][0]} here",
+            "evidenceKind": "read",
+        }
+        for d in defects
+        if d["id"] not in skip
+    ]
+    return {"findings": findings, "questions": [], "nits": [], "dropped": {"raised": 0, "refuted": 0, "answered": 0}}
+
+
+def put_merged(results, case, engine, n, merged):
+    (results / case / engine / str(n) / "report.json").write_text(json.dumps(merged))
+
+
+def test_merged_findings_are_scored_the_same_way_and_a_defect_lost_in_merge_is_reported(tmp_path):
+    case = "todo-hollow-test"
+    defects = expected(case)["defects"]
+    path = write(tmp_path, [finding_for(d) for d in defects])
+    merged = tmp_path / "merged.json"
+    merged.write_text(json.dumps(merged_for(defects, skip={"P2"})))
+    result = ev.score(case, path, merged=str(merged))
+    assert result["found"] == ["P1", "P2"]
+    assert result["merged"]["found"] == ["P1"]
+    assert result["lost_in_merge"] == ["P2"]
+    merged.write_text(json.dumps(merged_for(defects)))
+    assert ev.score(case, path, merged=str(merged))["lost_in_merge"] == []
+
+
+def test_compare_fails_on_a_defect_lost_in_merge_and_shows_the_merged_line(tmp_path):
+    case = "todo-hollow-test"
+    defects = expected(case)["defects"]
+    for engine in ("old", "new"):
+        put_run(tmp_path, case, engine, 1, [finding_for(d) for d in defects])
+    put_merged(tmp_path, case, "new", 1, merged_for(defects, skip={"P2"}))
+    passed, text = ev.compare(str(tmp_path))
+    assert not passed
+    assert "new (merged)" in text
+    assert "lost_in_merge: P2" in text
+    assert "lost_in_merge P2" in text
+    put_merged(tmp_path, case, "new", 1, merged_for(defects))
+    passed, text = ev.compare(str(tmp_path))
+    assert passed, text
+    assert "lost_in_merge: none" in text
+
+
+def test_compare_prints_the_cost_the_lead_recorded(tmp_path):
+    case = "todo-auth-bypass"
+    a1 = expected(case)["defects"][0]
+    put_run(tmp_path, case, "old", 1, [finding_for(a1)])
+    put_run(tmp_path, case, "new", 1, [finding_for(a1)])
+    (tmp_path / case / "new" / "1" / "usage.json").write_text(json.dumps({"tokens": 120000, "seconds": 340}))
+    (tmp_path / case / "old" / "1" / "notes.md").write_text("model settings\n")
+    passed, text = ev.compare(str(tmp_path))
+    assert "cost: 120000 tokens, 340 s over 1 run(s)" in text
+    assert "cost: notes.md in 1 run(s)" in text
