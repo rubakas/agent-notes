@@ -1,0 +1,378 @@
+// A large change is reviewed in parts: the partition rule, the capture that writes the parts,
+// the engine that runs correctness and security once per part, and the coverage it records.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+import {
+  MAX_PARTS,
+  PARTS_MIN_FILES,
+  PARTS_MIN_LINES,
+  PART_TARGET_LINES,
+  diffFileStats,
+  needsParts,
+  partitionFiles,
+  renderPartMaterial,
+} from "../../../agent_notes/data/skills/review/scripts/parts.mjs";
+
+const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
+const CAPTURE = join(SKILL, "scripts", "capture.mjs");
+const CHECK = join(SKILL, "scripts", "check.mjs");
+const ENGINE_SRC = readFileSync(join(SKILL, "engine", "review.js"), "utf8");
+
+const file = (path, lines) => ({ path, lines });
+const shuffled = (list, seed) => {
+  const out = [...list];
+  let state = seed;
+  for (let i = out.length - 1; i > 0; i--) {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    const j = state % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
+describe("the threshold", () => {
+  const files = (count, lines) => Array.from({ length: count }, (_, i) => file(`src/f${String(i)}.py`, lines));
+  it("needs parts above 1,200 changed lines or above 20 files, not at them", () => {
+    assert.equal(PARTS_MIN_LINES, 1200);
+    assert.equal(PARTS_MIN_FILES, 20);
+    assert.equal(needsParts(files(2, 600)), false);
+    assert.equal(needsParts([file("a.py", 600), file("b.py", 601)]), true);
+    assert.equal(needsParts(files(20, 1)), false);
+    assert.equal(needsParts(files(21, 1)), true);
+    assert.equal(needsParts([]), false);
+  });
+});
+
+describe("partitionFiles", () => {
+  it("groups by the top two path segments", () => {
+    const { parts } = partitionFiles([
+      file("app/models/a.rb", 400),
+      file("app/models/b.rb", 100),
+      file("app/views/c.erb", 300),
+      file("lib/x/d.rb", 400),
+    ]);
+    assert.deepEqual(parts.map((p) => p.files), [["app/models/a.rb", "app/models/b.rb"], ["app/views/c.erb"], ["lib/x/d.rb"]]);
+    assert.deepEqual(parts.map((p) => p.lines), [500, 300, 400]);
+    assert.deepEqual(parts.map((p) => p.n), [1, 2, 3]);
+  });
+
+  it("keeps a test file with the source file it names, in either naming scheme", () => {
+    const { parts } = partitionFiles([
+      file("pkg/core/brain.py", 500),
+      file("tests/unit/test_brain.py", 500),
+      file("web/ui/menu.mjs", 500),
+      file("tests/web/menu.test.mjs", 500),
+      file("tests/unit/test_orphan.py", 10),
+    ]);
+    const where = (path) => parts.find((p) => p.files.includes(path)).n;
+    assert.equal(where("tests/unit/test_brain.py"), where("pkg/core/brain.py"));
+    assert.equal(where("tests/web/menu.test.mjs"), where("web/ui/menu.mjs"));
+    assert.ok(parts.every((p) => p.lines <= PART_TARGET_LINES * 2));
+  });
+
+  it("makes a single file over the target a part of its own and says so", () => {
+    const { parts, notes } = partitionFiles([file("a/b/small.py", 50), file("a/b/huge.py", 2500), file("a/b/tiny.py", 20)]);
+    const huge = parts.find((p) => p.files.includes("a/b/huge.py"));
+    assert.deepEqual(huge.files, ["a/b/huge.py"]);
+    assert.equal(huge.lines, 2500);
+    assert.ok(notes.some((note) => /part \d+ has 2500 changed lines, above the target of 600 \(one file\)/.test(note)), notes.join("|"));
+  });
+
+  it("never makes more than eight parts, merging the smallest and recording it", () => {
+    const many = Array.from({ length: 12 }, (_, i) => file(`d${String(i).padStart(2, "0")}/x/f.py`, 550));
+    const { parts, notes } = partitionFiles(many);
+    assert.equal(MAX_PARTS, 8);
+    assert.equal(parts.length, 8);
+    assert.deepEqual(parts.map((p) => p.n), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.equal(parts.flatMap((p) => p.files).length, 12);
+    assert.ok(notes.some((note) => /merged two parts to stay within 8 parts/.test(note)));
+    assert.ok(notes.some((note) => /above the target/.test(note)), "a merged part above the target is recorded");
+  });
+
+  it("is deterministic on shuffled input", () => {
+    const input = [
+      ...Array.from({ length: 30 }, (_, i) => file(`m${String(i % 7)}/s${String(i % 3)}/f${String(i)}.py`, 40 + ((i * 37) % 300))),
+      file("tests/test_f3.py", 80),
+      file("web/f4.test.mjs", 80),
+      file("web/f4.mjs", 120),
+    ];
+    const expected = JSON.stringify(partitionFiles(input));
+    for (const seed of [1, 2, 3, 4, 5]) assert.equal(JSON.stringify(partitionFiles(shuffled(input, seed))), expected);
+  });
+
+  it("places every file exactly once", () => {
+    const input = Array.from({ length: 45 }, (_, i) => file(`m${String(i % 11)}/s/f${String(i)}.py`, 30 + i * 13));
+    const { parts } = partitionFiles(input);
+    assert.deepEqual(parts.flatMap((p) => p.files).sort(), input.map((f) => f.path).sort());
+    assert.ok(parts.length <= MAX_PARTS);
+  });
+});
+
+describe("diffFileStats and the part material", () => {
+  const DIFF = [
+    "diff --git a/a.py b/a.py",
+    "index 1..2 100644",
+    "--- a/a.py",
+    "+++ b/a.py",
+    "@@ -1,2 +1,3 @@",
+    " keep",
+    "-old",
+    "+new",
+    "+more",
+    "diff --git a/b/c.py b/b/c.py",
+    "--- a/b/c.py",
+    "+++ b/b/c.py",
+    "@@ -1 +1 @@",
+    "-x",
+    "+y",
+    "",
+  ].join("\n");
+
+  it("counts the added and removed lines of each file, not the file markers", () => {
+    assert.deepEqual(diffFileStats(DIFF).map(({ path, lines }) => ({ path, lines })), [
+      { path: "a.py", lines: 3 },
+      { path: "b/c.py", lines: 2 },
+    ]);
+  });
+
+  it("writes a part's own hunks and no other file's", () => {
+    const stats = diffFileStats(DIFF);
+    const text = renderPartMaterial({ n: 2, files: ["b/c.py"], lines: 2 }, 3, stats, "/run");
+    assert.match(text, /part 2 of 3/);
+    assert.match(text, /diff --git a\/b\/c\.py b\/b\/c\.py/);
+    assert.doesNotMatch(text, /diff --git a\/a\.py/);
+    assert.match(text, /\/run\/material\.md/);
+  });
+});
+
+function git(cwd, ...args) {
+  const out = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  assert.equal(out.status, 0, out.stderr);
+  return out.stdout.trim();
+}
+
+function repoWith(fileCount, linesEach) {
+  const repo = mkdtempSync(join(tmpdir(), "review-parts."));
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, "README.md"), "base\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "base");
+  for (let i = 0; i < fileCount; i++) {
+    const dir = join(repo, `pkg${String(i % 3)}`, "mod");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `f${String(i)}.py`), Array.from({ length: linesEach }, (_, n) => `line_${String(i)}_${String(n)} = ${String(n)}`).join("\n") + "\n");
+  }
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "the change");
+  return repo;
+}
+
+const capture = (repo) => {
+  const out = spawnSync(process.execPath, [CAPTURE, "--base", "HEAD~1"], {
+    cwd: repo,
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  return JSON.parse(out.stdout);
+};
+
+describe("capture", () => {
+  it("writes no part files and reports no parts below the threshold", () => {
+    const meta = capture(repoWith(3, 20));
+    assert.equal(meta.ok, undefined);
+    assert.deepEqual(meta.parts, []);
+    assert.equal(existsSync(join(meta.runDir, "material.part-1.md")), false);
+    assert.deepEqual(JSON.parse(readFileSync(join(meta.runDir, "meta.json"), "utf8")).parts, []);
+  });
+
+  it("writes material.part-<n>.md beside material.md and records the parts in the output and meta.json", () => {
+    const meta = capture(repoWith(24, 30));
+    assert.ok(meta.parts.length >= 2, JSON.stringify(meta.parts));
+    assert.ok(existsSync(join(meta.runDir, "material.md")));
+    const all = [];
+    for (const part of meta.parts) {
+      const text = readFileSync(join(meta.runDir, `material.part-${String(part.n)}.md`), "utf8");
+      assert.match(text, new RegExp(`part ${String(part.n)} of ${String(meta.parts.length)}`));
+      for (const path of part.files) {
+        assert.ok(text.includes(`diff --git a/${path} b/${path}`), `${path} missing from part ${String(part.n)}`);
+        all.push(path);
+      }
+      const others = meta.parts.filter((other) => other.n !== part.n).flatMap((other) => other.files);
+      for (const path of others) assert.ok(!text.includes(`diff --git a/${path} b/${path}`), `${path} leaked into part ${String(part.n)}`);
+    }
+    assert.equal(all.length, 24);
+    assert.deepEqual(JSON.parse(readFileSync(join(meta.runDir, "meta.json"), "utf8")).parts, meta.parts);
+    assert.ok(meta.parts.every((part) => Number.isInteger(part.lines) && part.lines > 0));
+  });
+});
+
+// The engine, run with scripted agents.
+const ENGINE = vm.runInThisContext(
+  `(async function (args, agent, parallel, phase, log, pipeline) {\n${ENGINE_SRC.replace("export const meta", "const meta")}\n})`,
+  { filename: "engine.js" }
+);
+
+const PARTS = [
+  { n: 1, files: ["a/x.py", "tests/test_x.py"], lines: 500 },
+  { n: 2, files: ["b/y.py"], lines: 400 },
+  { n: 3, files: ["c/z.py"], lines: 300 },
+];
+
+async function runEngine(args, answer = () => undefined) {
+  const calls = [];
+  const logs = [];
+  const agent = async (prompt, opts) => {
+    calls.push({ prompt, opts });
+    const custom = answer(opts.label, prompt);
+    if (custom !== undefined) return custom;
+    if (opts.label.startsWith("verify")) {
+      return { codeReviewFindings: [{ claim: `claim from ${opts.label}`, file: "a.py", line: 1, verdict: "CONFIRMED", severity: "minor" }] };
+    }
+    if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };
+    return `${opts.label} output`;
+  };
+  const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
+  const pipeline = async (items, fn) => Promise.all(items.map((item) => fn(item).catch(() => null)));
+  const value = await ENGINE({ runDir: "/run", hasSpecs: false, ...args }, agent, parallel, () => {}, (line) => logs.push(line), pipeline);
+  return { calls, logs, value };
+}
+
+describe("the engine with parts", () => {
+  it("runs correctness and security once per part, labelled n/N, with that part's material", async () => {
+    const { calls } = await runEngine({ parts: PARTS });
+    const labels = calls.map((call) => call.opts.label);
+    for (const n of [1, 2, 3]) {
+      assert.ok(labels.includes(`correctness ${String(n)}/3`));
+      assert.ok(labels.includes(`security ${String(n)}/3`));
+      assert.ok(labels.includes(`verify ${String(n)}/3`));
+    }
+    assert.equal(labels.filter((label) => label === "correctness" || label === "security").length, 0);
+    const second = calls.find((call) => call.opts.label === "correctness 2/3").prompt;
+    assert.ok(second.includes("/run/material.part-2.md"));
+    assert.ok(!second.includes("material.part-1.md"));
+    assert.ok(second.includes("a/x.py, tests/test_x.py, b/y.py, c/z.py"), "the full changed-file list is given");
+    assert.match(second, /name that part, never drop it/);
+    assert.match(second, /part 2 of 3/);
+  });
+
+  it("keeps radius, falsifiability and standards whole-change, and verifies them in one call", async () => {
+    const { calls } = await runEngine({ parts: PARTS });
+    for (const label of ["radius", "falsifiability", "standards"]) {
+      assert.equal(calls.filter((call) => call.opts.label === label).length, 1, label);
+    }
+    const whole = calls.filter((call) => call.opts.label === "verify");
+    assert.equal(whole.length, 1);
+    assert.ok(whole[0].prompt.includes("falsifiability output"));
+    assert.ok(whole[0].prompt.includes("standards output"));
+    assert.ok(!whole[0].prompt.includes("correctness 1/3 output"));
+  });
+
+  it("starts each part's verify as soon as that part's review is done, without waiting for the other parts", async () => {
+    const order = [];
+    let releaseThree;
+    const gate = new Promise((resolve) => (releaseThree = resolve));
+    const agent = async (prompt, opts) => {
+      order.push(`start ${opts.label}`);
+      if (opts.label === "correctness 3/3") await gate;
+      if (opts.label === "verify 1/3") releaseThree();
+      if (opts.label.startsWith("verify")) return { codeReviewFindings: [] };
+      if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };
+      return `${opts.label} output`;
+    };
+    const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));
+    const pipeline = async (items, fn) => Promise.all(items.map((item) => fn(item)));
+    await ENGINE({ runDir: "/run", hasSpecs: false, parts: PARTS }, agent, parallel, () => {}, () => {}, pipeline);
+    assert.ok(order.indexOf("start verify 1/3") < order.indexOf("start verify 3/3"), order.join(", "));
+  });
+
+  it("concatenates the verify outputs part by part, then the whole change", async () => {
+    const { value } = await runEngine({ parts: PARTS });
+    assert.deepEqual(
+      value.verify.codeReviewFindings.map((entry) => entry.claim),
+      ["claim from verify 1/3", "claim from verify 2/3", "claim from verify 3/3", "claim from verify"]
+    );
+  });
+
+  it("records every dimension as ran when every part ran, and the parts in the coverage notes", async () => {
+    const { value } = await runEngine({ parts: PARTS, partNotes: ["part 2 has 900 changed lines, above the target of 600 (one file)"] });
+    assert.ok(value.coverage.ran.includes("correctness") && value.coverage.ran.includes("security"));
+    assert.deepEqual(value.coverage.failed, []);
+    assert.deepEqual(value.coverage.notes, ["reviewed in 3 parts", "part 2 has 900 changed lines, above the target of 600 (one file)"]);
+  });
+
+  it("names a failed part in failed and does not count its dimension as ran", async () => {
+    const { value, logs } = await runEngine({ parts: PARTS }, (label) => {
+      if (label === "correctness 3/3") throw new Error("part three blew up");
+      return undefined;
+    });
+    assert.deepEqual(value.coverage.failed, [{ step: "correctness[part 3]", reason: "part three blew up" }]);
+    assert.ok(!value.coverage.ran.includes("correctness"));
+    assert.ok(value.coverage.ran.includes("security"));
+    assert.ok(logs.some((line) => /correctness\[part 3\] failed/.test(line)));
+  });
+
+  it("ends the run when a part's verify returns nothing", async () => {
+    await assert.rejects(runEngine({ parts: PARTS }, (label) => (label === "verify 2/3" ? null : undefined)), /verify returned no output for part 2/);
+  });
+
+  it("is the whole-change engine, with no part labels, when there are no parts or the parts are malformed", async () => {
+    for (const parts of [undefined, [], "x", [{ n: "1" }], [{ n: 0, files: [] }]]) {
+      const { calls, value } = await runEngine({ parts });
+      const labels = calls.map((call) => call.opts.label);
+      assert.ok(labels.includes("correctness") && labels.includes("security") && labels.includes("verify"));
+      assert.ok(!labels.some((label) => /\d\/\d/.test(label)));
+      assert.ok(!("notes" in value.coverage));
+    }
+  });
+});
+
+describe("check.mjs on the coverage of a review in parts", () => {
+  function run(coverage) {
+    const dir = mkdtempSync(join(tmpdir(), "review-cov."));
+    mkdirSync(join(dir, "out"));
+    writeFileSync(join(dir, "out", "verify.json"), JSON.stringify({ codeReviewFindings: [] }));
+    writeFileSync(join(dir, "out", "coverage.json"), JSON.stringify(coverage));
+    return spawnSync(process.execPath, [CHECK, "verdict", dir], { encoding: "utf8" });
+  }
+  const ran = ["falsifiability", "radius", "standards"];
+
+  it("refuses the verdict and names the failed part", () => {
+    const result = run({
+      ran: [...ran, "security"],
+      failed: [{ step: "correctness[part 3]", reason: "part three blew up" }],
+      skipped: [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }],
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Readiness not established: correctness\[part 3\] did not run \(part three blew up\)/);
+  });
+
+  it("accepts several failed parts of one dimension, and notes", () => {
+    const result = run({
+      ran: [...ran, "security"],
+      failed: [{ step: "correctness[part 1]", reason: "a" }, { step: "correctness[part 3]", reason: "b" }],
+      skipped: [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }],
+      notes: ["reviewed in 3 parts"],
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /correctness\[part 1\].*correctness\[part 3\]/);
+  });
+
+  it("still refuses a dimension that is missing, doubled, or a part step under ran", () => {
+    const skipped = [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }];
+    assert.notEqual(run({ ran, failed: [], skipped }).status, 0, "correctness and security missing");
+    assert.notEqual(run({ ran: [...ran, "security", "correctness[part 1]"], failed: [], skipped }).status, 0);
+    assert.notEqual(run({ ran: [...ran, "security", "correctness"], failed: [{ step: "correctness[part 1]", reason: "x" }], skipped }).status, 0);
+  });
+});

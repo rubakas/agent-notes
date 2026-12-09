@@ -222,13 +222,27 @@ function readCoverage(file) {
       );
     }
   };
-  unexpected("coverage", coverage, ["ran", "failed", "skipped"]);
+  unexpected("coverage", coverage, ["ran", "failed", "skipped", "notes"]);
   const seen = [];
+  const parted = new Set();
+  const whole = new Set();
+  // A failed part of a dimension reviewed in parts is `correctness[part 3]`; it is only valid under failed.
+  const partOf = (where, step) => {
+    const axis = typeof step === "string" && where === "failed" ? /^(\w+)\[part [1-9][0-9]*\]$/.exec(step)?.[1] : undefined;
+    return axis !== undefined && AXES.includes(axis) ? axis : undefined;
+  };
   const stepOf = (where, step) => {
+    const part = partOf(where, step);
+    if (part !== undefined) {
+      seen.push(part);
+      parted.add(part);
+      return step;
+    }
     if (!AXES.includes(step)) {
       throw new Error(`${file}: ${where} names ${display(step)}, not one of ${AXES.join(", ")}`);
     }
     seen.push(step);
+    whole.add(step);
     return step;
   };
   if (!Array.isArray(coverage.ran)) throw new Error(`${file}: "ran" must be an array of step ids`);
@@ -248,7 +262,7 @@ function readCoverage(file) {
   // A dropped axis reads as a clean one, so every axis must be accounted for exactly once.
   for (const axis of AXES) {
     const count = seen.filter((step) => step === axis).length;
-    if (count !== 1) {
+    if (count !== 1 && !(parted.has(axis) && count > 1 && !whole.has(axis))) {
       throw new Error(
         `${file}: ${axis} must appear exactly once across ran, failed and skipped - found ${String(count)}`
       );

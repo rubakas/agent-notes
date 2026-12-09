@@ -30,6 +30,8 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { diffFileStats, needsParts, partitionFiles, renderPartMaterial } from "./parts.mjs";
+
 import {
   CAPTURE_DENY_PATTERNS,
   GitTimeoutError,
@@ -540,6 +542,20 @@ export function runCapture(argv, cwd, gh) {
     renderReviewMaterial(material, paths, resolvedSpecs) + "\n"
   );
 
+  // A large change is also written as parts, one material file per part, for a review that reads
+  // each part with full attention. Below the threshold there are no part files.
+  const stats = diffFileStats(material.bodies.diff);
+  let parts = [];
+  let partNotes = [];
+  if (needsParts(stats)) {
+    const split = partitionFiles(stats);
+    parts = split.parts;
+    partNotes = split.notes;
+    for (const part of parts) {
+      writePrivate(join(runDir, `material.part-${String(part.n)}.md`), renderPartMaterial(part, parts.length, stats, runDir));
+    }
+  }
+
   const tree = snapshotTree(root);
   if (tree === undefined) return refuse("could not snapshot the working tree");
   writePrivate(join(runDir, "tree-before.json"), JSON.stringify(tree));
@@ -554,6 +570,8 @@ export function runCapture(argv, cwd, gh) {
     hasSpecs: resolvedSpecs.some(({ path }) => path !== undefined),
     truncated,
     withheld: material.withheld,
+    parts,
+    partNotes,
   };
   writePrivate(join(runDir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
   return { code: 0, out: meta };

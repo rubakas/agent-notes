@@ -4,7 +4,7 @@
 export const meta = {
   name: 'review',
   description:
-    'Engine behind the review skill: brief, parallel review dimensions, independent verification, write-up. Do not start it directly - run /review, which captures the change first and passes {runDir, plan, hasSpecs}.',
+    'Engine behind the review skill: brief, parallel review dimensions (correctness and security once per part on a large change), independent verification, write-up. Do not start it directly - run /review, which captures the change first and passes {runDir, plan, hasSpecs, parts}.',
   phases: [
     { title: 'Brief', detail: 'what the change is and what it is for', model: 'haiku' },
     { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security, standards, spec' },
@@ -813,6 +813,15 @@ const COMMAND_RULE = NO_COMMANDS
   ? 'Run no command at all: no linter, no tests, nothing from the checkout under review. Read files only, because this change comes from a fork and its code must not run on this machine.'
   : 'This change comes from this repository, so you may run the repository\u0027s own linter on the changed files when it is configured, as long as the command writes no file and contacts no host. Run nothing else.'
 
+// A large change arrives split into parts (capture.mjs writes material.part-<n>.md for each):
+// correctness and security then run once per part. Anything malformed is ignored, so a bad
+// `parts` argument means a whole-change review, never a half one.
+const PARTS = (Array.isArray(ARGS.parts) ? ARGS.parts : [])
+  .filter((part) => part && Number.isInteger(part.n) && part.n > 0 && Array.isArray(part.files))
+  .sort((a, b) => a.n - b.n)
+const PART_NOTES = Array.isArray(ARGS.partNotes) ? ARGS.partNotes.map(String) : []
+const PART_FILES = [].concat(...PARTS.map((part) => part.files.map(String)))
+
 const NO_SPECS = '{"specSourcesProvided":false,"codeReviewDelivery":[]}'
 const NO_SPEC_FINDINGS =
   'The spec step did not run: no spec sources were provided. This is not a pass, and it carries no finding to adjudicate.'
@@ -876,7 +885,8 @@ const FAILED = {}
 // The brief and every worker may fail without ending the review: a null result or a thrown
 // agent() (a schema still failing after its retries) becomes the marker. The prompt is
 // rendered outside the try so a wiring error is never mistaken for a step failure.
-async function optional(name, phaseTitle, vars, extra) {
+async function optional(name, phaseTitle, vars, extra, key) {
+  const slot = key || name
   const prompt = render(PROMPTS[name], vars)
   let reason
   try {
@@ -886,9 +896,9 @@ async function optional(name, phaseTitle, vars, extra) {
   } catch (err) {
     reason = err && err.message ? String(err.message) : String(err)
   }
-  log(name + ' failed (' + reason + ') - continuing without it')
-  FAILED[name] = reason
-  return unavailableStepMarker(name, reason)
+  log(slot + ' failed (' + reason + ') - continuing without it')
+  FAILED[slot] = reason
+  return unavailableStepMarker(slot, reason)
 }
 
 const worker = (name, vars, extra) => optional(name, 'Review', vars, extra)
@@ -913,39 +923,134 @@ phase('Review')
 const base = { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
 const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOURCES, smells: SMELLS, commandRule: COMMAND_RULE })
 
-// correctness and security wait for radius only, never for falsifiability or delivery.
-const [blast, falsifiabilityOut, deliveryOut, standardsOut, specOut] = await parallel([
-  async () => {
-    const radiusOut = await required('radius', 'Review', base)
-    const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
-    const [correctnessOut, securityOut] = await parallel([
-      () => worker('correctness', withRadius),
-      () => worker('security', withRadius),
-    ])
-    return { radiusOut: radiusOut, correctnessOut: correctnessOut, securityOut: securityOut }
-  },
-  () => worker('falsifiability', base),
-  () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
-  () => worker('standards', standardsVars),
-  () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
-])
+// What a verify call that does not carry a dimension is told in its place.
+const NOT_HERE = 'No findings are carried in this call: this dimension is verified in a separate call.'
 
-phase('Verify')
-const verify = await required(
-  'verify',
-  'Verify',
-  Object.assign({}, base, {
-    standards: text(standardsOut),
-    spec: text(specOut),
-    radius: text(blast.radiusOut),
-    correctness: text(blast.correctnessOut),
-    security: text(blast.securityOut),
-    falsifiability: text(falsifiabilityOut),
-    delivery: text(deliveryOut),
-  }),
-  { schema: SCHEMAS.verify },
-  VERIFY_EXTRA
-)
+function partMaterial(part) {
+  return (
+    'the review material of part ' + part.n + ' of ' + PARTS.length + ' in the file \x60' + runDir + '/material.part-' + part.n +
+    '.md\x60 (this part\u0027s diff hunks only; read ALL of it - page through it with Read offset/limit until the end). ' +
+    'The change is larger than this part: its ' + PART_FILES.length + ' changed files are ' + PART_FILES.join(', ') +
+    '; the whole change, with its baseline, commits, history probes and spec sources, is in \x60' + runDir + '/material.md\x60. ' +
+    'Review this part, but read any file of the repository freely, in any part, and open the full artefact files the material names. ' +
+    'A concern that depends on code in another part is yours to report: name that part, never drop it'
+  )
+}
+const partLabel = (name, part) => name + ' ' + part.n + '/' + PARTS.length
+
+function mergeVerify(outputs) {
+  const entries = []
+  for (const out of outputs) if (out && Array.isArray(out.codeReviewFindings)) entries.push(...out.codeReviewFindings)
+  return Object.assign({}, outputs[0], { codeReviewFindings: entries })
+}
+
+let verify
+let deliveryOut
+if (PARTS.length === 0) {
+  const base = { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
+  const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOURCES, smells: SMELLS, commandRule: COMMAND_RULE })
+
+  // correctness and security wait for radius only, never for falsifiability or delivery.
+  const [blast, falsifiabilityOut, delivered, standardsOut, specOut] = await parallel([
+    async () => {
+      const radiusOut = await required('radius', 'Review', base)
+      const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
+      const [correctnessOut, securityOut] = await parallel([
+        () => worker('correctness', withRadius),
+        () => worker('security', withRadius),
+      ])
+      return { radiusOut: radiusOut, correctnessOut: correctnessOut, securityOut: securityOut }
+    },
+    () => worker('falsifiability', base),
+    () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
+    () => worker('standards', standardsVars),
+    () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
+  ])
+
+  deliveryOut = delivered
+  phase('Verify')
+  verify = await required(
+    'verify',
+    'Verify',
+    Object.assign({}, base, {
+      standards: text(standardsOut),
+      spec: text(specOut),
+      radius: text(blast.radiusOut),
+      correctness: text(blast.correctnessOut),
+      security: text(blast.securityOut),
+      falsifiability: text(falsifiabilityOut),
+      delivery: text(delivered),
+    }),
+    { schema: SCHEMAS.verify },
+    VERIFY_EXTRA
+  )
+} else {
+  for (const note of PART_NOTES) log(note)
+  log('reviewing in ' + PARTS.length + ' parts: correctness and security run once per part, each part is verified as soon as it is ready')
+  // radius feeds every part, and the whole-change verify; start it once.
+  const radiusRun = required('radius', 'Review', base)
+  const [parted, whole] = await parallel([
+    async () => {
+      const radiusOut = await radiusRun
+      const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
+      const verified = await pipeline(PARTS, async (part) => {
+        const vars = Object.assign({}, withRadius, { material: partMaterial(part) })
+        const [correctnessOut, securityOut] = await parallel([
+          () => optional('correctness', 'Review', vars, { label: partLabel('correctness', part) }, 'correctness[part ' + part.n + ']'),
+          () => optional('security', 'Review', vars, { label: partLabel('security', part) }, 'security[part ' + part.n + ']'),
+        ])
+        return required(
+          'verify',
+          'Verify',
+          Object.assign({}, base, {
+            standards: NOT_HERE,
+            spec: NOT_HERE,
+            radius: text(radiusOut),
+            correctness: text(correctnessOut),
+            security: text(securityOut),
+            falsifiability: NOT_HERE,
+            delivery: NO_SPECS,
+          }),
+          { schema: SCHEMAS.verify, label: partLabel('verify', part) },
+          VERIFY_EXTRA
+        )
+      })
+      for (let i = 0; i < PARTS.length; i++) {
+        if (!verified || verified[i] === null || verified[i] === undefined) {
+          throw new Error('verify returned no output for part ' + PARTS[i].n + ' - the review cannot continue without it')
+        }
+      }
+      return verified
+    },
+    async () => {
+      const [falsifiabilityOut, delivered, standardsOut, specOut] = await parallel([
+        () => worker('falsifiability', base),
+        () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
+        () => worker('standards', standardsVars),
+        () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
+      ])
+      deliveryOut = delivered
+      const radiusOut = await radiusRun
+      return required(
+        'verify',
+        'Verify',
+        Object.assign({}, base, {
+          standards: text(standardsOut),
+          spec: text(specOut),
+          radius: text(radiusOut),
+          correctness: NOT_HERE,
+          security: NOT_HERE,
+          falsifiability: text(falsifiabilityOut),
+          delivery: text(delivered),
+        }),
+        { schema: SCHEMAS.verify },
+        VERIFY_EXTRA
+      )
+    },
+  ])
+  // A fixed order, so the indexes the writeup cites do not move: part by part, then the whole change.
+  verify = mergeVerify([...parted, whole])
+}
 
 // The writeup merges the verified entries into the structured data the report is drawn from. It
 // reads the verifier's entries, each with its index, and nothing else. It is optional: when it fails
@@ -977,11 +1082,18 @@ if (reportData !== null && reportData !== undefined) result.report = reportData
 // merge verdict (check.mjs verdict) never has to guess it from prose. radius is required: had it
 // failed, the run would have ended above. The brief is not a dimension.
 const coverage = { ran: [], failed: [], skipped: [] }
+// With parts, a dimension counts as ran only if every part ran: a failed part is named in failed
+// as `correctness[part 3]`, which refuses the verdict like any failed dimension.
+const failedParts = (axis) => Object.keys(FAILED).filter((key) => key.indexOf(axis + '[part ') === 0)
 for (const axis of ['falsifiability', 'correctness', 'security', 'radius', 'delivery', 'standards', 'spec']) {
   if ((axis === 'delivery' || axis === 'spec') && !hasSpecs) coverage.skipped.push({ step: axis, reason: 'no spec sources' })
   else if (Object.prototype.hasOwnProperty.call(FAILED, axis)) coverage.failed.push({ step: axis, reason: FAILED[axis] })
-  else coverage.ran.push(axis)
+  else if (PARTS.length > 0 && failedParts(axis).length > 0) {
+    for (const key of failedParts(axis)) coverage.failed.push({ step: key, reason: FAILED[key] })
+  } else coverage.ran.push(axis)
 }
+// Nothing the splitting did is silent: the parts and any merge or oversize note are recorded.
+if (PARTS.length > 0) coverage.notes = ['reviewed in ' + PARTS.length + ' parts'].concat(PART_NOTES)
 result.coverage = coverage
 
 // The delivery worker's own output, for the caller to check against its schema. A failed
