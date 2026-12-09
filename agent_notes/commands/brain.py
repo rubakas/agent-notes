@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from ..brain import fs, index, note as notemod
+from .hook._guard import _is_credential_path
 from ..brain.project import project_slug
 from ..brain.recall import clamp_limit, format_hits, hits_json, with_snippets
 from ..brain.redact import redact
@@ -26,7 +27,10 @@ def _read_body(body_file: str | None) -> str:
         return ""
     if body_file == "-":
         return sys.stdin.read()
-    return Path(body_file).expanduser().read_text(encoding="utf-8")
+    path = Path(body_file).expanduser()
+    if _is_credential_path(str(path)):
+        raise PermissionError(f"{path.name} looks like a credential file; it will not be copied into a note")
+    return path.read_text(encoding="utf-8")
 
 
 def _open_index_for_write(root: Path):

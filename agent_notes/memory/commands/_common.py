@@ -29,6 +29,15 @@ def _load_memory_config():
     return backend, path
 
 
+def refuse_for_brain(action: str, path) -> None:
+    """The old memory commands never act on the brain folder: say so and exit 1."""
+    import sys
+    print(f"`agent-notes memory {action}` is not available for the brain (folder: {path}). "
+          "The brain is managed with `agent-notes brain` (add, search, recall, reindex, status).",
+          file=sys.stderr)
+    sys.exit(1)
+
+
 def get_directory_size(path: Path) -> int:
     """Calculate total size of directory in bytes."""
     total = 0

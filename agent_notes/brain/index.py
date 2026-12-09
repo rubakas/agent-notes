@@ -119,7 +119,7 @@ def _acquire_lock(index: Path) -> Path:
     deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             return lock
         except FileExistsError:
             try:
@@ -144,7 +144,7 @@ def _wait_unlocked(index: Path) -> None:
 
 def query_terms(text: str) -> list[str]:
     seen: list[str] = []
-    for word in re.findall(r"[a-z0-9]+", text.lower()):
+    for word in re.findall(r"[^\W_]+", text.lower()):
         if word in STOP_WORDS or len(word) < 2 or word in seen:
             continue
         seen.append(word)
@@ -212,6 +212,7 @@ def reindex(brain: Path, index: Path | None = None) -> tuple[int, list[tuple[Pat
     """Rebuild the index from files. Returns (indexed count, skipped files with reasons)."""
     index = index or index_path()
     index.parent.mkdir(parents=True, exist_ok=True)
+    index.parent.chmod(0o700)
     lock = _acquire_lock(index)
     tmp = index.with_name(f"{index.name}.{os.getpid()}.tmp")
     leftovers = (tmp, tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm"))
@@ -219,6 +220,7 @@ def reindex(brain: Path, index: Path | None = None) -> tuple[int, list[tuple[Pat
         for stale in leftovers:
             stale.unlink(missing_ok=True)
         notes, skipped = scan(brain)
+        os.close(os.open(tmp, os.O_CREAT | os.O_WRONLY, 0o600))
         conn = sqlite3.connect(tmp)
         try:
             conn.executescript(_SCHEMA)

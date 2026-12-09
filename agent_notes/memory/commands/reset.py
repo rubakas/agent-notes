@@ -11,6 +11,8 @@ from ...config import MEMORY_DIR, Color
 def do_reset(name: Optional[str] = None) -> None:
     """Clear agent memory (all or specific agent)."""
     backend, path = _common._load_memory_config()
+    if backend == "brain":
+        _common.refuse_for_brain("reset", path)
 
     if path is None:
         path = MEMORY_DIR
