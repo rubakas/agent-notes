@@ -17,6 +17,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -27,10 +28,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { diffFileStats, needsParts, partitionFiles, renderPartMaterial, repositoryNote } from "./parts.mjs";
+import { MAX_READ_BYTES, deriveSurface } from "./profile.mjs";
 
 import {
   CAPTURE_DENY_PATTERNS,
@@ -556,6 +558,10 @@ export function runCapture(argv, cwd, gh) {
     }
   }
 
+  const surface = repoSurface(root, stats.map((file) => file.path));
+  if (surface !== undefined) writePrivate(join(runDir, "surface.json"), JSON.stringify(surface, null, 2) + "\n");
+  const securitySkill = securitySkillDir();
+
   const tree = snapshotTree(root);
   if (tree === undefined) return refuse("could not snapshot the working tree");
   writePrivate(join(runDir, "tree-before.json"), JSON.stringify(tree));
@@ -572,9 +578,43 @@ export function runCapture(argv, cwd, gh) {
     withheld: material.withheld,
     parts,
     partNotes,
+    ...(surface === undefined ? {} : { surface }),
+    ...(securitySkill === undefined ? {} : { securitySkill }),
   };
   writePrivate(join(runDir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
   return { code: 0, out: meta };
+}
+
+/**
+ * The profile of the repository and of this change (profile.mjs), from the tracked files and the changed
+ * paths. Never throws: a repository it cannot profile has no surface, and the security step then runs
+ * without one. A symlink, a special file and a file over MAX_READ_BYTES are not read.
+ */
+export function repoSurface(root, changed) {
+  try {
+    const listed = gitHere(root, ["ls-files", "-z"]);
+    if (!listed.ok) return undefined;
+    const files = listed.stdout.split("\0").filter(Boolean);
+    const read = (path) => {
+      try {
+        const full = join(root, path);
+        const stat = lstatSync(full);
+        if (!stat.isFile() || stat.size > MAX_READ_BYTES) return undefined;
+        return readFileSync(full, "utf8");
+      } catch {
+        return undefined;
+      }
+    };
+    return deriveSurface({ files, changed, read });
+  } catch {
+    return undefined;
+  }
+}
+
+/** The directory of the security-audit skill when it is installed beside this skill. */
+export function securitySkillDir() {
+  const dir = join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), "security-audit");
+  return existsSync(join(dir, "SKILL.md")) ? dir : undefined;
 }
 
 /** CLI B. Returns `{code, out}`; never throws. */

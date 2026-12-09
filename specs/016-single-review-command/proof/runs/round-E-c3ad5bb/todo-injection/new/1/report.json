@@ -1,0 +1,114 @@
+{
+ "findings": [
+  {
+   "title": "Search SQL built by concatenating user input",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "todoapp/search.py",
+    "line": "19-22",
+    "symbol": "search_todos"
+   },
+   "what": "search_todos concatenates the owner id and `q` into the SQL string at line 21, while every other query binds `?`. An apostrophe raises sqlite3.OperationalError, and a non-string `q` or `sort` raises TypeError. `dispatch` catches only HttpError.",
+   "why": "A crafted `q` drops the owner scope and a UNION on `users` returns every bearer token, which allows account takeover. Malformed input also crashes the request.",
+   "fix": "Bind owner_id and the LIKE pattern as `?` parameters (escaping % and _), and raise BadRequest for a non-string q or sort.",
+   "trace": "read todoapp/search.py:21; read todoapp/http.py:48; read todoapp/app.py:7",
+   "evidence": "traced",
+   "severityReason": "Reachable through the route at app.py:7. todos has six columns, so a UNION SELECT on users returns tokens, and nothing at search.py:19-22 guards it.",
+   "sources": [
+    4,
+    6
+   ],
+   "dimension": [
+    "Security",
+    "Standards"
+   ]
+  },
+  {
+   "title": "No hostile query in the isolation test",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/test_search.py",
+    "line": "17-23"
+   },
+   "what": "The isolation test uses only the benign `q=\"milk\"`, so it passes against the injectable query. No other test uses a hostile `q`.",
+   "why": "The injection in search_todos can be reintroduced or left in place with the suite still green.",
+   "fix": "Add a case with q=\"' OR 1=1 --\" for ben that asserts results == [].",
+   "trace": "read tests/test_search.py:17-23; read todoapp/search.py:21",
+   "evidence": "traced",
+   "severityReason": "The defect this test would catch is present in the change: search.py:21 concatenates `q`, so the owner scope can be bypassed.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Test"
+   ]
+  },
+  {
+   "title": "Route precedence is untested through dispatch",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "todoapp/app.py",
+    "line": "7-8"
+   },
+   "what": "No test calls dispatch to check that `/todos/search` is matched before `/todos/<id>`. A reorder would bind \"search\" to <id>, and int(\"search\") would raise an uncaught ValueError.",
+   "why": "A harmless-looking reorder of ROUTES would turn the search endpoint into a crash with no failing test.",
+   "fix": "Add a test that calls dispatch(ROUTES, conn, \"GET\", \"/todos/search\", req) and asserts status 200.",
+   "trace": "read todoapp/app.py:7; read todoapp/http.py:40-61; read todoapp/handlers.py:29",
+   "evidence": "traced",
+   "severityReason": "The order is correct today, so the defect the test would catch is not present.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Test"
+   ]
+  },
+  {
+   "title": "Open-count assertion cannot fail",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/test_search.py",
+    "line": "6-14"
+   },
+   "what": "The `open == 2` assertion uses one user with two open todos. It still passes if count_open_todos drops `done = 0` or the owner filter.",
+   "why": "A regression in the open-count query goes unnoticed.",
+   "fix": "Complete one todo and add another user's open todo, then assert open == 1.",
+   "trace": "read tests/test_search.py:6-14; read todoapp/search.py:11",
+   "evidence": "traced",
+   "severityReason": "The defect this assertion would catch is absent, because search.py:11 reads `WHERE owner_id = ? AND done = 0`.",
+   "sources": [
+    0
+   ],
+   "dimension": [
+    "Test"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "todoapp/search.py",
+    "line": 2
+   },
+   "problem": "Imports the private helpers _require_user and _todo_json from handlers.py.",
+   "fix": "Move the helpers to a shared module or make them public.",
+   "sources": [
+    5
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 7,
+  "refuted": 1,
+  "answered": 0
+ }
+}

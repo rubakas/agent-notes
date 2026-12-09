@@ -29,6 +29,7 @@ const STEPS = {
   "spec": { "model": "sonnet", "effort": "high" },
   "delivery": { "model": "sonnet", "effort": "high" },
   "verify": { "model": "opus", "effort": "high" },
+  "prove": { "model": "sonnet", "effort": "medium" },
   "writeup": { "model": "sonnet", "effort": "medium" }
 }
 
@@ -63,7 +64,15 @@ const hasSpecs = ARGS.hasSpecs === true
 // A change that comes from a fork is read, never run: Standards and Spec then use the read-only
 // review-step agent, which has no Bash. Any other change gets the project's reviewer and analyst.
 const NO_COMMANDS = ARGS.noCommands === true
-const AGENTS = NO_COMMANDS ? {} : { standards: 'reviewer', spec: 'analyst' }
+// The profile of the repository and of this change (scripts/profile.mjs, written by capture) and the directory of the
+// security-audit skill: the security step goes deep on the classes the profile says apply.
+const SURFACE = ARGS.surface && typeof ARGS.surface === 'object' && ARGS.surface.signals ? ARGS.surface : null
+const SECURITY_SKILL = ARGS.securitySkill ? String(ARGS.securitySkill) : ''
+// The prove step runs a reproduction, so it is the one step with Bash that has an agent of its own (review-prove). It runs
+// only when the skill says allowRun (the review is of the session's own repository and the user did not ask for read-only)
+// and the change is not from a fork.
+const PROVE = ARGS.allowRun === true && !NO_COMMANDS
+const AGENTS = Object.assign({ prove: 'review-prove' }, NO_COMMANDS ? {} : { standards: 'reviewer', spec: 'analyst' })
 
 const STANDARDS_SOURCES =
   Array.isArray(ARGS.standards) && ARGS.standards.length > 0
@@ -88,17 +97,19 @@ const PART_FILES = [].concat(...PARTS.map((part) => part.files.map(String)))
 const SCHEMA_STEPS = ['delivery', 'verify', 'writeup']
 const READS_LINE = 'READS OUTSIDE ROOT:'
 function confinement(name) {
+  const skill = name === 'security' && SURFACE ? ' You may also open the checklist files of the security-audit skill that the security profile names: they are not a read outside the repository and are not reported.' : ''
   const base =
     '\n\n<repository-root>\nThe repository under review is at \x60' + ROOT + '\x60. Every path you pass to Read, Grep or Glob MUST be absolute and under \x60' + ROOT +
     '\x60 or under the run directory \x60' + runDir + '\x60; a relative path is forbidden. The paths in the material files are relative to the root: prefix them with \x60' + ROOT +
     '/\x60. Your session\u0027s working directory is a DIFFERENT checkout that may hold other code under the same file names, and reading it would make you review the wrong code without any sign of it, so never read it. When a tool result is too long, the harness may save it to a file outside the root and name that file: opening that file is allowed and is not reported.'
+  if (name === 'prove') return base + ' The one other place you may read and write is the temporary directory the step tells you to make, and nothing inside the root is ever written.\n</repository-root>'
   const report = SCHEMA_STEPS.indexOf(name) >= 0
     ? ' Fill \x60readsOutsideRoot\x60 with every path you opened outside the root, and leave it an empty array when there is none.'
     : ' End your answer with one last line, \x60' + READS_LINE + ' none\x60, or \x60' + READS_LINE + '\x60 followed by every path you opened outside the root, separated by commas.'
   const verifier = name === 'verify'
     ? ' An entry whose \x60file\x60 is not under the root, or whose \x60quote\x60 you can find only in a file outside the root, is \x60DECLINED\x60 with \x60citationAccurate\x60 false and a \x60severityRationale\x60 that begins \x60outside-root:\x60.'
     : ''
-  return base + report + verifier + '\n</repository-root>'
+  return base + skill + report + verifier + '\n</repository-root>'
 }
 
 // What a step says it read outside the root: the `readsOutsideRoot` field of an object, or the last
@@ -107,6 +118,7 @@ function confinement(name) {
 // another checkout: it is ignored by its path, whatever the step says about it (a trailing note in
 // parentheses is not part of the path).
 const isHarnessFile = (item) => /\/tool-results\/toolu_[^/]*$/.test(item.replace(/\s*\(.*$/, '').trim())
+const isSkillFile = (item) => SECURITY_SKILL_FILE.test(item.replace(/\s*\(.*$/, '').trim())
 // Splits a reported list at the commas outside parentheses.
 function splitReported(value) {
   const items = []
@@ -125,14 +137,14 @@ function splitReported(value) {
 }
 function outsideReads(out) {
   if (out && typeof out === 'object' && !Array.isArray(out)) {
-    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '' && !isHarnessFile(item)) : []
+    return Array.isArray(out.readsOutsideRoot) ? out.readsOutsideRoot.map(String).filter((item) => item.trim() !== '' && !isHarnessFile(item) && !isSkillFile(item)) : []
   }
   if (typeof out !== 'string') return []
   const lines = out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) === 0)
   if (lines.length === 0) return []
   const value = lines[lines.length - 1].trim().slice(READS_LINE.length).trim().replace(/\x60/g, '')
   if (value === '' || /^(none|n\/a|-|\(none\))\.?$/i.test(value)) return []
-  return splitReported(value).filter((item) => !isHarnessFile(item))
+  return splitReported(value).filter((item) => !isHarnessFile(item) && !isSkillFile(item))
 }
 const withoutReadsLine = (out) =>
   typeof out === 'string' ? out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) !== 0).join('\n').replace(/\s+$/, '') : out
@@ -140,6 +152,12 @@ const outsideReason = (paths) => 'read outside the repository under review: ' + 
 
 // scripts/dedupe.mjs, inlined by build.mjs: merges the findings the finders report twice.
 @@DEDUPE@@
+
+// scripts/security-classes.mjs, inlined by build.mjs: the classes of the security step and what each one needs.
+@@SECURITY_CLASSES@@
+
+// scripts/prove.mjs, inlined by build.mjs: which verified findings are run, and what a run changes in them.
+@@PROVE@@
 
 // The findings index every finder ends its answer with, so a script (not a model) can merge the
 // findings reported twice before the verifier reads them. One fragment, appended by render().
@@ -161,7 +179,7 @@ const NO_SPEC_FINDINGS =
 // The af prompts stay byte for byte as they were ported; the two added dimensions reach the
 // verifier through this section, appended when the prompt is rendered.
 const VERIFY_EXTRA =
-  '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`. `evidenceKind` is optional: `run` only when you executed a command and name it, with its result, in `severityRationale`; otherwise `read`.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
+  '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`. `evidence` is required on every entry and says how far you got. `traced`: you can quote the whole path from the entry point to the wrong outcome with file:line at each hop: where the input arrives (`probes.reachability`), the guard you checked (`probes.guard`: the line that would stop it, or the named search that found none) and the sink that goes wrong (`file`, `line`, `quote`); `probes.callers` filled too, and no probe marked `unverified`. `run`: you executed a command that shows it; give the command and what it printed in `repro`. `needs-validation`: anything less, such as a hop you could not quote, a probe you had to mark `unverified`, or a fact outside the source (configuration, a live service, data). Never lower the severity for it: keep the severity the defect would have if it holds, set `evidence` to `needs-validation` and `howToValidate` to the exact command or experiment that would settle it. A finding that needs validation blocks nothing and is listed apart, so it is not a way out of a verdict you can reach: when the path reads through, it is `traced`. For a DECLINED entry, `traced` means you read the guard that closes it.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
 // Appended to the verify prompt only when the findings arrive deduplicated.
 const VERIFY_GROUPS =
   '\n\n<input>\nThe findings of this call arrive deduplicated: each numbered entry \x60[g<n>]\x60 is ONE defect that one or more steps reported, with its location, whether it is about code or about a test, the severity first proposed and a one-sentence claim; the \x60also reported\x60 lines are the other wordings of the same defect. Settle each entry once and write exactly one entry per \x60[g<n>]\x60 in your output; none vanishes and none is split. The sentence is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
@@ -220,12 +238,12 @@ function placeholdersIn(template) {
 }
 
 // A placeholder with no value is a wiring bug, not an empty section: fail loudly.
-function render(template, vars, step) {
+function render(template, vars, step, suffix) {
   const missing = placeholdersIn(template).filter(
     (name) => !Object.prototype.hasOwnProperty.call(vars, name)
   )
   if (missing.length > 0) throw new Error('prompt placeholder(s) with no value: ' + missing.join(', '))
-  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + findingsIndex(step) + confinement(step)
+  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + (suffix || '') + findingsIndex(step) + confinement(step)
 }
 
 function text(value) {
@@ -247,15 +265,18 @@ const FAILED = {}
 // The brief and every worker may fail without ending the review: a null result or a thrown
 // agent() (a schema still failing after its retries) becomes the marker. The prompt is
 // rendered outside the try so a wiring error is never mistaken for a step failure.
-async function optional(name, phaseTitle, vars, extra, key) {
+async function optional(name, phaseTitle, vars, extra, key, suffix) {
   const slot = key || name
-  const prompt = render(PROMPTS[name], vars, name)
+  const prompt = render(PROMPTS[name], vars, name, suffix)
   let reason
   try {
     const out = await agent(prompt, options(name, phaseTitle, extra))
     if (out !== null && out !== undefined) {
       const outside = outsideReads(out)
-      if (outside.length === 0) return withoutReadsLine(out)
+      if (outside.length === 0) {
+        if (name === 'security' && SURFACE && typeof out === 'string') flagClasses(out, slot)
+        return withoutReadsLine(out)
+      }
       reason = outsideReason(outside)
     } else reason = 'the step returned no output'
   } catch (err) {
@@ -267,6 +288,16 @@ async function optional(name, phaseTitle, vars, extra, key) {
 }
 
 const worker = (name, vars, extra) => optional(name, 'Review', vars, extra)
+
+// The security step opens with one line per class of its profile. A class skipped though its signal is true for the
+// change, or unknown, or a class with no line, is a coverage failure: the findings stay, the dimension is recorded as failed.
+function flagClasses(out, slot) {
+  const problems = classProblems(out, SURFACE)
+  if (problems.length === 0) return
+  const reason = 'security classes: ' + problems.join('; ')
+  log(slot + ' ' + reason)
+  FAILED[slot] = reason
+}
 
 // radius and verify are required, as in the original engine: radius feeds correctness and security, and verify
 // has no placeholder through which a marker for radius could reach it, so a failed radius
@@ -280,6 +311,8 @@ async function required(name, phaseTitle, vars, extra, suffix) {
   if (outside.length > 0) throw new Error(name + ' ' + outsideReason(outside) + ' - the review cannot continue on it')
   return withoutReadsLine(out)
 }
+
+const SECURITY_BLOCK = SURFACE ? renderSecurityBlock(SURFACE, SECURITY_SKILL) : ''
 
 phase('Brief')
 const brief = text(
@@ -326,7 +359,7 @@ if (PARTS.length === 0) {
       const withRadius = Object.assign({}, base, { radius: text(radiusResult) })
       const [correctnessOut, securityOut] = await parallel([
         () => worker('correctness', withRadius),
-        () => worker('security', withRadius),
+        () => optional('security', 'Review', withRadius, undefined, undefined, SECURITY_BLOCK),
       ])
       return { radiusOut: radiusResult, correctnessOut: correctnessOut, securityOut: securityOut }
     },
@@ -357,7 +390,7 @@ if (PARTS.length === 0) {
         const vars = Object.assign({}, withRadius, { material: partMaterial(part) })
         const [correctnessOut, securityOut] = await parallel([
           () => optional('correctness', 'Review', vars, { label: partLabel('correctness', part) }, 'correctness[part ' + part.n + ']'),
-          () => optional('security', 'Review', vars, { label: partLabel('security', part) }, 'security[part ' + part.n + ']'),
+          () => optional('security', 'Review', vars, { label: partLabel('security', part) }, 'security[part ' + part.n + ']', SECURITY_BLOCK),
         ])
         return { part: part, correctnessOut: correctnessOut, securityOut: securityOut }
       })
@@ -526,6 +559,43 @@ if (indexed === null) {
   }
 }
 
+// The prove step runs a reproduction of the heaviest verified defects (at most MAX_PROVE, blocking first), one agent each in
+// parallel, and changes only the entry it ran: proved becomes evidence run with its repro, a failed attempt adds a line saying
+// so, anything else changes nothing. A failed agent leaves its finding as it was. It never ends the review.
+let proveSummary
+// Set when the harness cannot launch the prove agent at all (the review-prove agent type is not installed): one plain
+// note in the coverage then, not one failure per finding.
+let proveNotInstalled = false
+async function proveHeaviest() {
+  if (!PROVE || !verify || !Array.isArray(verify.codeReviewFindings)) return
+  const chosen = pickToProve(verify.codeReviewFindings)
+  if (chosen.length === 0) return
+  phase('Prove')
+  const outcomes = await parallel(
+    chosen.map(({ entry, index }, n) => async () => {
+      const label = 'prove ' + (n + 1) + '/' + chosen.length
+      try {
+        const finding = JSON.stringify({ file: entry.file, line: entry.line, quote: entry.quote, claim: entry.claim, correctedWording: entry.correctedWording, severity: entry.severity, probes: entry.probes })
+        const out = await agent(render(PROMPTS.prove, { finding: finding, root: ROOT, runDir: runDir }, 'prove'), options('prove', 'Prove', { schema: SCHEMAS.prove, label: label }))
+        return applyProof(verify.codeReviewFindings[index], out)
+      } catch (err) {
+        const why = err && err.message ? String(err.message) : String(err)
+        if (/agent type/i.test(why) && /not found/i.test(why)) proveNotInstalled = true
+        log(label + ' failed (' + why + ') - the finding stays as verified')
+        return 'invalid'
+      }
+    })
+  )
+  proveSummary = { attempted: chosen.length, proved: 0, notReproduced: 0, couldNotRun: 0, invalid: 0 }
+  for (const outcome of outcomes) {
+    if (outcome === 'proved') proveSummary.proved += 1
+    else if (outcome === 'not-reproduced') proveSummary.notReproduced += 1
+    else if (outcome === 'could-not-run') proveSummary.couldNotRun += 1
+    else proveSummary.invalid += 1
+  }
+}
+await proveHeaviest()
+
 // The writeup merges the verified entries into the structured data the report is drawn from. It
 // reads the verifier's entries, each with its index, and nothing else. It is optional: when it fails
 // the result has no report and the report is drawn from the verifier's entries.
@@ -557,6 +627,7 @@ const reportData = await writeup()
 const result = { verify: verify }
 if (reportData !== null && reportData !== undefined) result.report = reportData
 if (dedupeSummary) result.dedupe = dedupeSummary
+if (proveSummary) result.prove = proveSummary
 
 // Which review dimensions ran, failed or were skipped - known here and nowhere else, so the
 // merge verdict (check.mjs verdict) never has to guess it from prose. radius is required: had it
@@ -580,6 +651,13 @@ if (dedupeSummary) {
   )
 } else if (PARTS.length > 0) {
   coverage.notes.push('a finder gave no readable findings index: the findings were verified without deduplication')
+}
+if (proveSummary && proveNotInstalled) {
+  coverage.notes = (coverage.notes || []).concat('reproduction not run: agent type review-prove is not installed; reinstall agent-notes')
+} else if (proveSummary) {
+  coverage.notes = (coverage.notes || []).concat(
+    'ran a reproduction of ' + proveSummary.attempted + ' blocking or major finding(s): ' + proveSummary.proved + ' proved, ' + proveSummary.notReproduced + ' not reproduced, ' + (proveSummary.couldNotRun + proveSummary.invalid) + ' could not run'
+  )
 }
 result.coverage = coverage
 

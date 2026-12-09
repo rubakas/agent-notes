@@ -38,6 +38,7 @@ def finding_for(defect, **over):
         "line": 500,
         "verdict": "CONFIRMED",
         "evidenceBasis": "file-content",
+        "evidence": "traced",
         "severity": "major",
         "scope": "introduced",
         "kind": "defect",
@@ -152,11 +153,11 @@ def test_severity_of_found_and_duplicates(tmp_path):
     assert result["duplicates"] == 2
 
 
-def test_run_evidence_comes_from_evidence_kind_only(tmp_path):
+def test_run_evidence_comes_from_the_evidence_field_only(tmp_path):
     defects = expected("todo-hollow-test")["defects"]
-    ran = finding_for(defects[0], evidenceKind="run")
+    ran = finding_for(defects[0], evidence="run")
     # Words about running in the text no longer count: only the field does.
-    read = finding_for(defects[1], evidenceKind="read", probes={"guard": "none", "reachability": "I ran it and it passed", "remedy": "x", "callers": "x", "scope": "x"})
+    read = finding_for(defects[1], evidence="traced", probes={"guard": "none", "reachability": "I ran it and it passed", "remedy": "x", "callers": "x", "scope": "x"})
     result = ev.score("todo-hollow-test", write(tmp_path, [ran, read]))
     assert result["found_with_run_evidence"] == ["P1"]
     assert result["found_with_read_evidence"] == ["P2"]
@@ -421,7 +422,7 @@ def merged_for(defects, skip=()):
             "scope": "introduced",
             "where": {"file": d["paths"][0], "line": 5},
             "what": f"A problem about {d['keywords'][0]} here",
-            "evidenceKind": "read",
+            "evidence": "traced",
         }
         for d in defects
         if d["id"] not in skip
@@ -492,7 +493,7 @@ def merged_with_sources(defects, sources, severity="major", reword=False, skip=(
                 "scope": "introduced",
                 "where": {"file": "agent_notes/elsewhere.py" if reword else d["paths"][0], "line": 5},
                 "what": "Reworded so that no keyword survives" if reword else f"A problem about {d['keywords'][0]} here",
-                "evidenceKind": "read",
+                "evidence": "traced",
                 "sources": sources[n],
             }
         )
@@ -1255,7 +1256,7 @@ def test_the_widened_brain_b2_and_b4_wordings_match(tmp_path):
 
 def test_the_recorded_gate_rounds_are_scorable_have_no_reads_outside_and_each_finding_matches_at_most_one_defect():
     rounds = sorted(RUNS.glob("round-*/*/new/*/findings.json"))
-    assert len(rounds) == 13, [str(p.relative_to(RUNS)) for p in rounds]
+    assert len(rounds) == 17, [str(p.relative_to(RUNS)) for p in rounds]
     for path in rounds:
         case = path.relative_to(RUNS).parts[1]
         reads = json.loads((path.parent / "reads.json").read_text())
@@ -1282,3 +1283,67 @@ def test_a_finding_about_redaction_exceeding_the_cap_is_not_the_notes_section_de
     # phrase "body cap" (in both titles) matched it.
     finding = fnd("agent_notes/brain/digest.py", "Redaction can exceed 6,000-char body cap: render_body applies the cap before redaction", line=161)
     assert "B4" not in ev.score("brain-pre-fix", write(tmp_path, [finding]))["found"]
+
+
+def test_reads_counts_a_security_audit_skill_file_as_neither_inside_nor_outside(tmp_path):
+    root = tmp_path / "copy"
+    root.mkdir()
+    steps = tmp_path / "t"
+    steps.mkdir()
+    _transcript(steps, "agent-a.jsonl", [
+        ("Read", {"file_path": f"{root}/a.py"}),
+        ("Read", {"file_path": "/home/u/.claude/skills/security-audit/ATTACK-CLASSES.md"}),
+        ("Read", {"file_path": "/home/u/.claude/skills/other/ATTACK-CLASSES.md"}),
+    ])
+    counts = ev.count_reads(steps, root)
+    assert (counts["inside"], counts["harness"], counts["outside"]) == (1, 1, 1)
+
+
+CHECK = REPO / "agent_notes" / "data" / "skills" / "review" / "scripts" / "check.mjs"
+ROUND_D = REPO / "specs" / "016-single-review-command" / "proof" / "runs" / "round-D-486cf3d"
+
+
+def traced_rule_lines(tmp_path, entries):
+    """What check.mjs says about the traced rule when every entry claims `traced`."""
+    path = tmp_path / "findings.json"
+    path.write_text(json.dumps({"codeReviewFindings": [dict(e, evidence="traced") for e in entries]}))
+    result = subprocess.run(["node", str(CHECK), "findings", str(path)], capture_output=True, text=True)
+    return [line for line in result.stdout.splitlines() if "traced only when" in line]
+
+
+def test_the_known_defects_of_the_recorded_round_d_runs_all_stay_traced(tmp_path):
+    """The structural rule behind `traced` must not demote a defect the gate already finds.
+
+    Every finding that matches an expected defect in a recorded round D run is given the level `traced`,
+    and the rule (quote and the guard, reachability and callers probes filled, none unverified) must hold
+    for each of them: none would fall to needs-validation.
+    """
+    runs = sorted(ROUND_D.glob("*/new/*/findings.json"))
+    assert runs, "the recorded round D runs are missing"
+    per_case = {}
+    for path in runs:
+        case = path.parts[-4]
+        _, full = ev.load_case(case)
+        findings = ev.load_findings(path)
+        known = sorted({i for raw in ev._core(full, findings)["hit_raw"].values() for i in raw})
+        per_case[case] = per_case.get(case, 0) + len(known)
+        assert traced_rule_lines(tmp_path, [findings[i] for i in known]) == [], f"{case} {path.parts[-2]}"
+    # state-exit-code found none of its defects in round D, which is the recorded result, not a gap here.
+    assert sum(per_case.values()) >= 20, per_case
+
+
+def test_the_traced_rule_does_demote_an_entry_whose_probe_was_not_verified(tmp_path):
+    runs = sorted(ROUND_D.glob("*/new/*/findings.json"))
+    findings = ev.load_findings(runs[0])
+    real = [f for f in findings if ev.is_real(f)][0]
+    unverified = dict(real, probes=dict(real["probes"], callers="unverified: the search for callers was empty"))
+    assert len(traced_rule_lines(tmp_path, [unverified])) == 1
+    assert traced_rule_lines(tmp_path, [real]) == []
+
+
+def test_needs_validation_and_traced_findings_both_count_as_read_evidence(tmp_path):
+    defects = expected("todo-hollow-test")["defects"]
+    unproven = finding_for(defects[0], evidence="needs-validation", howToValidate="run the test with the assertion removed")
+    result = ev.score("todo-hollow-test", write(tmp_path, [unproven]))
+    assert result["found_with_run_evidence"] == []
+    assert result["found_with_read_evidence"] == ["P1"]

@@ -22,7 +22,7 @@ const NEW_SRC = readFileSync(NEW_PATH, "utf8");
 
 const OLD_AGENT_TYPE = "af:reviewer";
 const NEW_AGENT_TYPE = "review-step";
-const ADDED_STEPS = ["standards", "spec", "writeup"];
+const ADDED_STEPS = ["standards", "spec", "prove", "writeup"];
 const REMOVED_STEPS = ["synthesis"];
 const APPENDED_PROMPTS = ["verify"];
 // Prompts that gained a severity rule: every line of the original is still there, in order.
@@ -184,13 +184,17 @@ function withoutAddedVerifyFields(schema) {
   const props = copy.properties.codeReviewFindings.items.properties;
   delete props.decision;
   delete props.title;
-  delete props.evidenceKind;
+  delete props.evidence;
+  delete props.howToValidate;
+  delete props.repro;
+  copy.properties.codeReviewFindings.items.required = copy.properties.codeReviewFindings.items.required.filter((name) => name !== "evidence");
+  copy.properties.codeReviewFindings.items.allOf = copy.properties.codeReviewFindings.items.allOf.filter((rule) => !/^Rule: (evidence|a CONFIRMED or PARTIAL entry is traced)/.test(rule.description));
   props.severity.enum = props.severity.enum.filter((value) => value !== "nit");
   return copy;
 }
 
 function withoutAddedFields(schemas) {
-  const { report, ...rest } = schemas;
+  const { report, prove, ...rest } = schemas;
   return { ...rest, delivery: withoutReadsField(schemas.delivery), verify: withoutAddedVerifyFields(schemas.verify) };
 }
 
@@ -330,7 +334,7 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     for (const key of SHORTENED_PROMPTS) assert.ok(changedLines(after.PROMPTS[key], before.PROMPTS[key]) <= MAX_SHORTENED_LINES, `${key}: too many lines differ`);
     for (const key of EXTENDED_PROMPTS) assert.ok(carriesEveryLine(after.PROMPTS[key], before.PROMPTS[key]), `${key}: the original prompt is not carried`);
     assert.deepEqual(withoutAddedFields(after.SCHEMAS), before.SCHEMAS);
-    assert.deepEqual(Object.keys(after.SCHEMAS).filter((key) => key !== "report"), Object.keys(before.SCHEMAS));
+    assert.deepEqual(Object.keys(after.SCHEMAS).filter((key) => key !== "report" && key !== "prove"), Object.keys(before.SCHEMAS));
     assert.ok(!("synthesis" in after.PROMPTS) && !("synthesis" in after.STEPS), "the prose synthesis step is gone");
     assert.deepEqual(Object.keys(after.PROMPTS).filter((key) => !inheritedKeys.includes(key)).sort(), ADDED_STEPS.slice().sort());
     assert.deepEqual(Object.keys(after.STEPS).sort(), Object.keys(after.PROMPTS).sort());

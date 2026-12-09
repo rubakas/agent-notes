@@ -9,7 +9,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -53,7 +53,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -91,7 +91,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -129,7 +129,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -154,7 +154,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -192,7 +192,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -260,7 +260,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -298,7 +298,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -323,7 +323,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -348,7 +348,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -386,7 +386,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -424,7 +424,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -449,7 +449,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -487,7 +487,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -525,7 +525,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -569,7 +569,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -613,7 +613,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -638,7 +638,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -676,7 +676,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -720,7 +720,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -745,7 +745,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -770,7 +770,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -795,7 +795,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -820,7 +820,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -845,7 +845,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -870,7 +870,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -895,7 +895,7 @@
    "verdict": "DECLINED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -920,7 +920,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -955,7 +955,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -990,7 +990,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1025,7 +1025,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -1069,7 +1069,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -1107,7 +1107,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1132,7 +1132,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -1170,7 +1170,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -1208,7 +1208,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -1246,7 +1246,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1271,7 +1271,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -1315,7 +1315,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -1353,7 +1353,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -1391,7 +1391,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1426,7 +1426,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1451,7 +1451,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1476,7 +1476,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1511,7 +1511,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1536,7 +1536,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1561,7 +1561,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1586,7 +1586,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1611,7 +1611,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1636,7 +1636,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "pre-existing",
@@ -1661,7 +1661,7 @@
    "verdict": "PARTIAL",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1686,7 +1686,7 @@
    "verdict": "DECLINED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1711,7 +1711,7 @@
    "verdict": "DECLINED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",

@@ -27,7 +27,7 @@ function entry(overrides = {}) {
     quote: "score += task.points",
     verdict: "CONFIRMED",
     citationAccurate: true,
-    evidenceBasis: "file-content",
+    evidenceBasis: "file-content", evidence: "traced",
     remedyScope: "single-site",
     sites: [],
     scope: "introduced",
@@ -496,7 +496,7 @@ describe("the report drawn from merged findings (real data)", () => {
   });
 
   it("puts a path in backticks only for `read <path>` evidence and leaves other evidence alone", () => {
-    const ran = ({ merged }) => { merged.findings[0].evidence = "ran `python -m pytest tests/test_search.py` and it exited 1 (3 failed)"; merged.findings[0].evidenceKind = "run"; };
+    const ran = ({ merged, verify }) => { merged.findings[0].trace = "ran `python -m pytest tests/test_search.py` and it exited 1 (3 failed)"; merged.findings[0].evidence = "run"; merged.findings[0].repro = "python -m pytest tests/test_search.py -> 3 failed"; for (const i of merged.findings[0].sources) { verify.codeReviewFindings[i].evidence = "run"; verify.codeReviewFindings[i].repro = "python -m pytest tests/test_search.py -> 3 failed"; } };
     const text = render(fixtureRun({ mutate: ran }));
     assert.match(text, /\*\*Evidence:\*\* ran `python -m pytest tests\/test_search\.py` and it exited 1 \(3 failed\)/);
     assert.match(text, /\*\*Evidence:\*\* read `tests\/test_search\.py:14`/);
@@ -586,5 +586,73 @@ describe("questions drawn from the verifier's entries", () => {
     const text = render(runDir([entryWithOptions]));
     assert.match(text, /\*\*Options:\*\* A\) Keep the tasks · B\) Drop the tasks/);
     assert.doesNotMatch(text, /A\) A:|B\) B\)/);
+  });
+});
+
+describe("the Needs validation section", () => {
+  const settle = "run `python -m pytest tests/test_search.py -k hostile` against a q of `' OR 1=1 --`";
+  const unproveSql = ({ merged, verify }) => {
+    for (const i of merged.findings[0].sources) {
+      verify.codeReviewFindings[i].evidence = "needs-validation";
+      verify.codeReviewFindings[i].howToValidate = settle;
+    }
+    merged.findings[0].evidence = "needs-validation";
+    merged.findings[0].howToValidate = settle;
+  };
+
+  it("has no section when every finding is traced", () => {
+    const text = render(fixtureRun());
+    assert.ok(!text.includes("## Needs validation"));
+    assert.ok(!text.includes("need validation"));
+  });
+
+  it("lists a finding that needs validation in its own section, with the step that would settle it, after Findings", () => {
+    const text = render(fixtureRun({ mutate: unproveSql }));
+    const headings = text.split("\n").filter((line) => line.startsWith("## "));
+    assert.deepEqual(headings, ["## Decisions needed", "## Findings", "## Needs validation", "## Checked and clean", "## Dropped claims", "## Follow-up"]);
+    const section = text.slice(text.indexOf("## Needs validation"), text.indexOf("## Checked and clean"));
+    assert.match(section, /### ⬜ V-01 · raised critical · new · Search query concatenates raw q into SQL/);
+    assert.ok(section.includes(`**How to validate:** ${settle}`));
+    const findings = text.slice(text.indexOf("## Findings"), text.indexOf("## Needs validation"));
+    assert.ok(!findings.includes("Search query concatenates raw q into SQL"), "it is not among the findings");
+    assert.match(text, /⬜ 1 need validation/);
+  });
+
+  it("does not let it set the verdict: the critical it was raised at no longer blocks", () => {
+    const traced = render(fixtureRun());
+    assert.match(traced, /\*\*Verdict\*\* \| .*DO NOT MERGE/);
+    const text = render(fixtureRun({ mutate: unproveSql }));
+    assert.doesNotMatch(text, /DO NOT MERGE/);
+    assert.match(text, /\| \*\*Findings\*\* \| 🔴 0 critical/u);
+  });
+
+  it("is listed when the report is drawn from the verifier entries too, and a proved repro is shown under its finding", () => {
+    const text = render(fixtureRun({ report: false, mutate: ({ verify }) => { verify.codeReviewFindings[0].evidence = "needs-validation"; verify.codeReviewFindings[0].howToValidate = settle; } }));
+    assert.match(text, /## Needs validation[\s\S]*### ⬜ V-01/);
+    const proved = render(fixtureRun({ mutate: ({ merged, verify }) => { for (const i of merged.findings[1].sources) { verify.codeReviewFindings[i].evidence = "run"; verify.codeReviewFindings[i].repro = "pytest -k filter -> 1 failed"; } merged.findings[1].evidence = "run"; merged.findings[1].repro = "pytest -k filter -> 1 failed"; } }));
+    assert.match(proved, /\*\*Evidence:\*\* .* · run\\\n\*\*Repro:\*\* pytest -k filter -> 1 failed/);
+  });
+});
+
+describe("a reproduction that could not be started", () => {
+  const NOTE = "reproduction not run: agent type review-prove is not installed; reinstall agent-notes";
+  const withNote = (dir) => {
+    const file = join(dir, "out", "coverage.json");
+    const coverage = JSON.parse(readFileSync(file, "utf8"));
+    coverage.notes = ["ran something else", NOTE];
+    writeFileSync(file, JSON.stringify(coverage));
+    return dir;
+  };
+
+  it("is said once under Findings, not once per finding, and sets no verdict", () => {
+    const text = render(withNote(fixtureRun()));
+    assert.equal(text.split(NOTE).length - 1, 1);
+    assert.match(text, /\*\*Note:\*\* reproduction not run: agent type review-prove is not installed; reinstall agent-notes\./);
+    assert.ok(!text.includes("ran something else"));
+    assert.match(text, /DO NOT MERGE/);
+  });
+
+  it("adds nothing when the coverage has no such note", () => {
+    assert.ok(!render(fixtureRun()).includes("reproduction not run"));
   });
 });

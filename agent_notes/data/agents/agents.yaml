@@ -388,3 +388,16 @@ agents:
       exclude: true
     codex:
       exclude: true
+
+  review-prove:
+    description: "Reproduces one verified defect of a review by running a minimal script in a temporary directory outside the repository. Started by the review skill's workflow when the user allows runs, not by hand."
+    role: worker
+    mode: subagent
+    color: yellow
+    claude:
+      tools: "Read, Grep, Glob, Bash"
+      omitClaudeMd: true
+    opencode:
+      exclude: true
+    codex:
+      exclude: true

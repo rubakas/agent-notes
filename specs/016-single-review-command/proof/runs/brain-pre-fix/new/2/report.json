@@ -13,8 +13,8 @@
    "what": "With backend brain, `memory reset` deletes every project folder, `_global/` and `Review/` in the brain root after a typed 'yes'. `memory import` overwrites brain folders that match memory-backup/ entries, and no backend check exists in reset.py or transfer.py.",
    "why": "A user, or an agent running under the always-allowed `Bash(agent-notes memory *)` entry, can destroy every project's notes with no backup. Spec 10h says reset is not implemented for brain.",
    "fix": "Refuse backend 'brain' in do_reset and do_import, and optionally in do_export.",
-   "evidence": "read reset.py:43-49; _common.py:28 and config.py:46-47 resolve the brain root; grep for 'brain' in memory/commands finds branches only in notes.py.",
-   "evidenceKind": "read",
+   "trace": "read reset.py:43-49; _common.py:28 and config.py:46-47 resolve the brain root; grep for 'brain' in memory/commands finds branches only in notes.py.",
+   "evidence": "traced",
    "sources": [
     0,
     14
@@ -37,8 +37,8 @@
    "what": "`--project` is used as a path component without validation, and note_folder returns `brain / note.project`. A value such as `../../.claude/rules` or `a/b` writes a .md file outside the brain or nests a folder.",
    "why": "The auto-allowed `Bash(agent-notes brain *)` lets a prompt-injected agent create instruction files in ~/.claude/rules without a permission prompt. It also breaks spec 1g, 3b and 4a.",
    "fix": "Validate --project against the slug alphabet ([a-z0-9.-], at most 80 characters, not '.' or '..') with exit 1, and check containment in note_folder.",
-   "evidence": "read commands/brain.py:56 and brain/fs.py:16-21; note.py validate only checks non-empty; cli.py:325 has no choices.",
-   "evidenceKind": "read",
+   "trace": "read commands/brain.py:56 and brain/fs.py:16-21; note.py validate only checks non-empty; cli.py:325 has no choices.",
+   "evidence": "traced",
    "sources": [
     13,
     38
@@ -61,8 +61,8 @@
    "what": "`--body-file PATH` reads any file into a note under the auto-allowed `Bash(agent-notes brain *)`. The 20,000-character check runs only after the whole file is read.",
    "why": "An agent can copy a file it would be prompted for into the brain and read it back through Read(<brain>/**) without a prompt. The credential guard and redaction cover only credential-named paths and key patterns.",
    "fix": "Restrict --body-file to '-' or paths under the repository (owner sign-off needed), and read at most MAX_BODY_CHARS+1 before the size check.",
-   "evidence": "read commands/brain.py:24-29; hook/__init__.py:104-116 and redact.py cover only credential names and key patterns.",
-   "evidenceKind": "read",
+   "trace": "read commands/brain.py:24-29; hook/__init__.py:104-116 and redact.py cover only credential names and key patterns.",
+   "evidence": "traced",
    "sources": [
     16
    ],
@@ -83,8 +83,8 @@
    "what": "The 'zebra' title note is also the shorter row (4 tokens against 5), so bm25 length normalisation ranks it first even with weights 0,1,1.",
    "why": "Changing _BM25_WEIGHTS would go unnoticed. This is the only test of the ranking that feeds the hit@5 gate.",
    "fix": "Use a fixture where the body-match note is the shorter row, so only the 3.0 title weight puts the title note first.",
-   "evidence": "read test_index.py:62-67 and index.py:15, 205-206; grep for bm25 or weight under tests/ finds only this test.",
-   "evidenceKind": "read",
+   "trace": "read test_index.py:62-67 and index.py:15, 205-206; grep for bm25 or weight under tests/ finds only this test.",
+   "evidence": "traced",
    "sources": [
     20
    ],
@@ -105,8 +105,8 @@
    "what": "Under brain, `memory index` prints 'Index.md regenerated at <brain>/Index.md', a file the brain never writes. `memory vault` prints 'Memory storage: local'.",
    "why": "The operator is told about a file that does not exist and a wrong storage type.",
    "fix": "Add brain branches to do_index and do_vault that print the index_path() location or point to `agent-notes brain`.",
-   "evidence": "read vault.py:10-15 and 38-46; no brain branch in vault.py.",
-   "evidenceKind": "read",
+   "trace": "read vault.py:10-15 and 38-46; no brain branch in vault.py.",
+   "evidence": "traced",
    "sources": [
     1
    ],
@@ -127,8 +127,8 @@
    "what": "install_hook treats a handler with the same command as installed whatever its timeout, and has_hook matches on command only.",
    "why": "A hand-added or later-changed brain hook keeps its old timeout (SessionEnd default 1.5 s), so the digest can be killed.",
    "fix": "Compare and update the timeout on a matching handler when a timeout is given, and let has_hook take an optional timeout.",
-   "evidence": "read settings_writer.py:117-120 and 276-281.",
-   "evidenceKind": "read",
+   "trace": "read settings_writer.py:117-120 and 276-281.",
+   "evidence": "traced",
    "sources": [
     2
    ],
@@ -149,8 +149,8 @@
    "what": "`prompt_recall` is read with `is not False`, so a hand-edited `0`, `\"false\"` or `\"no\"` loads as True.",
    "why": "BRAIN-DEMO.md tells users to hand-edit state.json to switch recall off, and a wrong value leaves it on with no warning.",
    "fix": "Accept falsy JSON values and common false strings, or warn on a non-bool value.",
-   "evidence": "read state_store.py:262; writer at 207-208 writes only literal False.",
-   "evidenceKind": "read",
+   "trace": "read state_store.py:262; writer at 207-208 writes only literal False.",
+   "evidence": "traced",
    "sources": [
     8
    ],
@@ -171,8 +171,8 @@
    "what": "init reindexes only when the index file is absent, and the index is one global file. After a brain path change, rows still point at the old folder. reindex's os.replace also swaps the file without handling the old -wal and -shm.",
    "why": "`brain status` and doctor report drift until `brain reindex` runs. A reindex during a concurrent reader can pair the new file with old WAL files.",
    "fix": "Reindex on init, or when the root differs from the last indexed one. Use a safe swap for the WAL case, such as journal_mode=DELETE or the SQLite backup API.",
-   "evidence": "read memory_backend.py:49-50 and index.py:171-174.",
-   "evidenceKind": "read",
+   "trace": "read memory_backend.py:49-50 and index.py:171-174.",
+   "evidence": "traced",
    "sources": [
     9
    ],
@@ -193,8 +193,8 @@
    "what": "note_files skips only the top-level Review/, so a nested <project>/Review/ is walked and its notes, `source: external` ones included, are indexed and recalled. Stray .md files are counted as files by status and doctor.",
    "why": "The external quarantine can be bypassed with a hand-made folder, and non-note files cause permanent drift reports.",
    "fix": "Skip any directory named Review at any depth, and count only parsable notes in status and doctor.",
-   "evidence": "read fs.py:37 and index.py:178-189; adding a source predicate to _scope_filter would break test_poisoning.py:42-49.",
-   "evidenceKind": "read",
+   "trace": "read fs.py:37 and index.py:178-189; adding a source predicate to _scope_filter would break test_poisoning.py:42-49.",
+   "evidence": "traced",
    "sources": [
     11,
     15
@@ -217,8 +217,8 @@
    "what": "Session ids that differ only in characters safe_session_id strips map to the same `session-<id>.md`, and rewrite_note overwrites the earlier note.",
    "why": "One session's digest can silently replace another's.",
    "fix": "In write_digest, refuse to digest with a stderr message when safe_session_id changed the raw id.",
-   "evidence": "read note.py:53-54, 141; create_note's os.link refuses an existing file but rewrite_note uses os.replace.",
-   "evidenceKind": "read",
+   "trace": "read note.py:53-54, 141; create_note's os.link refuses an existing file but rewrite_note uses os.replace.",
+   "evidence": "traced",
    "sources": [
     12
    ],
@@ -239,8 +239,8 @@
    "what": "Prompts, outcomes and commands are cut to 300, 400 and 120 characters before redact() runs in build_note. Notes and folders are created with the default umask.",
    "why": "A secret cut at the boundary leaves an unmatched prefix (up to 35 characters of a ghp_ token), and the notes are readable by other users.",
    "fix": "Redact each item before truncating, and create note files with mode 0o600.",
-   "evidence": "read digest.py:74, 79-80, 105 and fs.py:44-50.",
-   "evidenceKind": "read",
+   "trace": "read digest.py:74, 79-80, 105 and fs.py:44-50.",
+   "evidence": "traced",
    "sources": [
     17
    ],
@@ -261,8 +261,8 @@
    "what": "The folder prompts and _validate_brain_path reject only a file, so a brain set to ~ or / yields Write(~/**) and Edit(~/**) allow entries.",
    "why": "Write and Edit on all of home are granted without prompts, and `memory reset` could list and delete home contents.",
    "fix": "Reject home, filesystem roots and ancestors of home in _wizard_memory, _validate_brain_path and install_memory_allow_entries.",
-   "evidence": "read install.py:128-134, commands/config.py:437-442 and wizard/review.py:300-302.",
-   "evidenceKind": "read",
+   "trace": "read install.py:128-134, commands/config.py:437-442 and wizard/review.py:300-302.",
+   "evidence": "traced",
    "sources": [
     18
    ],
@@ -282,8 +282,8 @@
    "what": "No hook test seeds enough notes or text to reach PROMPT_LIMIT, SESSION_START_LIMIT, PROMPT_CAP or SESSION_START_CAP.",
    "why": "Raising the limits to 50 or 10**6 leaves every assertion passing, and Claude Code replaces stdout over 10,000 characters with a file path.",
    "fix": "Seed more than 3 matching notes and bodies long enough to reach the 2,000 and 6,000 character caps, then assert the limits.",
-   "evidence": "read test_hooks.py:52-58; grep for the four constants under tests/ finds nothing.",
-   "evidenceKind": "read",
+   "trace": "read test_hooks.py:52-58; grep for the four constants under tests/ finds nothing.",
+   "evidence": "traced",
    "sources": [
     21
    ],
@@ -303,8 +303,8 @@
    "what": "The test calls write_digest with the id and path already supplied, so it cannot catch a session_end that derives the id from the newest transcript.",
    "why": "A hook-level id bug is invisible to this test, though test_hooks.py:77-87 would catch the common case.",
    "fix": "Drive SC-010 through hooks.session_end with two transcripts, the older one modified last.",
-   "evidence": "read test_digest.py:105-112 and test_hooks.py:77-87.",
-   "evidenceKind": "read",
+   "trace": "read test_digest.py:105-112 and test_hooks.py:77-87.",
+   "evidence": "traced",
    "sources": [
     22
    ],
@@ -324,8 +324,8 @@
    "what": "The test pins both the brain and baseline hit@5 at 0.67.",
    "why": "A main() that prints the brain figure as the baseline would still pass, so the gate's 'brain exceeds baseline by 0.10' could be misreported.",
    "fix": "Use a question set where the brain and baseline scores differ.",
-   "evidence": "read test_brain_eval.py:44-58 and brain-eval:94-104.",
-   "evidenceKind": "read",
+   "trace": "read test_brain_eval.py:44-58 and brain-eval:94-104.",
+   "evidence": "traced",
    "sources": [
     23
    ],
@@ -346,8 +346,8 @@
    "what": "status and doctor compare only row and file counts and never name the file without a row or the row without a file. Non-note .md files are counted as files.",
    "why": "Offsetting drift passes as healthy, and one stray markdown file reports drift forever. Spec 6b requires both cases to be reported.",
    "fix": "Compare the set of indexed paths with the parsable note files from fs.note_files and name the differences.",
-   "evidence": "read commands/brain.py:176-177 and doctor.py:203.",
-   "evidenceKind": "read",
+   "trace": "read commands/brain.py:176-177 and doctor.py:203.",
+   "evidence": "traced",
    "sources": [
     25
    ],
@@ -368,8 +368,8 @@
    "what": "`Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME` is built in config.py, commands/config.py:438 and review.py:227-228.",
    "why": "If one copy changes, the config prompt, the review row and the resolved path for an empty state path disagree.",
    "fix": "Add one default_brain_dir() helper and use it at all three sites.",
-   "evidence": "read config.py:47, commands/config.py:438, wizard/review.py:227-228.",
-   "evidenceKind": "read",
+   "trace": "read config.py:47, commands/config.py:438, wizard/review.py:227-228.",
+   "evidence": "traced",
    "sources": [
     30
    ],
@@ -389,8 +389,8 @@
    "what": "The `brain add` and `brain search` choices repeat the TYPES, SCOPES and SOURCES values from note.py.",
    "why": "If the schema gains a type, argparse rejects it before validate() sees it.",
    "fix": "Use notemod.TYPES, SCOPES and SOURCES as the choices.",
-   "evidence": "read cli.py:321-334 against note.py tuples.",
-   "evidenceKind": "read",
+   "trace": "read cli.py:321-334 against note.py tuples.",
+   "evidence": "traced",
    "sources": [
     31
    ],
@@ -410,8 +410,8 @@
    "what": "hit_block and _framed_block repeat the same snippet cleaning, and SNIPPET_CHARS = 200 is defined in both index.py and recall.py.",
    "why": "The two constants can drift apart so CLI and hook snippets disagree.",
    "fix": "Import SNIPPET_CHARS from index.py and add one shared snippet cleaner.",
-   "evidence": "read recall.py:12, 25-27, 71-74 and index.py:14.",
-   "evidenceKind": "read",
+   "trace": "read recall.py:12, 25-27, 71-74 and index.py:14.",
+   "evidence": "traced",
    "sources": [
     33
    ],
@@ -432,8 +432,8 @@
    "what": "commands/brain.py status and doctor each connect, count rows, compare with fs.note_files and build the same 'index differs' message.",
    "why": "The health rule must be fixed twice, including for the count-only gap in status.",
    "fix": "Extract one index_health(root) helper and use it in both places.",
-   "evidence": "read doctor.py:187-205 and commands/brain.py:161-178.",
-   "evidenceKind": "read",
+   "trace": "read doctor.py:187-205 and commands/brain.py:161-178.",
+   "evidence": "traced",
    "sources": [
     34
    ],
@@ -453,8 +453,8 @@
    "what": "Memory placeholders are substituted once per agent before the per-CLI loop, so Codex, OpenCode and Copilot agents get the brain text. Spec 10i says other CLIs keep the native-memory text.",
    "why": "Those users are told digests are written automatically on session end, but no hooks run for them.",
    "fix": "Substitute inside the per-CLI loop, with native-memory text for CLIs without brain_hooks.",
-   "evidence": "read rendering.py:466-471; installer.py:283 gates hooks on brain_hooks, set only in claude.yaml:26.",
-   "evidenceKind": "read",
+   "trace": "read rendering.py:466-471; installer.py:283 gates hooks on brain_hooks, set only in claude.yaml:26.",
+   "evidence": "traced",
    "sources": [
     39
    ],
@@ -475,8 +475,8 @@
    "what": "The `## Notes` section is appended last, so on long transcripts the 6,000-character cap cuts it first.",
    "why": "The truncation notice required by spec 8a is lost on exactly the transcripts over 8 MB that need it.",
    "fix": "Reserve room for the Notes section, or add it before the capped sections.",
-   "evidence": "read digest.py:133; render_body returns at the first line that does not fit.",
-   "evidenceKind": "read",
+   "trace": "read digest.py:133; render_body returns at the first line that does not fit.",
+   "evidence": "traced",
    "sources": [
     42
    ],

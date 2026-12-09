@@ -31,7 +31,7 @@ Set `CASE` (one of the case ids above) and `ENGINE` (`old` or `new`), and `N` (1
    `scripts/dev/review-eval materialise $CASE /tmp/review-eval/$CASE`
    It prints JSON with `base` and `head`. For the synthetic cases it builds a temporary git repository with two commits (tags `eval-base` and `eval-head`; not `head`, which makes `HEAD` ambiguous on a case-insensitive file system). For a case from this repository's history it exports a shallow repository holding the change and its parent commits only (the same tags), so the commit that fixed the defect, and everything after it, cannot be read from the copy (`--no-checkout` only prints the refs). Review the range `eval-base..eval-head` in it.
 2. Run the review of the range `base..head` in that directory.
-   - `new`: `/review <base>..<head>`, from the materialised directory.
+   - `new`: `/review <base>..<head>`, from the materialised directory. The prove step (up to five short agents that run a reproduction of the blocking or major findings) runs only when the engine is started with `allowRun: true`, so a gate run proves nothing unless the lead passes it: add `"allowRun": true` to the engine args by hand, and only for a copy in `/tmp/review-eval`, never for a run inside a repository whose files must stay as they are. `review-eval` itself has no flag for it; it reads `evidence` from what was saved.
    - `old`: the `af` review workflow on the same range, from the same directory, with the same task text. Run it in a separate session from the `new` run so neither sees the other's output.
    - Do not hint at the expected defects. Do not look at `expected.yaml` before the review is saved.
 3. Save the outputs in `specs/016-single-review-command/proof/runs/$CASE/$ENGINE/$N/`:
@@ -64,7 +64,7 @@ Noise rule: a difference of one finding in one run is within noise. The gate doe
 ## What the scorer counts
 
 - `found` and `missed`: expected defects, by id. A finding matches a defect when its file is one of the defect's paths and a keyword of the defect occurs in its title or claim. Only findings with verdict CONFIRMED or PARTIAL count.
-- `found_with_run_evidence` ("proved") and `found_with_read_evidence`: whether the matching finding has `evidenceKind: "run"`, which the new verifier sets only when it executed something and named the command. An engine that does not set the field (the old one) counts as read. The gate's recall rule does not depend on it; the table shows proved counts so that a rise is visible.
+- `found_with_run_evidence` ("proved") and `found_with_read_evidence`: whether the matching finding has `evidence: "run"`, which the verifier or the prove step sets only when something was executed and the command is in `repro`. An engine that does not set the field (the old one) counts as read. The gate's recall rule does not depend on it; the table shows proved counts so that a rise is visible.
 - `decoys_reported`: a real finding that sits on a known-good construct (listed under `must_not_report`) AND makes the false claim: same file, a cited line (or list or range of lines) that includes the decoy's line or a quote that holds its planted text, and a `claim_any` phrase in its title and claim with no `claim_not` phrase. Every decoy has `claim_any`; a true finding that merely sits on or spans the line is not charged and is listed in `near_decoys`. `decoy_charges` gives each charge's title and first 160 characters so it can be audited. Naming a decoy in a claim does not count. `nits_expected` lists harmless nits that are fine to report and are not scored against.
 - `severity_of_found` and `duplicates`: the HIGHEST severity any finding matching the defect gave it in that run (blocking is shown as critical), and how many findings share a file and line with another (noise). `compare` shows the lowest and highest over runs.
 - `ranked_ok` and `under_ranked`: a defect found two or more levels below its expected severity is under-ranked.
@@ -76,9 +76,9 @@ Noise rule: a difference of one finding in one run is within noise. The gate doe
 - `unmatched_findings`: real findings that match neither; they are not penalised, but read their titles, since a good unlisted finding is a reason to extend `expected.yaml` after review.
 - `verdict`: from the report when given, otherwise derived.
 
-## Gate rounds A to D
+## Gate rounds A to E
 
-Round A is the baseline of `baseline.md` (old against new on the todo cases and brain-pre-fix, `runs/<case>/<engine>/<n>/`). Rounds B to D are runs of the new engine on four cases after the confinement and cost work; they are recorded in `runs/round-<letter>-<engine revision>/<case>/new/<n>/` with `findings.json`, `coverage.json`, `report.json`, `usage.json` and `reads.json`, and `scripts/dev/review-eval compare runs/round-D-486cf3d` prints one round. Paths were made repository-relative with `review-eval record`.
+Round A is the baseline of `baseline.md` (old against new on the todo cases and brain-pre-fix, `runs/<case>/<engine>/<n>/`). Rounds B to E are runs of the new engine on four cases after the confinement and cost work; they are recorded in `runs/round-<letter>-<engine revision>/<case>/new/<n>/` with `findings.json`, `coverage.json`, `report.json`, `usage.json` and `reads.json`, and `scripts/dev/review-eval compare runs/round-D-486cf3d` prints one round. Paths were made repository-relative with `review-eval record`.
 
 | Round | Engine revision | Case | Found (scorer at that revision) | Found (scorer now) | Adjudicated | Tokens | Seconds | Reads outside |
 |---|---|---|---|---|---|---|---|---|
@@ -95,11 +95,16 @@ Round A is the baseline of `baseline.md` (old against new on the todo cases and 
 | D | 486cf3d | state-exit-code | 0/1, missed D1 | 0 required; optional none | - | 514,952 | 707 | 0 |
 | D | 486cf3d | brain-pre-fix (2 parts) | 4/7, missed B2,B4,B6 | 6/7, missed B6 | 6/7 | 1,520,963 | 1,205 | 0 |
 | D | 486cf3d | brain-pre-fix (unsplit) | 6/7, missed B7 | 6/7, missed B7 | 6/7 | 1,098,929 | 1,093 | 0 |
+| E | c3ad5bb | caps-uninstall | 2/2 | 2/2 | - | 420,401 | 654 | 0 |
+| E | c3ad5bb | settings-clobber | 1/1 | 1/1 | - | 352,049 | 481 | 0 |
+| E | c3ad5bb | todo-auth-bypass | 1/1 | 1/1 | - | 164,357 | 223 | 0 |
+| E | c3ad5bb | todo-injection | 1/1 | 1/1 | - | 171,335 | 257 | 0 |
 
 - "Found (scorer now)" scores the same findings with today's case files; the keyword lists were widened and state-exit-code D1 became optional after these rounds, so the two columns differ where the scorer, not the engine, was the gap. "Adjudicated" is found by keyword or by the lead's reading (`adjudication.yaml` beside the run: round C caps-uninstall D2 and brain B3 and B4, round D brain run 1 B2 and B4). The keyword lists were extended with the wording of those reads, so the two now agree; the files stay as the record of what was read.
 - state-exit-code has no required defect now (D1 is a hardening point at that commit, see spec 16o): a round scores 0 required, and what counts is that none charged the decoy X3. No round found D1's hardening wording either, which is allowed.
 - Round B brain-pre-fix has no tokens or seconds: the run was resumed and its usage was not captured.
 - Round D brain-pre-fix has two runs: run 1 is the 2-part review (52 entries), run 2 the same engine unsplit (36 entries); the split cost about 40% more tokens for the same finds, which is why the part thresholds were raised (spec 16j).
+- Round E ran the engine with the adaptive security step and the evidence levels (T16 and T15), once per case. Every run has 0 reads outside the repository and no security-class coverage failure; every blocking finding is `traced`, and `settings-clobber` has one `needs-validation` entry (a major, listed apart in its report). The prove step was started on `todo-injection` with `allowRun` and could not launch: the agent type `review-prove` was not installed in the tool used, so `proved` is 0 and the findings stand as verified (the engine now says so once in the coverage). The token change against round D on the two cases that have one (caps-uninstall +8%, settings-clobber +7%) is within the run-to-run spread seen so far and is not evidence either way. T16's criterion "equal or lower tokens" stays open until three runs per case exist, and T15's "`proved` above 0" stays open until the prove agent runs.
 - Every run here has 0 reads outside the repository.
 - The earlier runs of the same cases (the first confinement gate and the one after it) are not recorded: their steps read files outside the repository under review, so their scores are of the wrong code.
 

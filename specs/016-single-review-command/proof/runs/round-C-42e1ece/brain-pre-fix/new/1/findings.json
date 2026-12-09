@@ -42,7 +42,7 @@
     "scope": "digest.py was added in fe981e8 ('A agent_notes/brain/digest.py')."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Prompt cut before redaction",
@@ -67,7 +67,7 @@
     "scope": "Added in fe981e8 (digest.py added)."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Notes section dropped at body cap",
@@ -92,7 +92,7 @@
     "scope": "Added in fe981e8."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Hook bodies repeat one sequence",
@@ -117,7 +117,7 @@
     "scope": "hooks.py was added in fe981e8."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "ASCII-only query terms",
@@ -142,7 +142,7 @@
     "scope": "index.py was added in 9ffceef."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Reindex replaces a live WAL database",
@@ -167,7 +167,7 @@
     "scope": "index.py was added in 9ffceef."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Unvalidated --project path",
@@ -211,7 +211,7 @@
     "scope": "note.py added in cfe3126; fs.py added in 9ffceef; commands/brain.py added in f367a4e."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Dot-leading slugs become hidden folders",
@@ -249,7 +249,7 @@
     "scope": "project.py was added in be9d573."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Remote normalising to '..' escapes the brain",
@@ -274,7 +274,7 @@
     "scope": "project.py was added in be9d573."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Hidden slug from dot-leading names or remotes",
@@ -312,7 +312,7 @@
     "scope": "project.py was added in be9d573."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Unclassified sqlite errors crash the CLI",
@@ -362,7 +362,7 @@
     "scope": "recall.py added in f367a4e; index.py added in 9ffceef."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "CLI search output is not framed",
@@ -400,7 +400,7 @@
     "scope": "recall.py was added in f367a4e."
    },
    "correctedWording": "",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "decision": {
     "context": "Spec 4b defines the CLI search and recall format as plain lines, while 9d frames only injected hook blocks. The agent is told to run brain search, so CLI output also reaches the model.",
     "options": [
@@ -435,7 +435,7 @@
     "scope": "redact.py was added in cfe3126."
    },
    "correctedWording": "",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "decision": {
     "context": "Spec 9a gives a proposed pattern list and accepts that it is incomplete, relying on the owner's step-11 review. The code matches the spec list.",
     "options": [
@@ -470,7 +470,7 @@
     "scope": "Added in hunk '@@ -162,6 +162,14 @@' and '@@ -305,9 +313,38 @@' of cli.py."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "--body-file reads any path without a prompt",
@@ -495,7 +495,7 @@
     "scope": "commands/brain.py was added in f367a4e."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "--project writes outside the brain",
@@ -539,7 +539,7 @@
     "scope": "commands/brain.py added in f367a4e; fs.py added in 9ffceef."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "--description bypasses the body cap",
@@ -564,7 +564,7 @@
     "scope": "commands/brain.py was added in f367a4e."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Drift advice cannot fix skipped files",
@@ -602,7 +602,7 @@
     "scope": "brain.py added in f367a4e; doctor hunk '@@ -154,6 +154,55 @@' in ae233c5."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Unrequested index behaviours in add and digest",
@@ -652,7 +652,7 @@
     "scope": "brain.py added in f367a4e; digest.py added in fe981e8."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "--project unvalidated against layout",
@@ -690,7 +690,7 @@
     "scope": "commands/brain.py was added in f367a4e."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Relative brain path stored as typed",
@@ -728,7 +728,7 @@
     "scope": "Hunks '@@ -432,6 +434,13 @@' (config.py) and '@@ -282,6 +297,22 @@' (review.py) added these lines."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Doc comments still say two backends",
@@ -766,7 +766,7 @@
     "scope": "doctor.py:64 and state.py:10-12 are unchanged context; the hunks '@@ -52,7 +52,7 @@' and '@@ -10,6 +10,7 @@' changed only lines 55 and 13."
    },
    "correctedWording": "The doctor docstring (doctor.py:64) and the MemoryConfig backend comment (state.py:10) list only obsidian and local, although brain is now valid. The strategy comment stays accurate because brain ignores strategy.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Backend literal instead of constant",
@@ -791,7 +791,7 @@
     "scope": "Added in the ae233c5 doctor hunk '@@ -154,6 +154,55 @@'."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Brain hook names repeated in four places",
@@ -835,7 +835,7 @@
     "scope": "Hunk '@@ -55,6 +55,22 @@' of hook/__init__.py and the install.py and doctor.py hunks are added."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Relative brain path resolves per cwd",
@@ -860,7 +860,7 @@
     "scope": "Hunk '@@ -43,6 +43,8 @@' of agent_notes/config.py adds the brain branch."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Delivery 1g: nested project folders",
@@ -898,7 +898,7 @@
     "scope": "fs.py added in 9ffceef; commands/brain.py added in f367a4e."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Delivery 7e: time budget measured",
@@ -923,7 +923,7 @@
     "scope": "BRAIN-DEMO.md was added in ff625c1 ('A docs/BRAIN-DEMO.md')."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Delivery 10h: memory reset deletes the brain",
@@ -961,7 +961,7 @@
     "scope": "reset.py is unchanged; the brain branch that makes it reach the brain was added in the config.py hunk '@@ -43,6 +43,8 @@'."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Delivery 11c: no evaluation questions",
@@ -986,7 +986,7 @@
     "scope": "Added in ff625c1 ('A tests/eval/brain/questions.yaml')."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Delivery: unverified checks moved to owner",
@@ -1011,7 +1011,7 @@
     "scope": "BRAIN-DEMO.md was added in ff625c1."
    },
    "correctedWording": "",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "decision": {
     "context": "The spec asked for five TBD checks to be verified in ticket B05. The change records that they need the owner's machine and moves them to the demo table.",
     "options": [
@@ -1046,7 +1046,7 @@
     "scope": "BRAIN-DEMO.md was added in ff625c1."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Delivery SC-012: no-regression run unobserved",
@@ -1071,7 +1071,7 @@
     "scope": "unverified: run outcome, not a line in the diff."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Stale backend lists in comments and messages",

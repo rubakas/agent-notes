@@ -351,7 +351,10 @@ function computeVerdict(findings, coverage) {
   const defects = findings.filter((f) => f.kind === "defect");
   const real = (f) => f.verdict === "CONFIRMED" || f.verdict === "PARTIAL";
   const heavy = (f) => f.severity === "blocking" || f.severity === "major";
-  const gate = defects.filter((f) => real(f) && f.scope !== "pre-existing");
+  // A finding the verifier could not trace or run (evidence needs-validation) is reported, never counted:
+  // it blocks nothing, whatever severity it was raised at.
+  const unproven = (f) => f.evidence === "needs-validation";
+  const gate = defects.filter((f) => real(f) && f.scope !== "pre-existing" && !unproven(f));
   const blocking = gate.filter((f) => f.severity === "blocking").length;
   const major = gate.filter((f) => f.severity === "major").length;
   const failed = coverage.failed.map(({ step, reason }) => `${step} (${reason})`);
@@ -379,12 +382,14 @@ function computeVerdict(findings, coverage) {
   }
 
   const minor = gate.filter((f) => f.severity === "minor").length;
-  const preExisting = defects.filter((f) => real(f) && heavy(f) && f.scope === "pre-existing");
+  const preExisting = defects.filter((f) => real(f) && heavy(f) && f.scope === "pre-existing" && !unproven(f));
+  const toValidate = defects.filter((f) => real(f) && unproven(f)).length;
   const questions = findings.filter((f) => f.kind !== "defect" && real(f)).length;
   let line = `Ready to merge: no blocking or major defect introduced; examined ${coverage.ran.join(", ")}`;
   for (const { step, reason } of coverage.skipped) line += `; ${step} not checked: ${reason}`;
   line += ".";
   if (minor > 0) line += ` ${String(minor)} minor finding(s).`;
+  if (toValidate > 0) line += ` ${String(toValidate)} finding(s) need validation.`;
   if (preExisting.length > 0) {
     line += ` ${String(preExisting.length)} pre-existing blocking/major finding(s) not introduced by this change.`;
   }
@@ -469,6 +474,7 @@ function verdictMain(runDir) {
 }
 
 const SEVERITY_RANK = { blocking: 0, critical: 0, major: 1, minor: 2, nit: 3 };
+const EVIDENCE_RANK = { run: 0, traced: 1, "needs-validation": 2 };
 const isReal = (entry) => entry.verdict === "CONFIRMED" || entry.verdict === "PARTIAL";
 
 /**
@@ -504,12 +510,17 @@ export function checkReport(verify, report) {
     if (sources.length > 0 && SEVERITY_RANK[finding.severity] > strongest) {
       errors.push(`${label}: severity ${finding.severity} is below its sources' highest`);
     }
+    // The level is the strongest a source reached: a merge never raises it and never lowers it.
+    const reached = Math.min(...sources.map((s) => EVIDENCE_RANK[s.evidence] ?? 2));
+    if (sources.length > 0 && EVIDENCE_RANK[finding.evidence] !== reached) {
+      errors.push(`${label}: evidence ${finding.evidence} is not the strongest of its sources (${Object.keys(EVIDENCE_RANK)[reached]})`);
+    }
     if (finding.scope === "pre-existing" && sources.some((s) => s.scope !== "pre-existing")) {
       errors.push(`${label}: scope pre-existing, but a source is ${sources.find((s) => s.scope !== "pre-existing").scope}`);
     }
     if (sources.some((s) => s.kind !== "defect")) errors.push(`${label}: holds a business-decision or external-confirmation entry; that is a question`);
     if (oneLine(finding.title).split(" ").length > 8) errors.push(`${label}: title is longer than eight words`);
-    for (const field of ["title", "what", "why", "fix", "evidence"]) {
+    for (const field of ["title", "what", "why", "fix", "trace"]) {
       if (oneLine(finding[field]) === "") errors.push(`${label}: ${field} is empty`);
     }
   });

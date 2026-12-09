@@ -42,9 +42,9 @@ for the defects the lead found by reading the run when no keyword matched (findi
 defect x run matrix; the keyword result stays beside it and is never edited to fit one run.
 
 Evidence. `found_with_run_evidence` counts found defects whose matching finding has
-`evidenceKind: "run"` (the verifier sets it only when it executed something and named the
-command). Every other found defect is `found_with_read_evidence`. Findings from an engine that
-does not set `evidenceKind` therefore count as read.
+`evidence: "run"` (the verifier or the prove step sets it only when something was executed and the
+command is named in `repro`). Every other found defect is `found_with_read_evidence`: traced, needs
+validation, or from an engine that sets no `evidence`.
 
 Depth and noise. `severity_of_found` maps each found defect to the HIGHEST severity any matching
 finding gave it (blocking is critical). `ranked_ok` and `under_ranked` compare it with the defect's
@@ -66,7 +66,7 @@ Reads. A step that reads a file outside the repository under review reviews the 
 sign of it (the session's working directory may be another checkout). `reads` counts, from the agent-*.jsonl
 transcripts of one run, the tool calls whose `file_path` or `path` is inside and outside the eval copy
 (a relative path counts as outside: it resolves in the session's directory; a harness result file,
-`.../tool-results/toolu_*`, counts as neither), prints the outside paths and
+`.../tool-results/toolu_*`, or a checklist of the security-audit skill, `.../security-audit/<NAME>.md`, counts as neither), prints the outside paths and
 writes {inside, outside} as reads.json beside the run's findings.json. `compare` marks a run whose
 reads.json has outside > 0 as CONTAMINATED: it is listed, excluded from recall, union and stability, and the
 gate says so. Run `reads` after every gate run.
@@ -254,7 +254,7 @@ def matches(finding, item):
 
 
 def has_run_evidence(finding):
-    return str(finding.get("evidenceKind", "")).lower() == "run"
+    return str(finding.get("evidence", "")).lower() == "run"
 
 
 def _line_of(finding):
@@ -341,7 +341,7 @@ def merged_findings(path):
                 "title": item.get("title", ""),
                 "claim": item.get("what", ""),
                 "severity": item.get("severity"),
-                "evidenceKind": item.get("evidenceKind"),
+                "evidence": item.get("evidence"),
                 "verdict": "CONFIRMED",
                 "sources": item.get("sources"),
             }
@@ -693,6 +693,8 @@ def _tool_inputs(value):
 
 
 HARNESS_FILE = re.compile(r"/tool-results/toolu_[^/]*$")
+# The checklists of the security-audit skill, which the security step may open; neither inside nor outside.
+SKILL_FILE = re.compile(r"/security-audit/[A-Z][A-Z-]*\.md$")
 
 
 def count_reads(transcripts, root):
@@ -713,7 +715,7 @@ def count_reads(transcripts, root):
             for path in _tool_inputs(record_):
                 if path.startswith("/") and any(path == p or path.startswith(p + "/") for p in prefixes):
                     inside += 1
-                elif path.startswith("/") and HARNESS_FILE.search(path):
+                elif path.startswith("/") and (HARNESS_FILE.search(path) or SKILL_FILE.search(path)):
                     harness += 1
                 else:
                     outside[path] = outside.get(path, 0) + 1

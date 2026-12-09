@@ -12,8 +12,8 @@
    "what": "brain add --body-file reads any path with no constraint, and the install auto-allows Bash(agent-notes brain *) and Read(<brain>/**). Redaction misses lowercase aws_secret_access_key and URL credentials, so the content survives into the note.",
    "why": "An agent can copy a credential file such as ~/.aws/credentials into the brain and read it back, bypassing the Read deny rules.",
    "fix": "Accept only '-' (stdin) for --body-file, or refuse paths that the credential guard would deny.",
-   "evidence": "read agent_notes/commands/brain.py:24-29; redact.py:13-16; install.py:105,132-134",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/commands/brain.py:24-29; redact.py:13-16; install.py:105,132-134",
+   "evidence": "traced",
    "severityReason": "This change installs the allow entries that turn brain add into an unprompted read of any file, which bypasses a permission check.",
    "sources": [
     10
@@ -34,8 +34,8 @@
    "what": "Switching to brain through agent-notes config or config memory writes state, regenerates and initialises the folder. It never installs the three brain hooks or the Bash(agent-notes brain *) allow entry.",
    "why": "Following the primary setup path leaves capture and recall inert, so the brain feature does nothing.",
    "fix": "Run installer._install_session_hook for each installed CLI after regenerate on both config paths.",
-   "evidence": "read agent_notes/commands/config_review.py:316-339; config.py:262-265; regenerate.py:147-156; installer.py:283",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/commands/config_review.py:316-339; config.py:262-265; regenerate.py:147-156; installer.py:283",
+   "evidence": "traced",
    "severityReason": "regenerate installs only components and the only hook installers are in installer.py and execute.py, so the spec's primary setup path yields a brain with no hooks.",
    "sources": [
     14
@@ -56,8 +56,8 @@
    "what": "brain add joins the unvalidated --project value into the note path. A value like '../x' or an absolute path writes outside the brain, and one containing '/' nests a folder inside a project folder.",
    "why": "The auto-allowed brain add command can create files anywhere the user can write, and breaks the one-folder-per-project layout.",
    "fix": "Validate project in note.validate against [a-z0-9.-]+, rejecting '.' and '..', and check containment under the brain in fs.py.",
-   "evidence": "read agent_notes/brain/fs.py:21; note.py:57-61; cli.py:325",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/brain/fs.py:21; note.py:57-61; cli.py:325",
+   "evidence": "traced",
    "severityReason": "The auto-allowed Bash entry lets an agent create files outside the brain, bypassing a write boundary; validate() only checks for non-empty.",
    "sources": [
     4,
@@ -80,8 +80,8 @@
    "what": "normalise_remote keeps dots, so an origin of '../' or '..' gives the slug '..' (and './' gives '.'). Notes and digests for that repository are then written into the brain's parent folder or its root.",
    "why": "A repository with such a remote makes the SessionEnd hook write files outside the brain.",
    "fix": "Reject a slug made only of dots and fall back to the basename-hash rule at project.py:55-56.",
-   "evidence": "read agent_notes/brain/project.py:14,33-37,53; fs.py:21; note.py:60",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/brain/project.py:14,33-37,53; fs.py:21; note.py:60",
+   "evidence": "traced",
    "severityReason": "With such a remote the SessionEnd hook writes outside the brain and nothing in the repository prevents it.",
    "sources": [
     9
@@ -103,8 +103,8 @@
    "what": "render_body appends the '## Notes' truncation notice as the last section. When the other sections already fill the 6,000-character cap, the notice is dropped.",
    "why": "A digest of a long transcript omits the notice that only the end was read, which spec 8a requires.",
    "fix": "Put the Notes section first, or subtract its length from the cap before filling the other sections.",
-   "evidence": "read agent_notes/brain/digest.py:132-142; test_digest.py:153",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/brain/digest.py:132-142; test_digest.py:153",
+   "evidence": "traced",
    "severityReason": "The path is reachable through the SessionEnd hook and the note written lacks the notice spec 8a requires, so wrong data is written.",
    "sources": [
     0
@@ -126,8 +126,8 @@
    "what": "query_terms keeps only [a-z0-9] runs, so non-Latin words are dropped and accented words are split into fragments. The FTS5 unicode61 tokenizer does index these words.",
    "why": "Searches and prompts in Cyrillic, Greek, CJK or accented text return no recall.",
    "fix": "Use re.findall(r'\\w+', text.lower()) and keep the FTS5 quoting of terms.",
-   "evidence": "read agent_notes/brain/index.py:98-106,196-197,31",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/brain/index.py:98-106,196-197,31",
+   "evidence": "traced",
    "severityReason": "brain search and the UserPromptSubmit hook both use query_terms, and a Cyrillic prompt returns no terms, which is wrong data returned.",
    "sources": [
     6
@@ -149,8 +149,8 @@
    "what": "The digest redacts the rendered body, after prompts are whitespace-collapsed and bullet or backtick prefixes added. The line-anchored env-assignment rule then never fires, and a private key whose END line was cut by the 300-character cap matches to \\Z and redacts the rest of the digest.",
    "why": "Secrets such as AWS_SECRET_ACCESS_KEY=... are stored in plaintext and recalled later, and a truncated key wipes the outcomes, files and commands.",
    "fix": "Redact each raw prompt and command text in parse_transcript before collapse and truncation.",
-   "evidence": "read agent_notes/brain/digest.py:159-161,55,105,120; redact.py:8,13,16",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/brain/digest.py:159-161,55,105,120; redact.py:8,13,16",
+   "evidence": "traced",
    "severityReason": "Every SessionEnd reaches this path, a secret is written in plaintext and recalled later, and no line of the rendered body starts with the variable name.",
    "sources": [
     1
@@ -171,8 +171,8 @@
    "what": "The digest cuts commands (120 characters) and prompts (300) before redacting. redact.py has no pattern for Bearer tokens, URL credentials, sk_live_ keys or -p passwords.",
    "why": "Secrets in a curl command or prompt persist in the brain and are recalled into later sessions at SessionStart.",
    "fix": "Redact before truncating and add Bearer, scheme://user:pass@, sk_live_ and -p<value> patterns to redact.py.",
-   "evidence": "read agent_notes/brain/digest.py:74,105; redact.py:6-17; index.py:216-236",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/brain/digest.py:74,105; redact.py:6-17; index.py:216-236",
+   "evidence": "traced",
    "severityReason": "A curl command with 'Authorization: Bearer x' is common and is kept verbatim, and session notes are recalled at SessionStart.",
    "sources": [
     3
@@ -193,8 +193,8 @@
    "what": "brain status and doctor compare index rows with every .md file, while reindex skips invalid or duplicate-id notes. One stray file, such as an Obsidian 'Untitled.md' without frontmatter, leaves them unhealthy permanently.",
    "why": "status exits 1 and doctor reports an issue with a 'run reindex' hint that cannot clear it.",
    "fix": "Compare rows with the count of parseable notes, or report the skipped files by name.",
-   "evidence": "read agent_notes/commands/brain.py:166-177; doctor.py:202-204; index.py:158-165",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/commands/brain.py:166-177; doctor.py:202-204; index.py:158-165",
+   "evidence": "traced",
    "severityReason": "status exits 1 and doctor reports an issue while the index matches every valid note, which is wrong data returned.",
    "sources": [
     12
@@ -215,8 +215,8 @@
    "what": "Under the brain backend, memory reset resolves to the brain root and deletes every folder after 'yes'. memory import overwrites same-named folders, neither touches the index, and vault and index print wrong text.",
    "why": "One confirmed command deletes the whole brain, including _global and Review, after a prompt that says 'agent memories'.",
    "fix": "Refuse reset and import when backend is 'brain', naming agent-notes brain, and fix the vault and index text.",
-   "evidence": "read agent_notes/memory/commands/reset.py:11-52; _common.py:28; config.py:46-47; transfer.py:39-66; vault.py:7-46",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/memory/commands/reset.py:11-52; _common.py:28; config.py:46-47; transfer.py:39-66; vault.py:7-46",
+   "evidence": "traced",
    "severityReason": "This is data loss of the whole brain reachable today with no backend check, and the confirmation does not guard against the wrong target.",
    "sources": [
     16,
@@ -239,8 +239,8 @@
    "what": "The brain path is never resolved to an absolute path or bounded. A relative path is resolved per hook cwd, and '~' or the home folder produces Read/Write/Edit(<home>/**) allow entries.",
    "why": "SessionEnd hooks write notes into whatever repository is open, and a home-folder answer grants write access to the whole home.",
    "fix": "Use Path(...).expanduser().resolve() and refuse the home folder, '/' and an existing file in both config.py and the wizard.",
-   "evidence": "read agent_notes/commands/config.py:437-446,47; wizard/review.py:300-313; install.py:129-134",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/commands/config.py:437-446,47; wizard/review.py:300-313; install.py:129-134",
+   "evidence": "traced",
    "severityReason": "A relative path sends notes into the open repository and a '~' answer grants Write(<home>/**), both with no guard.",
    "sources": [
     13
@@ -262,8 +262,8 @@
    "what": "The single global index is rebuilt only when missing and is not tied to the brain root. After the brain folder changes, the hooks keep recalling the old folder's notes.",
    "why": "brain add reports 'Duplicate of ...: not written' against old rows and loses the note, and SessionStart injects old bodies.",
    "fix": "Reindex unconditionally on init, and store and check the brain root in the index meta table.",
-   "evidence": "read agent_notes/memory/memory_backend.py:46-50; index.py:60-63,138-141,169; brain.py:84-87",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/memory/memory_backend.py:46-50; index.py:60-63,138-141,169; brain.py:84-87",
+   "evidence": "traced",
    "severityReason": "After a folder change add loses notes and the hooks inject old bodies, and the mismatch shows only when status is run by hand.",
    "sources": [
     18
@@ -284,8 +284,8 @@
    "what": "--brain changes only the baseline's grep corpus, while the brain run always uses the global index from index.connect().",
    "why": "Pointing at another brain compares two different corpora, so the numbers feeding the Requirement 12 gate are wrong.",
    "fix": "Reindex --brain into a temp index and connect to it, or refuse a --brain that differs from brain_root().",
-   "evidence": "read scripts/dev/brain-eval:69-75; index.py:60-63",
-   "evidenceKind": "read",
+   "trace": "read scripts/dev/brain-eval:69-75; index.py:60-63",
+   "evidence": "traced",
    "severityReason": "The script's numbers feed the Requirement 12 gate and nothing checks that the two corpora match, so wrong data is returned.",
    "sources": [
     20
@@ -306,8 +306,8 @@
    "what": "The MemoryConfig.backend comment and the removed-backend messages still list only obsidian and local.",
    "why": "A user with the removed 'wiki' backend is told only local or obsidian are supported, and brain is missing.",
    "fix": "Add brain to the comment and to the messages in memory_backend.py:71-73 and _common.py:22-24.",
-   "evidence": "read agent_notes/domain/state.py:10-11; memory_backend.py:71-73; _common.py:22-24",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/domain/state.py:10-11; memory_backend.py:71-73; _common.py:22-24",
+   "evidence": "traced",
    "severityReason": "Two user-facing messages omit a supported backend, but they print only on the removed 'wiki' path.",
    "sources": [
     15
@@ -328,8 +328,8 @@
    "what": "The memory instructions are substituted once before the per-backend loop, and the brain branches in instructions.py take no CLI argument. Codex, OpenCode and Copilot prompts therefore get the brain text instead of native-memory text.",
    "why": "These CLIs are told recall happens at session start, but it is Claude Code only, which deviates from spec 10i.",
    "fix": "Pass the target CLI to the instructions functions and move the substitution inside the per-backend loop.",
-   "evidence": "read agent_notes/services/rendering.py:466-471; instructions.py:28-114",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/rendering.py:466-471; instructions.py:28-114",
+   "evidence": "traced",
    "severityReason": "The text marks recall as Claude Code only and brain add works from any shell, so this is a spec deviation in prompt wording, not wrong stored data.",
    "sources": [
     17,
@@ -353,8 +353,8 @@
    "what": "The hook and digest tests pass the same directory as payload cwd and as process cwd. A hook that ignored the payload cwd and used os.getcwd() would still pass.",
    "why": "A regression in how the hooks pick the project would go unnoticed.",
    "fix": "Run one hook from tmp_path with payload cwd=repo and assert the repo's note is recalled.",
-   "evidence": "read tests/functional/brain/test_hooks.py:12-30; hooks.py:42-44",
-   "evidenceKind": "read",
+   "trace": "read tests/functional/brain/test_hooks.py:12-30; hooks.py:42-44",
+   "evidence": "traced",
    "severityReason": "The defect the test would catch is not present, since hooks._cwd reads payload['cwd'].",
    "sources": [
     21
@@ -375,8 +375,8 @@
    "what": "No test covers the isSidechain/isMeta skip in parse_transcript.",
    "why": "Removing the skip fails nothing, so sub-agent and meta lines could leak into digests.",
    "fix": "Add fixture lines with isSidechain true and isMeta true, and assert neither yields a prompt.",
-   "evidence": "read tests/unit/brain/test_digest.py:1-60; digest.py:92",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/brain/test_digest.py:1-60; digest.py:92",
+   "evidence": "traced",
    "severityReason": "The skip exists today, so the test would catch only a future regression.",
    "sources": [
     22
@@ -397,8 +397,8 @@
    "what": "The read_tail test uses 10-byte lines with limit 100, so the cut falls exactly on a line boundary. Removing the partial-first-line drop still passes.",
    "why": "A regression that keeps a half line at the start of the tail would not be caught.",
    "fix": "Use a limit that starts mid-line (for example 95) and assert no fragment appears.",
-   "evidence": "read tests/unit/brain/test_digest.py:125-132; digest.py:40-41",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/brain/test_digest.py:125-132; digest.py:40-41",
+   "evidence": "traced",
    "severityReason": "The drop is implemented today, so the test guards only against a future regression.",
    "sources": [
     23
@@ -419,8 +419,8 @@
    "what": "test_title_outweighs_body passes with the title weight set equal to the body weight, because column-length normalisation in bm25 already ranks the title row first.",
    "why": "A weakened title weight in _BM25_WEIGHTS would not fail any test.",
    "fix": "Give both rows equal-length columns (for example 'zebra x y' in title and in body) so only the weight decides.",
-   "evidence": "read tests/unit/brain/test_index.py:62-67; index.py:15",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/brain/test_index.py:62-67; index.py:15",
+   "evidence": "traced",
    "severityReason": "The weights are correct today, so the defect the test would catch is absent.",
    "sources": [
     24
@@ -441,8 +441,8 @@
    "what": "The provider-key fixtures assert only count==1, a [REDACTED: marker and the absence of a few fixture words. A pattern that redacts a key prefix and leaks the tail still passes.",
    "why": "A shortened provider-key pattern would leak part of a real secret without any test failing.",
    "fix": "Assert that the whole fixture secret (minus its prefix) is absent, or compare against the exact expected redacted string.",
-   "evidence": "read tests/unit/brain/test_redact.py:17-22; redact.py:10-11",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/brain/test_redact.py:17-22; redact.py:10-11",
+   "evidence": "traced",
    "severityReason": "The patterns match each fixture key in full today, so no key is leaked and the test is only hollow.",
    "sources": [
     32
@@ -463,8 +463,8 @@
    "what": "The test passes if the message names all three events instead of only the missing one.",
    "why": "A doctor message that blames hooks that are installed would not fail any test.",
    "fix": "Assert the other two event names are absent from found[0].message, or compare the message exactly.",
-   "evidence": "read tests/unit/commands/test_doctor_brain.py:47-50; doctor.py:170-174",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/commands/test_doctor_brain.py:47-50; doctor.py:170-174",
+   "evidence": "traced",
    "severityReason": "doctor lists only the missing events today, so the defect the test would catch is not in the change.",
    "sources": [
     33
@@ -485,8 +485,8 @@
    "what": "The installed hook commands and allow entries are asserted against the same Hooks.BRAIN_* constants the code installs. A misspelled command string still passes.",
    "why": "A wrong hook command makes argparse exit 2, which Claude Code reads as a block, and no test would notice.",
    "fix": "Assert the literal command strings, or check each installed subaction against the hook parser's choices.",
-   "evidence": "read tests/unit/memory/test_brain_install.py:45-47,90; constants.py:33-35; cli.py:346-347",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/memory/test_brain_install.py:45-47,90; constants.py:33-35; cli.py:346-347",
+   "evidence": "traced",
    "severityReason": "The constants match the argparse choices today, so the defect the test would catch is absent.",
    "sources": [
     34
@@ -507,8 +507,8 @@
    "what": "The baseline ranking test passes with the count-based ranking removed, because path order already puts the 3-keyword file first.",
    "why": "A break in the keyword-count ranking of the baseline would go undetected.",
    "fix": "Seed the 3-keyword note under a project slug that sorts after the 2-keyword one (for example proj-z).",
-   "evidence": "read tests/unit/scripts/test_brain_eval.py:69-71; scripts/dev/brain-eval:54-61",
-   "evidenceKind": "read",
+   "trace": "read tests/unit/scripts/test_brain_eval.py:69-71; scripts/dev/brain-eval:54-61",
+   "evidence": "traced",
    "severityReason": "The ranking is correct today, so no defect is present.",
    "sources": [
     35

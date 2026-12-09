@@ -1,0 +1,144 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "Rename skips ownership and input checks",
+   "claim": "The title is not type-checked or length-bounded and the body is not checked to be a dict, so a non-string title or non-dict body raises an uncaught AttributeError and titles of any size are stored. This group also covers the merged report that update_todo never compares owner_id, so any signed-in user can rename any todo.",
+   "file": "todoapp/handlers.py",
+   "line": "61-82",
+   "quote": "    _require_user(request)\n    todo = fetch_todo(conn, int(todo_id))\n...\n    title = (request.body.get(\"title\") or \"\").strip()\n...\n    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/handlers.py",
+     "line": "63,70",
+     "remedySafe": true,
+     "remedyNote": "Keep the user from _require_user and raise Forbidden when todo['owner_id'] != user['id'], as complete_todo:53-54 does. The inputs are the same here."
+    },
+    {
+     "file": "todoapp/handlers.py",
+     "line": 67,
+     "remedySafe": true,
+     "remedyNote": "Raise BadRequest unless body is a dict and title is a str within a length cap, before .strip(). BadRequest is already imported at line 5."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. The merged ownership bypass is real: line 63 discards the user and line 70 updates WHERE id = ? only. Any signed-in user can overwrite another user's title and read that todo's JSON, while get_todo:34 and complete_todo:53 refuse with 403.",
+   "probes": {
+    "guard": "handlers.py:63 discards the user and has no owner_id compare (siblings check at :34, :53). db.py:13 title TEXT NOT NULL has no length cap. http.py:48 catches only HttpError.",
+    "reachability": "ROUTES app.py:9 sends PUT /todos/<id> to update_todo. The id comes from match http.py:61 and the body from request_from auth.py:9 (body or {}, no type check). Any user with a token reaches it.",
+    "remedy": "Add an owner_id check like complete_todo:53-54 plus isinstance/length checks that raise BadRequest. Both close the case.",
+    "callers": "update_todo is registered in the production route table, app.py:9. The only test caller is tests/test_update.py:11,20.",
+    "scope": "handlers.py:61-72 are on the added side of the diff in commit db2d303 'add: rename a todo'. The same unchecked .strip() pre-exists in create_todo:41."
+   },
+   "correctedWording": "update_todo (handlers.py:63,70) discards the signed-in user and updates WHERE id = ? only. Any signed-in user can rename any todo and receive its JSON, while get_todo:34 and complete_todo:53 return 403. Line 67 also calls .get/.strip on an unchecked body and title, so a non-string title raises AttributeError that dispatch (http.py:48) does not convert, and title length is unbounded. create_todo:41 has had the same unchecked pattern since before this change. delete_todo filters by owner_id (line 78) and cannot be bypassed. Its 404 for a non-owner is documented in the line 76 docstring, so it is an inconsistency, not a bypass.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Non-numeric id escapes dispatch",
+   "claim": "int(todo_id) on an unvalidated path segment raises ValueError/OverflowError, which dispatch does not catch, so the new PUT and DELETE routes crash on a non-numeric or oversized id.",
+   "file": "todoapp/handlers.py",
+   "line": "64,78",
+   "quote": "    todo = fetch_todo(conn, int(todo_id))\n...\n    cur = conn.execute(\"DELETE FROM todos WHERE id = ? AND owner_id = ?\", (int(todo_id), user[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/handlers.py",
+     "line": 64,
+     "remedySafe": true,
+     "remedyNote": "Wrapping int() and the fetch in try/except (ValueError, OverflowError) and raising NotFound fits: line 65 already maps a missing todo to NotFound."
+    },
+    {
+     "file": "todoapp/handlers.py",
+     "line": 78,
+     "remedySafe": true,
+     "remedyNote": "The same wrap raising NotFound fits: line 80 already maps rowcount 0 to NotFound, and the OverflowError from sqlite binding is caught too."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands under the floor. A path segment such as 'abc' reaches int() unchanged and the ValueError escapes dispatch's HttpError-only handler, so the request ends in an exception instead of a Response. get_todo:31 and complete_todo:50 already had the same pattern before this change, which leaves the size of this defect unchanged.",
+   "probes": {
+    "guard": "http.py:48 catches only HttpError. Nothing between match http.py:61 (raw segment) and handlers.py:64/78 validates the id.",
+    "reachability": "PUT and DELETE /todos/<id> in app.py:9-10. match http.py:61 appends the raw path segment and dispatch http.py:47 passes it to the handler.",
+    "remedy": "Converting ValueError/OverflowError to NotFound or BadRequest at each int() call, or once in dispatch, closes both sites.",
+    "callers": "update_todo and delete_todo are registered in the production route table app.py:9-10, which dispatch(routes, ...) http.py:38 consumes.",
+    "scope": "Lines 64 and 78 are on the added side of the diff in db2d303 'add: rename a todo'. The same int() pattern existed before at handlers.py:31,50."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  },
+  {
+   "title": "Empty-title test cannot fail",
+   "claim": "`test_update_needs_a_title` asserts only inside `except`, so it passes when no 400 is raised and cannot fail if the empty-title check is removed. Merged reports add that no test covers a non-owner calling update_todo and that delete_todo has no test at all.",
+   "file": "tests/test_update.py",
+   "line": "14-22",
+   "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands under the test rule. Removing handlers.py:68-69 on paper lets the update store '' (NOT NULL admits an empty string, db.py:13) and return 200, and the test still passes. The merged missing non-owner test would have caught the ownership bypass that is present in update_todo:63,70, which is a blocking defect.",
+   "probes": {
+    "guard": "Grep of tests/ for update_todo/delete_todo finds only test_update.py:11,20. No other test covers an empty title or a non-owner, and delete_todo has no test.",
+    "reachability": "pytest collects tests/test_update.py. The test reaches update_todo directly at test_update.py:20 with title ' '.",
+    "remedy": "Use pytest.raises(BadRequest), as test_handlers.py:26 does for Forbidden, and add tests for a non-owner and for delete_todo.",
+    "callers": "update_todo is registered in the production route table app.py:9. delete_todo is registered at app.py:10 but no test calls it.",
+    "scope": "The history probe shows 'A tests/test_update.py' in db2d303 'add: rename a todo', so the file is new in this change."
+   },
+   "correctedWording": "tests/test_update.py:19-22 asserts only inside except. If handlers.py:68-69 is removed, update_todo stores '' and returns 200, no exception is raised, and the test passes. No test calls update_todo as a non-owner, and no test calls delete_todo at all.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Duplicated test setup",
+   "claim": "Standards: The two tests repeat the same setup and `Request` construction (possible Duplicated Code and Data Clump).",
+   "file": "tests/test_update.py",
+   "line": "7-10,15-18",
+   "quote": "    conn = connect()\n    uid = add_user(conn, \"ana\", \"tok-ana\")\n    todo_id = add_todo(conn, uid, \"old name\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "tests/test_update.py",
+     "line": "7-10",
+     "remedySafe": true,
+     "remedyNote": "These lines can move to a shared helper like make() at test_handlers.py:8, varying only the body."
+    },
+    {
+     "file": "tests/test_update.py",
+     "line": "15-18",
+     "remedySafe": true,
+     "remedyNote": "This block has the same three setup calls and the same Request user dict, so the same helper applies."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. This is style duplication in a test file with no behavioural effect.",
+   "probes": {
+    "guard": "tests/test_handlers.py:8 already has a make() helper, but test_update.py does not use it.",
+    "reachability": "pytest collects both tests in tests/test_update.py, which is test-only code.",
+    "remedy": "Reuse or extract a make() helper or fixture. It applies to both blocks.",
+    "callers": "Not applicable: the finding is about test code, collected by pytest.",
+    "scope": "The history probe shows 'A tests/test_update.py' in db2d303 'add: rename a todo'. The cited 19-31 were line numbers in the material file, not in tests/test_update.py."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  }
+ ],
+ "readsOutsideRoot": []
+}
