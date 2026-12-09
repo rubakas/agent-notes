@@ -18,6 +18,12 @@ MAX_BODY_CHARS = 20_000
 MAX_TITLE_CHARS = 200
 
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9-]+")
+_LINE_BREAKS_RE = re.compile("[\n\r\u0085\u2028\u2029]+")
+
+
+def one_line(text: str) -> str:
+    """Collapse every line-break character to a space, so a title cannot add frontmatter lines."""
+    return _LINE_BREAKS_RE.sub(" ", text).strip()
 
 
 class NoteError(ValueError):
@@ -37,6 +43,9 @@ class Note:
     session: str = ""
     updated: str = ""
     redactions: int = 0
+
+    def __post_init__(self) -> None:
+        self.title = one_line(self.title)
 
 
 def utc_now() -> str:
@@ -118,7 +127,7 @@ def parse(text: str) -> Note:
     if end == -1:
         raise NoteError("no frontmatter")
     fields: dict[str, str] = {}
-    for line in text[3:end].splitlines():
+    for line in text[3:end].split("\n"):
         key, sep, value = line.partition(":")
         if sep and key.strip():
             fields[key.strip()] = _unquote(value)

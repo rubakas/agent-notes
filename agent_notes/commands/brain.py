@@ -75,7 +75,7 @@ def add(args) -> int:
     except OSError as exc:
         return _err(f"cannot read body: {exc}")
     if args.description:
-        body = f"{args.description.strip()}\n\n{body}"
+        body = f"{notemod.one_line(args.description)}\n\n{body}"
     if len(body) > notemod.MAX_BODY_CHARS:
         return _err(f"body is over {notemod.MAX_BODY_CHARS} characters")
     body, body_hits = redact(body)

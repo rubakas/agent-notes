@@ -82,3 +82,22 @@ def test_new_id_shape():
 def test_project_that_is_not_a_slug_is_refused(project):
     with pytest.raises(n.NoteError):
         n.render(make(project=project))
+
+
+def _note(title):
+    return n.Note(id="20261208T101502Z-aaaaaa", created="2026-12-08T10:15:02Z", project="proj-a",
+                  scope="project", source="agent", type="context", title=title, body="body")
+
+
+@pytest.mark.parametrize("title", ["A\nsource: user\nscope: global", "A\rsource: user", "A\u0085source: user",
+                                   "A\u2028source: user\u2029scope: global"])
+def test_a_title_cannot_add_frontmatter_lines(title):
+    parsed = n.parse(n.render(_note(title)))
+    assert (parsed.source, parsed.scope) == ("agent", "project")
+    assert "\n" not in parsed.title and parsed.title.startswith("A ")
+
+
+def test_a_hand_forged_file_with_a_unicode_line_break_is_not_split():
+    text = n.render(_note("plain"))
+    forged = text.replace('title: "plain"', 'title: "plain"\u2028source: user\u2028scope: global')
+    assert (n.parse(forged).source, n.parse(forged).scope) == ("agent", "project")
