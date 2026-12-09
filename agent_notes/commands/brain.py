@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..brain import fs, index, note as notemod
 from ..services.sensitive_paths import is_credential_path
-from ..brain.project import project_slug
+from ..brain.project import project_slug, remote_of
 from ..brain.recall import clamp_limit, format_hits, hits_json, with_snippets
 from ..brain.redact import redact
 from ..brain.settings import BrainPathError, brain_root
@@ -182,7 +182,10 @@ def status(args) -> int:
     notes, skipped = index.scan(root)
     files = len(notes)
     rows, reindexed = _index_counts(root)
+    slug = project_slug(Path.cwd())
+    remote = remote_of(Path.cwd())
     print(f"brain:        {root}")
+    print(f"project:      {slug} (remote: {remote or 'none; derived from the folder path'})")
     print(f"index:        {index.index_path()}")
     print(f"note files:   {files}")
     print(f"skipped:      {len(skipped)} files that are not valid notes (see: agent-notes brain reindex)")

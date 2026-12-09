@@ -286,3 +286,21 @@ def test_json_output_is_not_framed(brain_env, monkeypatch, capsys):
     capsys.readouterr()
     cmd.brain(query_args("search", "needle", json=True))
     assert capsys.readouterr().out.startswith("[")
+
+
+def test_status_names_the_project_and_the_remote_it_came_from(brain_env, capsys):
+    cmd.brain(Namespace(action="status"))
+    out = capsys.readouterr().out
+    assert f"project:      {brain_env.slug}" in out
+    assert "remote: git@github.com:acme/alpha.git" in out
+
+
+def test_status_on_a_stored_bad_path_says_why_and_how_to_fix_it(brain_env, capsys):
+    import json
+    import os
+    from pathlib import Path
+    state = Path(os.environ["XDG_CONFIG_HOME"]) / "agent-notes" / "state.json"
+    state.write_text(json.dumps({"memory": {"backend": "brain", "path": "relative/brain"}}))
+    assert cmd.brain(Namespace(action="status")) == 1
+    err = capsys.readouterr().err
+    assert "absolute path" in err and "relative/brain" in err and "agent-notes config memory" in err

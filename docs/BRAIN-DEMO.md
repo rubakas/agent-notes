@@ -24,6 +24,10 @@ Then fill in the recall evaluation: write at least 20 questions in `tests/eval/b
 
 A rebuild (`brain reindex`, or the first write after the index is missing or built for another brain folder) takes a lock file next to the index and waits for it up to 2 seconds; writes wait for a running rebuild too, then land in the new index. If another rebuild holds the lock longer than that, the command reports the index as busy. One narrow race remains: a note written in the instant a rebuild swaps the index in can miss its index row. The file is safe; `agent-notes brain reindex` repairs the row, and `brain status` shows the difference.
 
+### Known limitation
+
+A repository's project name comes from its own git remote, so a repository that copies another project's remote is treated as that project and sees its notes; do not open untrusted repositories with the brain on.
+
 ### Settings you may want
 
 - Turn off the per-prompt recall block: set `"prompt_recall": false` under `memory` in `~/.config/agent-notes/state.json`. Session-start recall and the session digest stay on.

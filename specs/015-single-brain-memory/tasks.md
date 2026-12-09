@@ -204,3 +204,12 @@ This is the ticket index for `spec.md`. Phase 2 is not ticketed (spec Requiremen
 4. B06, then B07.
 5. B08.
 6. B09 last. It needs the owner.
+
+- [ ] **B10 Bind a project slug to its first-seen repository root** (Req 9a-1; deferred)
+
+  **Design note**:
+  - Keep `<brain>/.projects.json` mapping slug to the first repository root that used it, written under the index lock discipline.
+  - A different root presenting a known slug gets recall limited to `_global`, writes and digests in `<slug>~<8-hex of root>/`.
+  - `brain status` lists each collision.
+  - Touches `commands/brain.py` (add, search, recall, status), `brain/hooks.py`, `brain/digest.py` and the index scope filter.
+  - Open question: a repository that moved (new path, same remote) looks like a collision; decide how a person rebinds it.

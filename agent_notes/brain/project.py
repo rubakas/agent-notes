@@ -58,6 +58,11 @@ def _fit(name: str, suffix_source: str) -> str:
     return f"{name[:MAX_SLUG - 9].rstrip('-.')}-{_hash8(suffix_source)}"
 
 
+def remote_of(cwd: Path | str) -> str:
+    """The raw `remote.origin.url` the project slug is derived from, or empty."""
+    return _git(repo_root(Path(cwd).resolve()), "config", "--get", "remote.origin.url")
+
+
 def project_slug(cwd: Path | str) -> str:
     root = repo_root(Path(cwd).resolve())
     remote = normalise_remote(_git(root, "config", "--get", "remote.origin.url"))
