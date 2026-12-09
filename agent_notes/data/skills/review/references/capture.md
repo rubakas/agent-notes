@@ -13,6 +13,8 @@ User-supplied text never goes on a command line.
 node '<skill dir>/scripts/capture.mjs' [--base '<ref>'] [--spec '<ref>']... [--spec-file '<file>']... [--plan-file '<file>']
 ```
 
+The capture reads committed work only: the diff is `<base>...HEAD`. Uncommitted and untracked changes are not in it. Run `git status --porcelain` first, and when it prints anything, say in the answer that those changes were not reviewed.
+
 With no `--base`, the baseline is the merge-base with `origin/HEAD`, else `HEAD~1`.
 
 It prints one line of JSON. If it has `"ok":false`, report `reason` to the user and stop. Otherwise keep `runDir` and `hasSpecs`; `withheld` lists paths excluded by credential policy and `truncated` flags capped artefacts. Mention either in the final answer when non-empty.

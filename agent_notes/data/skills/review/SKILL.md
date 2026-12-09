@@ -41,9 +41,9 @@ Rules that settle the ambiguous inputs:
 
 ## Pre-flight
 
-Run these before anything else. Each stop names what is missing.
+Run these before anything else, except for `loop stop` and `loop status`, which only use the session's cron tools and the review index and skip all of them. Each stop names what is missing.
 
-1. `command -v node`. Node 18 or later is required in every mode. If missing, stop and say to install Node.
+1. `command -v node`. Node 24 is the tested version; Node 18 is the floor the scripts accept. If missing, stop and say to install Node.
 2. PR mode and `loop` only: `command -v gh` and `command -v zsh`. If missing, stop and say which.
 3. A `Workflow` tool must be available. If it is not (Claude Code with workflows off, or another CLI such as OpenCode, Codex or Copilot), stop and tell the user that this command needs the Workflow tool of Claude Code. Do not review inline.
 
@@ -51,7 +51,7 @@ Run these before anything else. Each stop names what is missing.
 
 1. Find the spec sources and the standards files: `references/standards-spec.md`.
 2. Write the plan: one line per commit saying what it was meant to do, mapped to its ticket; the acceptance criteria; the repository's known traps. A thin plan produces a thin review.
-3. Capture: `references/capture.md`. In branch mode pass no `--base`. In range mode pass `--base '<ref>'`.
+3. Capture: `references/capture.md`. Capture reads committed work only. When `git status --porcelain` is not empty, say so in the answer: the uncommitted changes were not reviewed. In branch mode pass no `--base`. In range mode pass `--base '<ref>'`.
 4. Run the engine, then the checks: `references/engine.md`.
 5. Write the output file and answer: `references/output.md`.
 
@@ -61,7 +61,7 @@ Output stays under `<repo>/.af-review/<run-id>/`, which ignores itself. The revi
 
 Follow `references/pr-mode.md` for the PR number. It covers the per-repository config, the worktree, the PR's comments and tickets, the same engine and checks, the suite and lint, and the PR report. Config lives outside the repository, in `~/.config/agent-notes/review/repos/`, and the run stops when it is missing.
 
-On a fork PR (head repository differs from the base repository), `suite` and `lint` do not run unless the config sets `runChecksOnForks: true`, and the Standards step reads files only. The report says so.
+On a fork PR, or when the PR's origin is unknown, `setup`, `suite` and `lint` do not run unless the config sets `runChecksOnForks: true`, and the Standards and Spec steps run read-only. `scripts/pr/state.mjs` marks the PR and `scripts/pr/run-checks.sh` enforces it; do not decide it yourself. The report says what was skipped and why.
 
 ## Loop mode
 

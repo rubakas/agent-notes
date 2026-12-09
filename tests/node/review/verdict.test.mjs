@@ -275,6 +275,16 @@ describe("check.mjs verdict (spec 049)", () => {
       assert.match(line, /correctness did not run \(timed out\)\.$/);
     });
 
+    it("coverage that leaves out standards or spec is refused, because every axis must be accounted for", () => {
+      for (const missing of ["standards", "spec"]) {
+        const dir = runDir(withFindings(), null);
+        const ran = [...AXES, ...ADDED_AXES].filter((axis) => axis !== missing);
+        writeFileSync(join(dir, "out", "coverage.json"), JSON.stringify({ ran, failed: [], skipped: [] }));
+        const line = notEstablished(dir);
+        assert.match(line, new RegExp(`${missing}.*exactly once`), line);
+      }
+    });
+
     it("a failed axis outranks an unverifiable major", () => {
       const coverage = {
         ran: ["falsifiability", "correctness", "radius", "delivery"],

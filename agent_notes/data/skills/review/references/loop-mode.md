@@ -6,7 +6,7 @@ The job's prompt is exactly `/review loop tick`. That text is how this skill tel
 
 ## `loop`: start
 
-1. Call `CronList`. If a job whose prompt is exactly `/review loop tick` already exists, say so (give its schedule and next run) and stop. Do not create a second one and do not run a tick.
+1. Check that the per-repository config exists: `~/.config/agent-notes/review/repos/<owner>__<repo>.json`, with `<owner>/<repo>` from `gh repo view --json nameWithOwner`. If it does not, stop and name the expected path: a tick without it only fails every hour. Then call `CronList`. If a job whose prompt is exactly `/review loop tick` already exists, say so (give its schedule and next run) and stop. Do not create a second one and do not run a tick.
 2. Otherwise call `CronCreate` with `cron: "7 * * * *"`, `recurring: true`, `prompt: "/review loop tick"`.
 3. Report from the tool result: the next run time, that the job lives only in this session (closing it or ending the session drops the job), and that it expires after 30 days.
 4. Then run one tick now, as the first tick.

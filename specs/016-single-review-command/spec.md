@@ -40,6 +40,7 @@ The owner approved each recommended default on 2026-12-09. Each entry below is a
   - Decision: `disable-model-invocation: true`, so only `/review` starts it. This makes `review` a user-only skill, as `security-audit` is (`tests/skill_evals/README.md:34`).
 - **Q7. Other CLIs.** The Workflow tool is a Claude Code feature (Requirement 5).
   - Decision: Claude Code only. On OpenCode, which installs skills (`opencode.yaml:12`), the skill stops with a message. Codex and Copilot receive no skill.
+  - Note (T02 fix): the install mirrors shipped skills into `~/.agents/skills`, which Codex reads. The build now skips a `stability: wip` skill, so `review` is kept out of that mirror until the release commit. After that the skill reaches every CLI that reads the mirror, and its pre-flight stop (no Workflow tool) is the only guard.
 - **Q8. Provenance record.** The skill contains the agent-flows engine (owner's project) and the `code-review` smell baseline and procedure (third-party, `THIRD_PARTY_SKILLS.yaml:232-243`).
   - Decision: one third-party entry named `review`, with `upstream_path: skills/engineering/code-review` and the agent-flows origin in `local_modifications`.
 - **Q9. Staged release.** `stability: wip` hides a component from the build and listings unless `AGENT_NOTES_ENABLE_WIP` names it (`services/stability.py:4-6`).
@@ -334,8 +335,8 @@ Size rules:
   - config is read from `~/.config/agent-notes/review/repos/<owner>__<repo>.json`, and the notes file beside it. The lookup is passed as `--config` (`state.mjs:510-512`);
   - the rspec schema-drift step is a per-repository config key, not text in the skill;
   - the "Never" list adds: `suite` and `lint` commands run the PR's own code, they come only from the owner's config, and they do not run on a fork PR unless the config sets `runChecksOnForks: true`.
-  - **Fork rule (decision 7).** A fork PR is one whose head repository differs from its base repository. For such a PR, `suite` and `lint` are skipped unless `runChecksOnForks: true` is set in the per-repository config. The report then says that checks were skipped and why. Fork detection uses `isCrossRepository`, a JSON field of both `gh pr list` and `gh pr view` (checked in `gh`'s own field list, T06); `state.mjs` reports it as `fork` on each PR to review, and `run-checks.sh --fork` applies the rule.
-  - **Fork rule, Standards step (added 2026-12-09).** On a fork PR the Standards step's brief also tells the `reviewer` agent to run no command from the PR checkout, no linter and no tests, so the step is read-only. `references/pr-mode.md` states it, the Standards prompt carries it when the engine arg `noCommands` is true, and the SKILL passes `noCommands: true` when `fork` is true.
+  - **Fork rule (decision 7).** A fork PR is one whose head repository differs from its base repository. For such a PR, `setup`, `suite` and `lint` are skipped unless `runChecksOnForks: true` is set in the per-repository config. The decision lives in `run-checks.sh`, which needs an explicit `--fork` or `--same-repo` and exits 2 without it; `state.mjs` prints the full argv. An unknown origin (`isCrossRepository` anything but `false`) is a fork. The report then says that checks were skipped and why. Fork detection uses `isCrossRepository`, a JSON field of both `gh pr list` and `gh pr view` (checked in `gh`'s own field list, T06); `state.mjs` reports it as `fork` on each PR to review, and `run-checks.sh --fork` applies the rule.
+  - **Fork rule, Standards and Spec steps (added 2026-12-09).** On a fork PR the Standards and Spec steps run as the read-only `review-step` agent (tools Read, Grep, Glob) instead of `reviewer` and `analyst`, which have Bash. The engine picks the agent from its `noCommands` arg; `state.mjs` prints `fork` for every PR the skill acts on, and the SKILL copies it. The Standards brief says the same in words. On a same-repository change `reviewer` and `analyst` run, and the linter may be run.
 - **8d. Config location (proposed).** `~/.config/agent-notes/review/repos/` mirrors `catalog_loader.py:19`. The folder is outside every repo. No copy is written under any repo.
 - **8e. Missing config.** The run stops and prints the path it expected (`state.mjs:183`) (Q5).
 - **8f. PR output.** Unchanged paths (Q4): `tmp/<n>-review/<head8>/`, `.worktrees/<n>`, `refs/pr-review/<n>`, `tmp/pr-review/state.json`, `tmp/pr-review/INDEX.md`.
@@ -368,7 +369,7 @@ Size rules:
 
 - **12a.** A new pytest module `tests/integration/review/test_review_node.py` runs `node --test` over `tests/node/review/*.test.mjs` (quoted glob, `README.md:76`) and `node engine/build.mjs --check`. It fails when `node` is absent; it does not skip.
 - **12b.** `.github/workflows/validate.yml` gains an `actions/setup-node` step with Node 24, before the pytest step. The other steps (`validate.yml:15-27`) are unchanged.
-- **12c.** Whether pytest collects the new module under the current configuration Resolved (T09): `pyproject.toml` sets `testpaths = ["tests"]`, and pytest collects the module.
+- **12c.** pytest collects the new module: `pyproject.toml` sets `testpaths = ["tests"]` (resolved in T09).
 
 ### Requirement 13 — Docs and metadata (decision 1)
 
@@ -435,7 +436,7 @@ Rollback: reinstall the previous release. The hand links in steps 4-6 are remove
 - **Skill size.** The five hand SKILL.md files total 422 lines. The merged router must fit 250 lines (proposed) with the rules in references. Mitigation: Requirement 6; SC-011.
 - **Upgrade leaves stale links.** Command links rely on spec 007 cleanup (TBD (verify)). Hand links are foreign and are never removed by install (`install_ownership.py:155-162`). Mitigation: Requirement 15 steps 4-6 and SC-010.
 - **Effort on Standards and Spec.** Decision: both run at `high` (Requirement 7c). If the Workflow tool takes no per-step effort (T03), the agent-level `medium` and `low` apply. Mitigation: the T03 gap note, and the owner decides.
-- **Bash inside the Standards step.** `reviewer` has `Bash` (`agents.yaml:40`) and runs the project linter (`reviewer.md:5`). In PR mode that runs the PR's code. Mitigation: on a fork PR the Standards brief forbids every command (Requirement 8c, added 2026-12-09), so the step reads files only. On a same-repository PR the linter still runs.
+- **Bash inside the Standards step.** `reviewer` has `Bash` (`agents.yaml:40`) and runs the project linter (`reviewer.md:5`). In PR mode that runs the PR's code. Mitigation: on a fork PR the Standards brief forbids every command (Requirement 8c, added 2026-12-09), so the step reads files only: on a fork PR it runs as `review-step`, which has no Bash. On a same-repository PR the linter still runs.
 - **PR suite runs PR code.** `run-checks.sh:34` executes config commands in the PR worktree. Mitigation: commands come from the owner's config only, and the "Never" list says so. Fork PRs skip `suite` and `lint` unless `runChecksOnForks: true` (Requirement 8c, decision 7; SC-012). Same-repository PRs still run them, so the exposure there is unchanged.
 - **Spec and delivery overlap (Q3).** The synthesis may report one defect twice. Mitigation: synthesis merges duplicates and names both sources.
 - **Generated engine drift.** Prompts are embedded in `review.js`. Mitigation: SC-007 and the wrapper (Requirement 12).
