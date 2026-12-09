@@ -850,3 +850,66 @@ def test_the_recorded_round_two_runs_carry_the_measured_cost():
         data = json.loads((runs / case / engine / "2" / "usage.json").read_text())
         assert (data["tokens"], data["seconds"]) == (tokens, seconds), (case, engine)
     assert not (runs / "brain-pre-fix" / "old" / "1" / "usage.json").exists()
+
+
+# ---------------------------------------------------------------------------------------------
+# Recording runs keeps paths repository-relative
+
+
+def _prose_run(root):
+    return {"codeReviewFindings": [
+        {"file": f"{root}/todoapp/handlers.py", "line": 3, "verdict": "CONFIRMED",
+         "claim": f"see {root}/todoapp/app.py", "quote": "x", "evidence": f"{root}/tests/a.py is missing"},
+    ]}
+
+
+def test_relativise_keeps_the_path_under_an_arbitrary_root():
+    root = "/x/y/eval2/todo-auth-bypass-old"
+    out = ev.relativise(_prose_run(root), "todo-auth-bypass")
+    finding = out["codeReviewFindings"][0]
+    assert finding["file"] == "todoapp/handlers.py"
+    assert finding["claim"] == "see todoapp/app.py"
+    assert finding["evidence"] == "tests/a.py is missing"
+
+
+def test_relativise_uses_the_given_root_when_the_paths_hold_no_known_entry():
+    data = {"codeReviewFindings": [{"file": "/q/r/s/other.py", "verdict": "CONFIRMED", "claim": "c"}]}
+    assert ev.relativise(data, "todo-auth-bypass", root="/q/r/s")["codeReviewFindings"][0]["file"] == "other.py"
+
+
+def test_relativise_raises_with_the_value_it_cannot_make_relative():
+    data = {"codeReviewFindings": [{"file": "/nowhere/else/thing.py", "verdict": "CONFIRMED", "claim": "c"}]}
+    with pytest.raises(SystemExit, match="/nowhere/else/thing.py"):
+        ev.relativise(data, "todo-auth-bypass")
+
+
+def test_relativise_never_leaves_a_file_empty():
+    root = "/x/y/run"
+    data = {"codeReviewFindings": [{"file": f"{root}/todoapp/a.py", "verdict": "CONFIRMED", "claim": "c"}]}
+    with pytest.raises(SystemExit, match="cannot make"):
+        ev.relativise(data, "todo-auth-bypass", root=f"{root}/todoapp/a.py")
+
+
+def test_record_writes_relative_runs(tmp_path):
+    run = tmp_path / "in" / "todo-auth-bypass" / "old" / "2"
+    run.mkdir(parents=True)
+    (run / "findings.json").write_text(json.dumps(_prose_run("/a/b/eval2/todo-auth-bypass-old")))
+    ev.record(tmp_path / "in", tmp_path / "out")
+    saved = json.loads((tmp_path / "out" / "todo-auth-bypass" / "old" / "2" / "findings.json").read_text())
+    assert saved["codeReviewFindings"][0]["file"] == "todoapp/handlers.py"
+
+
+def test_score_refuses_a_confirmed_finding_with_no_file(tmp_path):
+    path = write(tmp_path, [finding_for(expected("todo-auth-bypass")["defects"][0], file="")])
+    with pytest.raises(SystemExit, match="findings.json"):
+        ev.score("todo-auth-bypass", path)
+
+
+def test_saved_runs_have_no_confirmed_finding_without_a_file():
+    seen = 0
+    for path in RUNS.rglob("findings.json"):
+        for finding in ev._unwrap(json.loads(path.read_text())):
+            if finding.get("verdict") in ("CONFIRMED", "PARTIAL"):
+                assert str(finding.get("file") or "").strip(), f"{path.relative_to(REPO)}: {finding.get('claim', '')[:60]!r}"
+                seen += 1
+    assert seen > 0

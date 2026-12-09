@@ -3,6 +3,7 @@
 
     review-eval materialise <case> <dir> [--no-checkout]
     review-eval score <case> <findings.json> [--report <report.md>] [--merged <report.json>]
+    review-eval record <results-dir> <dest-dir> [--root <dir>]
     review-eval compare <results-dir> [--set <name>] [--against <runs-dir>] [--cases-dir <dir>]
 
 Cases live in tests/eval/review/cases/<case>/ (case.yaml, expected.yaml). The runbook is
@@ -186,6 +187,17 @@ def _unwrap(data):
 def load_findings(path):
     findings = _unwrap(json.loads(Path(path).read_text()))
     return [f for f in findings if isinstance(f, dict)]
+
+
+def refuse_unscorable(path, findings):
+    """A finding with a verdict but no file cannot match anything: the run would score as having found
+    nothing. That is "unscorable", not "found nothing", so it is refused with the file named."""
+    empty = [f for f in findings if f.get("verdict") in REAL_VERDICTS and not str(f.get("file") or "").strip()]
+    if empty:
+        raise SystemExit(
+            f"review-eval: {path}: {len(empty)} CONFIRMED/PARTIAL finding(s) have an empty `file`, so the run cannot be scored "
+            "(was a path rewrite applied?)"
+        )
 
 
 def is_real(finding):
@@ -381,6 +393,7 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None)
     _, expected = load_case(case_id, cases_dir)
     expected.setdefault("nits_expected", [])
     findings = load_findings(findings_path)
+    refuse_unscorable(findings_path, findings)
     core = _core(expected, findings)
     real = core["real"]
     found = core["found"]
@@ -444,6 +457,155 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None)
         }
         result["lost_in_merge"] = [i for i in found if i not in m["found"]]
     return result
+
+
+# ---------------------------------------------------------------------------------------------
+# Recording runs: the paths in a saved run are repository-relative
+
+LOCAL_PATH = re.compile(r"/(?:Users|home|private/tmp|var/folders)/")
+
+
+def case_tops(case_id, cases_dir=CASES_DIR):
+    """The top-level entries the case's known paths live in (todoapp, agent_notes ...)."""
+    _, expected = load_case(case_id, cases_dir)
+    items = list(expected["defects"]) + list(expected["must_not_report"]) + list(expected.get("nits_expected", []))
+    return sorted({_norm_path(p).split("/")[0] for item in items for p in item["paths"]})
+
+
+def _walk_strings(value, fn):
+    if isinstance(value, str):
+        return fn(value)
+    if isinstance(value, list):
+        return [_walk_strings(v, fn) for v in value]
+    if isinstance(value, dict):
+        return {k: _walk_strings(v, fn) for k, v in value.items()}
+    return value
+
+
+def _file_values(value):
+    """Every string under a `file` or `path` key, whatever the nesting."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in ("file", "path") and isinstance(v, str):
+                yield v
+            else:
+                yield from _file_values(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _file_values(v)
+
+
+def find_root(files, tops, root=None):
+    """The directories the repository was reviewed in, longest first, from the absolute `file` values.
+
+    `root` (the run's meta root) wins when given. Otherwise a root is the directory above the first
+    path segment that is one of the case's known top-level entries; a run may cite more than one (a
+    reviewer that opened the same file through another directory), and each is stripped. Raises,
+    naming the value, when there are absolute paths and none has such a segment."""
+    if root:
+        return [str(root).rstrip("/")]
+    roots = set()
+    for value in files:
+        if not value.startswith("/"):
+            continue
+        parts = value.split("/")
+        for i, part in enumerate(parts[1:], 1):
+            if part in tops and i < len(parts) - 1:
+                roots.add("/".join(parts[:i]))
+                break
+    if not roots:
+        absolute = [v for v in files if v.startswith("/")]
+        if absolute:
+            raise SystemExit(f"review-eval: cannot find the repository root in {absolute[0]!r} (no known top-level entry {tops}); pass --root")
+        return []
+    return sorted(roots, key=len, reverse=True)
+
+
+def _variants(root):
+    out = {root}
+    if root.startswith("/private/"):
+        out.add(root[len("/private"):])
+    elif root.startswith(("/tmp/", "/var/")):
+        out.add("/private" + root)
+    return sorted(out, key=len, reverse=True)
+
+
+def relativise(data, case_id, cases_dir=CASES_DIR, root=None):
+    """The run with every path made relative to the repository root.
+
+    Each `file` must end up non-empty and relative, and no local absolute path may remain anywhere in
+    the run; otherwise this raises with the offending value (it never empties a field)."""
+    files = list(_file_values(data))
+    roots = root if isinstance(root, list) else find_root(files, case_tops(case_id, cases_dir), root)
+    # This checkout too: a reviewer may open a file through it.
+    prefixes = sorted({v + "/" for r in [*roots, str(ROOT)] for v in _variants(r)}, key=len, reverse=True)
+
+    tops = case_tops(case_id, cases_dir)
+    other = re.compile(r"/(?:Users|home|private/tmp|var/folders)/[^\s\"'`]*?/(?=(?:" + "|".join(map(re.escape, [*tops, ".af-review"])) + r")/)")
+
+    def strip(text):
+        for prefix in prefixes:
+            text = text.replace(prefix, "")
+        # A sentence may cite another checkout of the case (an earlier run's directory).
+        return other.sub("", text)
+
+    out = _walk_strings(data, strip)
+    out = _generalise_text(out)
+    for before, after in zip(files, _file_values(out)):
+        if before.strip() and (not after.strip() or after.startswith("/") or LOCAL_PATH.search(after)):
+            raise SystemExit(f"review-eval: cannot make {before!r} relative to the repository root {roots!r}")
+    leftover = []
+    _walk_strings(out, lambda t: leftover.extend(LOCAL_PATH.findall(t)) or t)
+    if leftover:
+        bad = next(t for t in _strings_of(out) if LOCAL_PATH.search(t))
+        raise SystemExit(f"review-eval: a local absolute path remains after the rewrite: {bad[:160]!r}")
+    return out
+
+
+LOCAL_TOKEN = re.compile(r"/(?:Users|home|private/tmp|var/folders)/[^\s\"'`,;)\]]*")
+
+
+def _generalise_text(value, key=None):
+    """A local directory that is only mentioned in prose becomes `<repository>`; a `file` is left for the check."""
+    if isinstance(value, str):
+        return value if key in ("file", "path") else LOCAL_TOKEN.sub("<repository>", value)
+    if isinstance(value, list):
+        return [_generalise_text(v, key) for v in value]
+    if isinstance(value, dict):
+        return {k: _generalise_text(v, k) for k, v in value.items()}
+    return value
+
+
+def _strings_of(value):
+    acc = []
+    _walk_strings(value, lambda t: acc.append(t) or t)
+    return acc
+
+
+RECORDED = ("findings.json", "coverage.json", "report.json", "usage.json")
+
+
+def record(results_dir, dest_dir, cases_dir=CASES_DIR, root=None):
+    """Copy every run under <results>/<case>/<engine>/<n>/ into <dest>, paths made relative.
+
+    Only the files in RECORDED are copied. Returns the list of runs written."""
+    written = []
+    for case_id, engines in _runs(results_dir).items():
+        for engine, runs in engines.items():
+            for run in runs:
+                target = Path(dest_dir) / case_id / engine / run.name
+                target.mkdir(parents=True, exist_ok=True)
+                pieces = {name: json.loads((run / name).read_text()) for name in RECORDED if (run / name).is_file()}
+                # One root per run: the findings decide it, and the other files use it.
+                found = find_root(list(_file_values(pieces["findings.json"])), case_tops(case_id, cases_dir), root)
+                for name, data in pieces.items():
+                    out = data if name == "usage.json" else relativise(data, case_id, cases_dir, found)
+                    existing = target / name
+                    if existing.is_file() and json.loads(existing.read_text()) == out:
+                        continue
+                    existing.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
+                written.append(f"{case_id}/{engine}/{run.name}")
+    return written
 
 
 # ---------------------------------------------------------------------------------------------
@@ -715,6 +877,10 @@ def main(argv=None):
     p.add_argument("findings")
     p.add_argument("--report")
     p.add_argument("--merged", help="the engine's merged findings (report.json), scored the same way")
+    p = sub.add_parser("record", help="copy the runs of a results directory, paths made repository-relative")
+    p.add_argument("results")
+    p.add_argument("dest")
+    p.add_argument("--root", help="the directory the repository was reviewed in (default: found from the paths)")
     p = sub.add_parser("compare", help="compare old and new over a results directory")
     p.add_argument("results")
     p.add_argument("--set", dest="case_set", help="only the cases of this set (tests/eval/review/sets.yaml)")
@@ -728,6 +894,10 @@ def main(argv=None):
         return 0
     if args.command == "score":
         print(json.dumps(score(args.case, args.findings, args.report, args.cases_dir, args.merged), indent=2))
+        return 0
+    if args.command == "record":
+        for name in record(args.results, args.dest, args.cases_dir, args.root):
+            print(name)
         return 0
     only = cases_in_set(args.case_set, cases_dir=args.cases_dir) if args.case_set else None
     passed, text = compare(args.results, args.cases_dir, only, args.against)

@@ -3,7 +3,7 @@
   {
    "title": "Rename skips the owner check",
    "claim": "Correctness: update_todo has no ownership check, so any signed-in user can rename any other user's todo by id (cross-user write, authorization bypass).",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "61-72",
    "quote": "    _require_user(request)\n[...]\n    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
    "verdict": "CONFIRMED",
@@ -28,7 +28,7 @@
   {
    "title": "Existence oracle predates and outlives fix",
    "claim": "Correctness: because the owner check is missing, update_todo's status code leaks whether a todo exists: 200 or 400 for another user's existing id, 404 for a missing id. The worker says this goes away once finding 1 is fixed.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "64-69",
    "quote": "    if todo is None:\n        raise NotFound(\"no such todo\")",
    "verdict": "PARTIAL",
@@ -53,7 +53,7 @@
   {
    "title": "Blank-title test passes when nothing raises",
    "claim": "Correctness: test_update_needs_a_title cannot fail, because it has no pytest.raises and no else branch. No test calls update_todo or delete_todo as a non-owner, and delete_todo has no test at all.",
-   "file": "",
+   "file": "tests/test_update.py",
    "line": "14-22",
    "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
    "verdict": "CONFIRMED",
@@ -63,13 +63,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "tests/test_update.py",
      "line": "19-22",
      "remedySafe": true,
      "remedyNote": "Replace the try/except with `with pytest.raises(BadRequest):`. The handler raises BadRequest at handlers.py:69 for the owner, so the test still passes after finding 1's owner check is added, and it now fails if lines 68-69 are removed."
     },
     {
-     "file": "",
+     "file": "tests/test_update.py",
      "line": "new test after line 22",
      "remedySafe": true,
      "remedyNote": "Add a non-owner rename test that follows tests/test_handlers.py:21-27 (second user `ben`, `pytest.raises(Forbidden)`). It fails against the current handler, which is the intended signal, and passes once finding 1 is fixed."
@@ -91,7 +91,7 @@
   {
    "title": "403 versus 404 for someone else's todo",
    "claim": "Correctness: delete_todo uses a different ownership contract from the other handlers. Another user's todo gets 404 from delete, 403 from get and complete, and 200 from update. delete_todo was added without being mentioned in the commit or the description.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "75-82",
    "quote": "    cur = conn.execute(\"DELETE FROM todos WHERE id = ? AND owner_id = ?\", (int(todo_id), user[\"id\"]))",
    "verdict": "CONFIRMED",
@@ -127,7 +127,7 @@
   {
    "title": "Points do not follow a rename",
    "claim": "Correctness: renaming a todo does not update todos.points. After completion, the stored points no longer match the over-60-characters rule. Before completion, a rename changes what complete_todo awards.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": 70,
    "quote": "    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
    "verdict": "CONFIRMED",
@@ -137,13 +137,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 70,
      "remedySafe": true,
      "remedyNote": "If option A is chosen, call award(conn, fetch_todo(conn, todo[\"id\"])) when todo[\"done\"] is set. award only reads [\"title\"] and [\"id\"] (points.py:14-15), and fetch_todo returns a sqlite3.Row with both columns."
     },
     {
-     "file": "",
+     "file": "todoapp/points.py",
      "line": "13-17",
      "remedySafe": true,
      "remedyNote": "Under every option, award and base_points need no change. award already recomputes from whatever title it is given."
@@ -176,7 +176,7 @@
   {
    "title": "Unused os import",
    "claim": "Correctness: `import os` in handlers.py is unused.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": 2,
    "quote": "import os",
    "verdict": "CONFIRMED",
@@ -201,7 +201,7 @@
   {
    "title": "Non-numeric id escapes dispatch",
    "claim": "Correctness: int(todo_id) in update_todo and delete_todo raises ValueError for a non-numeric id, and dispatch does not catch it because it catches only HttpError. The two new routes add two more paths to an existing problem.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "64, 78",
    "quote": "    todo = fetch_todo(conn, int(todo_id))",
    "verdict": "CONFIRMED",
@@ -211,13 +211,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 64,
      "remedySafe": true,
      "remedyNote": "Wrap int(todo_id) and raise NotFound on ValueError. NotFound is imported (line 5), and dispatch turns it into a 404 (http.py:48-49). int() runs before any write, so nothing is half-done."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 78,
      "remedySafe": true,
      "remedyNote": "The same wrap works. int() is evaluated while building the DELETE's parameter tuple, before execute, so raising NotFound there leaves no partial write and dispatch converts it to a 404."
@@ -239,7 +239,7 @@
   {
    "title": "Bodyless 204 response, serializer unseen",
    "claim": "Correctness: `Response(204, None)` in delete_todo is the only bodyless response in the app. Whether the serializer handles a None body is unverified.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": 82,
    "quote": "    return Response(204, None)",
    "verdict": "UNVERIFIABLE",
@@ -264,7 +264,7 @@
   {
    "title": "Cross-user rename (IDOR)",
    "claim": "Security: update_todo is missing its ownership check (IDOR). Any signed-in user can rename another user's todo by id, and the response discloses the victim's todo JSON.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "63-72",
    "quote": "    _require_user(request)\n[...]\n    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))\n    conn.commit()\n    return Response(200, _todo_json(fetch_todo(conn, todo[\"id\"])))",
    "verdict": "CONFIRMED",
@@ -289,7 +289,7 @@
   {
    "title": "Status codes diverge across todo handlers",
    "claim": "Security: there is an existence oracle, and the handlers disagree on status codes. For another user's existing todo, PUT returns 200 or 400 while a missing id returns 404. get and complete return 403 and delete returns 404 for the same case, so three rules diverge.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "61-82",
    "quote": "    if todo is None:\n        raise NotFound(\"no such todo\")",
    "verdict": "CONFIRMED",
@@ -299,25 +299,25 @@
    "remedyScope": "sites-differ",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "61-72",
      "remedySafe": true,
      "remedyNote": "The code is new, so adopting either rule here (owner-scoped 404 or the Forbidden check) is safe and breaks no test."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "75-82",
      "remedySafe": true,
      "remedyNote": "delete_todo already returns 404 for someone else's todo, so the 404 rule needs no change here."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "29-36",
      "remedySafe": false,
      "remedyNote": "Not safe. Moving get_todo to the 404 rule the finding prefers changes existing behaviour and breaks tests/test_handlers.py:26 (`pytest.raises(Forbidden)`)."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "48-58",
      "remedySafe": false,
      "remedyNote": "Not safe without an owner's decision. complete_todo's 403 predates this change, and changing it alters a published contract. No test covers its non-owner path, so nothing would catch the change."
@@ -339,7 +339,7 @@
   {
    "title": "ValueError from non-numeric id on new routes",
    "claim": "Security: int(todo_id) raises an uncaught ValueError on both new routes for a non-numeric id. dispatch catches only HttpError, so the error escapes as an unhandled exception.",
-   "file": "",
+   "file": "todoapp/http.py",
    "line": "46-49",
    "quote": "        try:\n            return handler(conn, request, *args)\n        except HttpError as err:\n            return Response(err.status, {\"error\": err.message})",
    "verdict": "CONFIRMED",
@@ -349,13 +349,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 64,
      "remedySafe": true,
      "remedyNote": "Converting ValueError to NotFound is safe. It happens before any read or write, and dispatch maps NotFound to 404."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 78,
      "remedySafe": true,
      "remedyNote": "The same conversion is safe here. int() is evaluated while building the parameter tuple, before execute and commit."
@@ -377,7 +377,7 @@
   {
    "title": "Unused import and unannounced delete handler",
    "claim": "Security: `os` is unused, and the delete_todo handler appears in neither the commit message nor the description. delete_todo is correctly owner-scoped, so it has no vulnerability.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": 2,
    "quote": "import os",
    "verdict": "CONFIRMED",
@@ -387,13 +387,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 2,
      "remedySafe": true,
      "remedyNote": "Deleting the import is safe. A search for `\\bos\\b` in todoapp/ matched only this line."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "75-82",
      "remedySafe": true,
      "remedyNote": "No code change is needed. Line 78 binds owner_id in the DELETE. The remedy is to name the handler in the commit message or description."
@@ -415,7 +415,7 @@
   {
    "title": "Blank-title test cannot fail",
    "claim": "Security: test_update_needs_a_title has no pytest.raises, so it passes if nothing is raised. No non-owner test exists, so the regression in finding 1 is unguarded.",
-   "file": "",
+   "file": "tests/test_update.py",
    "line": "19-22",
    "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
    "verdict": "CONFIRMED",
@@ -440,7 +440,7 @@
   {
    "title": "Rename can shift another user's points",
    "claim": "Security: points go stale after a rename. Combined with the missing owner check, an attacker can change another user's points outcome by renaming that user's todo before completion, and after completion points stay stale relative to the title.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": 70,
    "quote": "    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
    "verdict": "CONFIRMED",
@@ -450,13 +450,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "63-70",
      "remedySafe": true,
      "remedyNote": "Finding 1's owner check, placed before line 70, removes the cross-user part. A non-owner never reaches the UPDATE, so they cannot change the title that complete_todo:50-57 later passes to award."
     },
     {
-     "file": "",
+     "file": "todoapp/points.py",
      "line": "13-17",
      "remedySafe": true,
      "remedyNote": "No change is needed. award computes from the title it is given. Whether owner-driven staleness after completion is acceptable is the points business decision recorded under the Correctness finding."
@@ -478,7 +478,7 @@
   {
    "title": "Blank-title test passes on neutered code",
    "claim": "Falsifiability: test_update_needs_a_title accepts a handler that does not reject a blank title. The assertion sits only in the except block, with no else/fail and no pytest.raises.",
-   "file": "",
+   "file": "tests/test_update.py",
    "line": "14-22",
    "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
    "verdict": "CONFIRMED",
@@ -503,7 +503,7 @@
   {
    "title": "One-row fixture hides scoping bugs",
    "claim": "Falsifiability: test_owner_can_rename_a_todo uses one user and one todo. It cannot detect an UPDATE that drops `WHERE id = ?`, a missing ownership check, or the NotFound path.",
-   "file": "",
+   "file": "tests/test_update.py",
    "line": "6-11",
    "quote": "def test_owner_can_rename_a_todo():\n    conn = connect()\n    uid = add_user(conn, \"ana\", \"tok-ana\")\n    todo_id = add_todo(conn, uid, \"old name\")\n    req = Request(user={\"id\": uid, \"name\": \"ana\"}, body={\"title\": \"new name\"})\n    assert handlers.update_todo(conn, req, str(todo_id)).body[\"title\"] == \"new name\"",
    "verdict": "CONFIRMED",
@@ -528,7 +528,7 @@
   {
    "title": "Delete handler and new routes untested",
    "claim": "Falsifiability: delete_todo and the two new ROUTES entries have no test at all. The worker called this a coverage gap rather than an unfalsifiable test.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "75-82",
    "quote": "def delete_todo(conn, request, todo_id):",
    "verdict": "CONFIRMED",
@@ -538,13 +538,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "75-82",
      "remedySafe": true,
      "remedyNote": "Adding owner-delete (204) and non-owner-delete (NotFound) tests is safe. The handler behaves that way per lines 78-81."
     },
     {
-     "file": "",
+     "file": "todoapp/app.py",
      "line": "9-10",
      "remedySafe": true,
      "remedyNote": "A dispatch(ROUTES, ...) test for PUT and DELETE /todos/<id> is safe. match() handles the `<id>` pattern (http.py:53-64), and no other route shares those method and path pairs."
@@ -566,7 +566,7 @@
   {
    "title": "Unused os import",
    "claim": "Standards: `import os` is dead code (Speculative Generality / unused import, F401). Nothing in the added code references it.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": 2,
    "quote": "import os",
    "verdict": "CONFIRMED",
@@ -591,7 +591,7 @@
   {
    "title": "Update and delete enforce ownership differently",
    "claim": "Standards: update_todo and delete_todo enforce ownership differently. delete_todo scopes the SQL by owner_id, while update_todo updates by id alone, never compares owner_id, and discards the _require_user result. Both repeat the fetch-or-NotFound shape with different mechanisms.",
-   "file": "",
+   "file": "todoapp/handlers.py",
    "line": "61-72, 75-82",
    "quote": "    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
    "verdict": "CONFIRMED",
@@ -601,13 +601,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "61-72",
      "remedySafe": true,
      "remedyNote": "Adopting the get_todo pattern (bind the user, compare owner_id, raise Forbidden) or delete's owner-scoped SQL is safe here. The code is new, and only owner-path tests exist."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "75-82",
      "remedySafe": true,
      "remedyNote": "No change is needed for consistency with an owner-scoped update. delete_todo already binds owner_id at line 78."
@@ -629,7 +629,7 @@
   {
    "title": "Blank-title test lacks pytest.raises",
    "claim": "Standards: test_update_needs_a_title uses try/except Exception with no else branch and no pytest.raises, so it passes with no assertion if update_todo raises nothing.",
-   "file": "",
+   "file": "tests/test_update.py",
    "line": "14-22",
    "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
    "verdict": "CONFIRMED",
@@ -654,7 +654,7 @@
   {
    "title": "Delete ships under a rename commit",
    "claim": "Standards: delete_todo is a separate concern from renaming (Divergent Change), yet it ships under the commit \"add: rename a todo\" and has no test.",
-   "file": "",
+   "file": "todoapp/app.py",
    "line": 10,
    "quote": "    (\"DELETE\", \"/todos/<id>\"): handlers.delete_todo,",
    "verdict": "CONFIRMED",
@@ -664,13 +664,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/app.py",
      "line": 10,
      "remedySafe": true,
      "remedyNote": "Option A needs no code change, and option B removes this line together with the handler. Both are safe, because no test or other module references the route."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": "75-82",
      "remedySafe": true,
      "remedyNote": "Under option A the handler stays, since it is owner-scoped at line 78. Under option B it moves out. A search for `delete_todo` found references only in app.py:10, so moving it breaks nothing."

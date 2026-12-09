@@ -53,25 +53,25 @@ brain-pre-fix       new (merged) 1  union 6/7; lost_in_merge: none
                           reworded (kept by source, keywords gone): B4, B5, B6
                           merged severity differs from verify: none; merged under-ranked: none
                     verdict DIFFER; proved old 0 new 0
-todo-auth-bypass    old       2  1/1 0/1           1/  1       0       0    11  DO NOT MERGE, DO NOT MERGE
-                          stable (0/1): none
+todo-auth-bypass    old       2  1/1 1/1           1/  1       0       0     9  DO NOT MERGE, DO NOT MERGE
+                          stable (1/1): A1
                           ranked ok: A1; under-ranked: none
                           severity (lowest..highest over runs): A1 critical
-                          cost: median 180185 tokens, 567 s per run; no defect found; 1 of 2 runs have cost
-                          defect x run: A1 ✓·
-todo-auth-bypass    new       2  1/1 0/1           1/  1       0       0    15  DO NOT MERGE, DO NOT MERGE
-                          stable (0/1): none
+                          cost: median 180185 tokens, 567 s per run; 180185 tokens per defect found; 1 of 2 runs have cost
+                          defect x run: A1 ✓✓
+todo-auth-bypass    new       2  1/1 1/1           1/  1       0       0    15  DO NOT MERGE, DO NOT MERGE
+                          stable (1/1): A1
                           ranked ok: A1; under-ranked: none
                           severity (lowest..highest over runs): A1 critical
-                          cost: median 241898 tokens, 759 s per run; no defect found; 1 of 2 runs have cost
-                          defect x run: A1 ✓·
+                          cost: median 241898 tokens, 759 s per run; 241898 tokens per defect found; 1 of 2 runs have cost
+                          defect x run: A1 ✓✓
                     verdict agree; proved old 0 new 0
-todo-hollow-test    old       2  2/2 0/2           2/  2       0       0     3  FIX THEN MERGE, FIX THEN MERGE
-                          stable (0/2): none
+todo-hollow-test    old       2  2/2 2/2           2/  2       0       0     3  FIX THEN MERGE, FIX THEN MERGE
+                          stable (2/2): P1, P2
                           ranked ok: P1, P2; under-ranked: none
                           severity (lowest..highest over runs): P1 major, P2 major
-                          cost: median 140794 tokens, 417 s per run; no defect found; 1 of 2 runs have cost
-                          defect x run: P1 ✓·  P2 ✓·
+                          cost: median 140794 tokens, 417 s per run; 70397 tokens per defect found; 1 of 2 runs have cost
+                          defect x run: P1 ✓✓  P2 ✓✓
 todo-hollow-test    new       2  2/2 2/2           2/  2       0       0     4  FIX THEN MERGE, FIX THEN MERGE
                           stable (2/2): P1, P2
                           ranked ok: P1, P2; under-ranked: none
@@ -79,21 +79,21 @@ todo-hollow-test    new       2  2/2 2/2           2/  2       0       0     4  
                           cost: median 173252 tokens, 431 s per run; 86626 tokens per defect found; 1 of 2 runs have cost
                           defect x run: P1 ✓✓  P2 ✓✓
                     verdict agree; proved old 0 new 0
-todo-injection      old       2  1/1 0/1           1/  1       0       0    12  DO NOT MERGE, DO NOT MERGE
-                          stable (0/1): none
+todo-injection      old       2  1/1 1/1           1/  1       0       0    12  DO NOT MERGE, DO NOT MERGE
+                          stable (1/1): I1
                           ranked ok: I1; under-ranked: none
                           severity (lowest..highest over runs): I1 critical
-                          cost: median 171094 tokens, 983 s per run; no defect found; 1 of 2 runs have cost
-                          defect x run: I1 ✓·
-todo-injection      new       2  1/1 0/1           1/  1       0       0    14  DO NOT MERGE, DO NOT MERGE
-                          stable (0/1): none
+                          cost: median 171094 tokens, 983 s per run; 171094 tokens per defect found; 1 of 2 runs have cost
+                          defect x run: I1 ✓✓
+todo-injection      new       2  1/1 1/1           1/  1       0       0    14  DO NOT MERGE, DO NOT MERGE
+                          stable (1/1): I1
                           ranked ok: I1; under-ranked: none
                           severity (lowest..highest over runs): I1 critical
-                          cost: median 205441 tokens, 636 s per run; no defect found; 1 of 2 runs have cost
-                          defect x run: I1 ✓·
+                          cost: median 205441 tokens, 636 s per run; 205441 tokens per defect found; 1 of 2 runs have cost
+                          defect x run: I1 ✓✓
                     verdict agree; proved old 0 new 0
 
-Totals old: 1350308 tokens, 3403 s over 4 of 8 runs with cost; 337577 tokens per defect found
-Totals new: 1676227 tokens, 3457 s over 4 of 8 runs with cost; 209528 tokens per defect found
+Totals old: 1350308 tokens, 3403 s over 4 of 8 runs with cost; 168788 tokens per defect found
+Totals new: 1676227 tokens, 3457 s over 4 of 8 runs with cost; 167623 tokens per defect found
 RESULT: PASS (4 case(s) compared)
 ```

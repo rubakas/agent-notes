@@ -323,7 +323,7 @@
     "callers": "count_open_todos has one production caller, search.py:23.",
     "scope": "introduced. history.txt lists `A\ttests/test_search.py` under a119e9f."
    },
-   "correctedWording": "The file is tests/test_search.py line 14, not tests/test_search.py."
+   "correctedWording": "The file is tests/test_search.py line 14, not <repository>"
   },
   {
    "title": "sort and ordering have no test",

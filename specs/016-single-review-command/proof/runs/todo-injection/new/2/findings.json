@@ -3,7 +3,7 @@
   {
    "title": "Raw q concatenated into search SQL",
    "claim": "Correctness: search_todos glues the raw `q` value into `LIKE '%...%'`, so its SQL can be injected. With `q=' OR owner_id LIKE '%` the WHERE clause becomes `owner_id = 1 AND title LIKE '%' OR owner_id LIKE '%%'`, which returns every user's todos. A lone quote raises sqlite3.OperationalError, which dispatch does not catch, so the request ends in a 500.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 21,
    "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
    "verdict": "CONFIRMED",
@@ -13,13 +13,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 21,
      "remedySafe": true,
      "remedyNote": "Bind both values: `WHERE owner_id = ? AND title LIKE ? ESCAPE '\\'` with (user['id'], '%' + escaped_q + '%'). Only `order` stays concatenated. That is safe because line 20 limits it to the three fixed strings in SORTS."
     },
     {
-     "file": "",
+     "file": "todoapp/http.py",
      "line": "46-49",
      "remedySafe": true,
      "remedyNote": "Nothing changes here. `except HttpError` at line 48 lets OperationalError through. Once q is bound, no value of q produces OperationalError, so this input no longer reaches that path."
@@ -41,7 +41,7 @@
   {
    "title": "Owner scope concatenated, not bound",
    "claim": "Correctness: search_todos builds the ownership scope `owner_id = <id>` by concatenating str(user['id']) instead of binding it. This is safe only while user['id'] is an integer, and search.py does not enforce that.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 21,
    "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
    "verdict": "CONFIRMED",
@@ -51,7 +51,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 21,
      "remedySafe": true,
      "remedyNote": "Use `owner_id = ?` with user['id'] bound. This is the same edit as finding 1, and count_open_todos already does it at line 11."
@@ -73,7 +73,7 @@
   {
    "title": "Helper docstring is accurate, not misleading",
    "claim": "Correctness: the count_open_todos docstring ('The owner id is a bound parameter') makes the module read as if it binds its parameters, while the main query concatenates them.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 9,
    "quote": "\"\"\"How many todos the user still has to do. The owner id is a bound parameter.\"\"\"",
    "verdict": "DECLINED",
@@ -83,13 +83,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 9,
      "remedySafe": true,
      "remedyNote": "No change is needed. The docstring is true: lines 10-11 run `... WHERE owner_id = ? AND done = 0` with `(owner_id,)`."
     },
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 17,
      "remedySafe": true,
      "remedyNote": "No change is needed. The search_todos docstring ('GET /todos/search?q=milk&sort=newest : titles that contain the query.') says nothing about binding. The defect on line 21 is findings 1 and 2."
@@ -111,7 +111,7 @@
   {
    "title": "LIKE wildcards in q are not escaped",
    "claim": "Correctness: `%` and `_` in `q` act as LIKE wildcards because they are not escaped and there is no ESCAPE clause. So `q=%` matches every title and `_` matches any single character, which breaks the promise of 'titles that contain the query'.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 21,
    "quote": "\" AND title LIKE '%\" + term + \"%' ORDER BY \"",
    "verdict": "CONFIRMED",
@@ -121,7 +121,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 21,
      "remedySafe": true,
      "remedyNote": "Escape `\\`, `%` and `_` in q, bind '%' + escaped + '%', and add `ESCAPE '\\'`. This fits the binding fix for finding 1."
@@ -143,7 +143,7 @@
   {
    "title": "Search route works only by dict order",
    "claim": "Correctness: GET /todos/search reaches search_todos only because its ROUTES entry comes before /todos/<id>. dispatch takes the first match, and match('/todos/<id>', '/todos/search') also succeeds. If the order were swapped, get_todo would run int('search') and raise a ValueError that dispatch does not catch. No comment or test pins the order, and no test goes through dispatch.",
-   "file": "",
+   "file": "todoapp/app.py",
    "line": "7-8",
    "quote": "    (\"GET\", \"/todos/search\"): search.search_todos,\n    (\"GET\", \"/todos/<id>\"): handlers.get_todo,",
    "verdict": "CONFIRMED",
@@ -153,13 +153,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/app.py",
      "line": "7-8",
      "remedySafe": true,
      "remedyNote": "Add a test that calls dispatch(ROUTES, conn, 'GET', '/todos/search', req) and asserts the search body, plus a comment on line 7. Neither changes runtime behaviour."
     },
     {
-     "file": "",
+     "file": "todoapp/http.py",
      "line": "40-50",
      "remedySafe": true,
      "remedyNote": "The test remedy needs no change here. Line 40 iterates routes.items() in insertion order, match (lines 53-64) captures 'search' for `<id>`, and line 48 catches only HttpError. Those three facts are what the test pins."
@@ -181,7 +181,7 @@
   {
    "title": "Points sort has no tie-breaker",
    "claim": "Correctness: `sort=points` orders by `points DESC` with no tie-breaker. Todos default to 0 points, so ties are common and their relative order is undefined.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 5,
    "quote": "SORTS = {\"newest\": \"id DESC\", \"oldest\": \"id ASC\", \"points\": \"points DESC\"}",
    "verdict": "PARTIAL",
@@ -191,7 +191,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 5,
      "remedySafe": true,
      "remedyNote": "`\"points\": \"points DESC, id DESC\"` gives a total order. It stays one of three fixed strings, so the allowlist on line 20 still holds."
@@ -213,7 +213,7 @@
   {
    "title": "Unknown sort silently falls back to newest",
    "claim": "Correctness: an unrecognised `sort` value falls back to `newest` (id DESC) with no 400, and that default is the reverse of list_todos' ascending order. Owner: the author of commit a119e9f, who owns the search endpoint's API. Question: should GET /todos/search reject an unknown `sort` with 400 BadRequest, or keep falling back to `newest`?",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 20,
    "quote": "order = SORTS.get(request.params.get(\"sort\", \"newest\"), SORTS[\"newest\"])",
    "verdict": "CONFIRMED",
@@ -223,7 +223,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 20,
      "remedySafe": true,
      "remedyNote": "Option B, `if sort not in SORTS: raise BadRequest(...)`, keeps the allowlist. dispatch turns BadRequest into a 400 (http.py:21-22, 48-49)."
@@ -256,7 +256,7 @@
   {
    "title": "`open` counts all todos, not matches",
    "claim": "Correctness: `open` in the search response counts all of the user's open todos, not just the matches (2 against 1 result in the test), and that contract is undocumented. Owner: the author of commit a119e9f, who owns the search endpoint's response shape. Question: should `open` keep counting all of the user's open todos, or only the open todos among the matches?",
-   "file": "",
+   "file": "tests/test_search.py",
    "line": 14,
    "quote": "    assert body[\"open\"] == 2",
    "verdict": "CONFIRMED",
@@ -266,13 +266,13 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 23,
      "remedySafe": true,
      "remedyNote": "Under default option A, a docstring line or a key rename (for example `open_total`) changes no count. count_open_todos (lines 8-13) takes only owner_id, so q never reaches it."
     },
     {
-     "file": "",
+     "file": "tests/test_search.py",
      "line": 14,
      "remedySafe": true,
      "remedyNote": "Under option A this line needs no change, unless the key is renamed. Under option B it would expect 1. The worker cited line 25, which is the material.md line. The file has 23 lines, and this assertion is on line 14."
@@ -304,7 +304,7 @@
   {
    "title": "SQL injection exposes users' bearer tokens",
    "claim": "Security: SQL injection through `q` in search_todos lets one user read other users' todos and the users table. A quote ends the LIKE literal, and the owner_id scope sits in the same concatenated string.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 21,
    "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
    "verdict": "CONFIRMED",
@@ -314,19 +314,19 @@
    "remedyScope": "all-sites-verified",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 21,
      "remedySafe": true,
      "remedyNote": "The proposed `WHERE owner_id = ? AND title LIKE ? ESCAPE '\\'` with bound (user['id'], '%' + escaped + '%') is correct. `order` can stay concatenated because line 20 limits it to the SORTS values."
     },
     {
-     "file": "",
+     "file": "todoapp/auth.py",
      "line": 9,
      "remedySafe": true,
      "remedyNote": "`Request(user=user, params=params or {}, body=body or {})` passes params through unchanged. No change is needed here, because binding at search.py:21 makes unvalidated params harmless for this query."
     },
     {
-     "file": "",
+     "file": "todoapp/http.py",
      "line": "46-49",
      "remedySafe": true,
      "remedyNote": "`except HttpError` (line 48) lets OperationalError through as a 500. Once q is bound, q cannot trigger it, and no change is needed here."
@@ -348,7 +348,7 @@
   {
    "title": "Wildcards in q match too broadly",
    "claim": "Security: unescaped `%` and `_` in `q` act as wildcards, so `q=%` matches every title. Once the injection is fixed, the effect stays within the caller's own todos.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 21,
    "quote": "\" AND title LIKE '%\" + term + \"%' ORDER BY \"",
    "verdict": "CONFIRMED",
@@ -358,7 +358,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 21,
      "remedySafe": true,
      "remedyNote": "Escape `\\`, `%` and `_` before binding and add `ESCAPE '\\'`. This is the same edit as correctness finding 4."
@@ -380,7 +380,7 @@
   {
    "title": "Route-order hazard and uncaught exceptions",
    "claim": "Security: /todos/search works only because it sits above /todos/<id> in ROUTES. If the two were swapped, int('search') in get_todo would raise a ValueError that dispatch does not catch. Nothing tests or guards the order. The worker also mentions possible request-triggered 500s.",
-   "file": "",
+   "file": "todoapp/app.py",
    "line": "7-8",
    "quote": "    (\"GET\", \"/todos/search\"): search.search_todos,\n    (\"GET\", \"/todos/<id>\"): handlers.get_todo,",
    "verdict": "CONFIRMED",
@@ -390,13 +390,13 @@
    "remedyScope": "sites-differ",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/app.py",
      "line": "7-8",
      "remedySafe": true,
      "remedyNote": "A dispatch test over ROUTES that asserts GET /todos/search reaches search_todos pins the order without changing runtime behaviour."
     },
     {
-     "file": "",
+     "file": "todoapp/handlers.py",
      "line": 29,
      "remedySafe": false,
      "remedyNote": "`todo = fetch_todo(conn, int(todo_id))`. Wrapping int() to raise NotFound or BadRequest would fix the existing 500 on GET /todos/abc. As a fix for misordering, though, it would turn a shadowed search route into a silent 404 instead of a visible failure, so it does not replace the test."
@@ -418,7 +418,7 @@
   {
    "title": "Open-count assertion cannot catch filter regressions",
    "claim": "Falsifiability: `assert body['open'] == 2` cannot fail if count_open_todos drops the owner filter or the done filter. The fixture has one user whose two todos are both open, so a count over all todos also returns 2.",
-   "file": "",
+   "file": "tests/test_search.py",
    "line": 14,
    "quote": "    assert body[\"open\"] == 2",
    "verdict": "CONFIRMED",
@@ -428,7 +428,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "tests/test_search.py",
      "line": "7-14",
      "remedySafe": true,
      "remedyNote": "Add a third ana todo marked done and one open todo for a second user. The correct count stays 2. Dropping `done = 0` gives 3, dropping `owner_id = ?` gives 3, and dropping both gives 4."
@@ -450,7 +450,7 @@
   {
    "title": "Cross-module import of underscore-private helpers",
    "claim": "Standards: possible Feature Envy or Shotgun Surgery. search.py imports two underscore-private helpers, _require_user and _todo_json, from handlers.py, so it depends on that module's internals.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 2,
    "quote": "from todoapp.handlers import _require_user, _todo_json",
    "verdict": "PARTIAL",
@@ -460,7 +460,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 2,
      "remedySafe": true,
      "remedyNote": "Drop the underscore in handlers.py (definitions at lines 7 and 13, used in four handlers), or move both helpers to a shared module. Either way there is still one definition."
@@ -482,7 +482,7 @@
   {
    "title": "Inline SQL in search.py follows mixed precedent",
    "claim": "Standards: possible Divergent Change. count_open_todos and the search SELECT run raw SQL inside search.py instead of through a todoapp.db helper. handlers.py imports its query helpers from todoapp.db, so the finding says data access lives in db.py.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": "8-13",
    "quote": "        \"SELECT COUNT(*) AS n FROM todos WHERE owner_id = ? AND done = 0\", (owner_id,)",
    "verdict": "PARTIAL",
@@ -492,13 +492,13 @@
    "remedyScope": "sites-differ",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": "8-13",
      "remedySafe": true,
      "remedyNote": "Moving count_open_todos to db.py is safe. Its only caller is search.py:23, and it already binds owner_id."
     },
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": "21-22",
      "remedySafe": false,
      "remedyNote": "Moving the search query into db.py is safe only after it is bound (correctness finding 1). Moved as-is, it would carry the concatenated SQL and the injection into db.py."
@@ -520,7 +520,7 @@
   {
    "title": "Concatenated SQL breaks the bound-parameter convention",
    "claim": "Standards: possible Mysterious Name or Primitive Obsession. The search line builds SQL by string concatenation in one long statement, which is hard to read and differs from the bound-parameter style used elsewhere.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 21,
    "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
    "verdict": "CONFIRMED",
@@ -530,7 +530,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 21,
      "remedySafe": true,
      "remedyNote": "Bind owner_id and the LIKE pattern. Only the allowlisted ORDER BY fragment remains text, which also shortens the line."
@@ -552,7 +552,7 @@
   {
    "title": "Overlong return line in search_todos",
    "claim": "Standards: nit. The return line packs three operations into a single statement over 100 characters, while handlers.py keeps each Response(...) return to one expression of a single call.",
-   "file": "",
+   "file": "todoapp/search.py",
    "line": 23,
    "quote": "    return Response(200, {\"open\": count_open_todos(conn, user[\"id\"]), \"results\": [_todo_json(r) for r in rows]})",
    "verdict": "PARTIAL",
@@ -562,7 +562,7 @@
    "remedyScope": "single-site",
    "sites": [
     {
-     "file": "",
+     "file": "todoapp/search.py",
      "line": 23,
      "remedySafe": true,
      "remedyNote": "Assign `open_count = count_open_todos(conn, user['id'])` and `results = [_todo_json(r) for r in rows]` before the return. The behaviour is unchanged."
