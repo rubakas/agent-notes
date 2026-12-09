@@ -1,0 +1,703 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "Rename skips the owner check",
+   "claim": "Correctness: update_todo has no ownership check, so any signed-in user can rename any other user's todo by id (cross-user write, authorization bypass).",
+   "file": "",
+   "line": "61-72",
+   "quote": "    _require_user(request)\n[...]\n    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. The route is registered at app.py:9. Any users row that auth.request_from resolves from a Bearer token passes _require_user. The write then overwrites another user's title and returns that user's done and points in the 200 body. This is a cross-tenant data write with no guard anywhere in the chain.",
+   "probes": {
+    "guard": "None found. _require_user (handlers.py:9-12) only checks `request.user is None`. fetch_todo (db.py:52-53) is `SELECT * FROM todos WHERE id = ?`. dispatch (http.py:38-50) only matches the route and converts HttpError. The schema (db.py:10-17) has no row-level rule. Owner comparisons exist only in get_todo:34-35, complete_todo:53-54 and the delete_todo WHERE clause at line 78.",
+    "reachability": "PUT /todos/<id> is registered at app.py:9. match() (http.py:53-64) passes any path segment through as todo_id. request.user is whatever users row auth.request_from (auth.py:6-9) resolves from the token. The only clamps are a non-None user and int() on the id.",
+    "remedy": "Change line 63 to `user = _require_user(request)` and add `if todo[\"owner_id\"] != user[\"id\"]: raise Forbidden(\"not your todo\")` after the NotFound check, as get_todo does at lines 30-35. Forbidden is already imported (line 5), and user rows support [\"id\"]. Adding `AND owner_id = ?` to the UPDATE, as delete_todo does, also works. Either one excludes this case.",
+    "callers": "update_todo is referenced by ROUTES (app.py:9) and by tests/test_update.py. I searched for `ROUTES|dispatch\\(|request_from` and found only the definitions: no server in the workspace calls dispatch(ROUTES, ...). Whether a production entry point consumes ROUTES is therefore unverified. That is an empty search, so it does not lower the verdict.",
+    "scope": "Introduced. diff.patch lines 57-68 are all `+` lines in hunk `@@ -54,3 +56,27 @@`. history.txt lists \"db2d303 add: rename a todo\" as the only commit after eval-base. handlers.py itself predates the change (\"ca9b2af base: the todo app / A todoapp/handlers.py\")."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Existence oracle predates and outlives fix",
+   "claim": "Correctness: because the owner check is missing, update_todo's status code leaks whether a todo exists: 200 or 400 for another user's existing id, 404 for a missing id. The worker says this goes away once finding 1 is fixed.",
+   "file": "",
+   "line": "64-69",
+   "quote": "    if todo is None:\n        raise NotFound(\"no such todo\")",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. PUT reveals nothing that GET /todos/<id> does not already reveal: get_todo returns 404 for a missing id and 403 for someone else's (handlers.py:32-35). So the extra disclosure is small. It is still not a pure duplicate of finding 1, because the fix proposed there keeps the oracle.",
+   "probes": {
+    "guard": "No guard hides existence. The oracle already exists without this change: get_todo (lines 32-35) and complete_todo (lines 51-54) raise NotFound for a missing id and Forbidden for a todo owned by someone else.",
+    "reachability": "PUT /todos/<id> (app.py:9) with any valid token and any numeric id.",
+    "remedy": "The fix finding 1 proposes (the get_todo-style owner check placed before title validation) gives 404 for a missing id and 403 for someone else's, so the oracle survives it. Only an owner-scoped lookup that returns 404 closes it, as delete_todo does at lines 78-81.",
+    "callers": "update_todo is referenced by ROUTES at app.py:9. No in-workspace caller of dispatch was found (search `dispatch\\(` returned only the definition), so this is unverified and does not lower the verdict.",
+    "scope": "Introduced for update_todo (diff.patch `+` lines 59-65). The same 403/404 oracle in get_todo and complete_todo predates the change and came in with ca9b2af \"base: the todo app\"."
+   },
+   "correctedWording": "update_todo answers 404 for a missing id and 200 or 400 for another user's existing id, so PUT reveals whether an id exists. The missing owner check does not create this oracle, and fixing finding 1 with the get_todo pattern does not remove it. get_todo (handlers.py:32-35) and complete_todo (51-54) already answer 404 versus 403, so GET /todos/<id> leaked existence before this change. Only an owner-scoped 404, as in delete_todo (lines 78-81), closes it."
+  },
+  {
+   "title": "Blank-title test passes when nothing raises",
+   "claim": "Correctness: test_update_needs_a_title cannot fail, because it has no pytest.raises and no else branch. No test calls update_todo or delete_todo as a non-owner, and delete_todo has no test at all.",
+   "file": "",
+   "line": "14-22",
+   "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": "19-22",
+     "remedySafe": true,
+     "remedyNote": "Replace the try/except with `with pytest.raises(BadRequest):`. The handler raises BadRequest at handlers.py:69 for the owner, so the test still passes after finding 1's owner check is added, and it now fails if lines 68-69 are removed."
+    },
+    {
+     "file": "",
+     "line": "new test after line 22",
+     "remedySafe": true,
+     "remedyNote": "Add a non-owner rename test that follows tests/test_handlers.py:21-27 (second user `ben`, `pytest.raises(Forbidden)`). It fails against the current handler, which is the intended signal, and passes once finding 1 is fixed."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. This test is the only cover for blank-title validation on rename, and the missing non-owner test is what let the blocking bypass through. The validation code itself is correct today (handlers.py:68-69), so no user sees a wrong result now, which keeps it below blocking.",
+   "probes": {
+    "guard": "I applied the neutering edit on paper. If handlers.py lines 68-69 are deleted, the title \"\" is written: the schema's NOT NULL accepts an empty string, the handler returns 200, the except body never runs, and the test passes. A search for `update_todo` in tests found only test_update.py:11 and :20, so no other test covers blank titles. A search for `delete_todo` in tests found nothing. The only non-owner test is test_handlers.py:21-27, for get_todo.",
+    "reachability": "Run by pytest, which collects tests/test_update.py.",
+    "remedy": "`pytest.raises(BadRequest)` (BadRequest is defined at http.py:21-22) makes the test fail when nothing is raised, and it excludes the passes-on-no-raise case.",
+    "callers": "update_todo has a production reference in ROUTES (app.py:9). The test exercises it directly.",
+    "scope": "Introduced. history.txt lists \"db2d303 add: rename a todo / A tests/test_update.py\", and diff.patch shows the file as `new file mode 100644`."
+   },
+   "correctedWording": "The cited lines 25-33 are material.md line numbers. In tests/test_update.py the test is at lines 14-22, and the try/except is at lines 19-22."
+  },
+  {
+   "title": "403 versus 404 for someone else's todo",
+   "claim": "Correctness: delete_todo uses a different ownership contract from the other handlers. Another user's todo gets 404 from delete, 403 from get and complete, and 200 from update. delete_todo was added without being mentioned in the commit or the description.",
+   "file": "",
+   "line": "75-82",
+   "quote": "    cur = conn.execute(\"DELETE FROM todos WHERE id = ? AND owner_id = ?\", (int(todo_id), user[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "business-decision",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. delete_todo is correctly owner-scoped (line 78), so the only effect is an inconsistent API contract. Which status code to use for someone else's todo is a product choice, not a fault.",
+   "probes": {
+    "guard": "No shared helper sets the not-yours status. Each handler decides it inline: get_todo:34-35 and complete_todo:53-54 raise Forbidden (403), delete_todo:80-81 raises NotFound (404), and update_todo has no check.",
+    "reachability": "DELETE /todos/<id> is registered at app.py:10. Any valid token can call it.",
+    "remedy": "Either 404 or 403 could become the single rule. Changing get_todo to 404 would break tests/test_handlers.py:26 (`pytest.raises(Forbidden)`), so the choice has a cost.",
+    "callers": "delete_todo is referenced only by ROUTES at app.py:10. No test calls it (search `delete_todo` in tests returned nothing). No dispatch caller exists in the workspace, which is unverified.",
+    "scope": "Introduced. diff.patch `+` lines 71-78 add delete_todo. commits.txt holds only \"db2d303 add: rename a todo\", whose subject does not mention deletion."
+   },
+   "correctedWording": "",
+   "decision": {
+    "context": "get_todo and complete_todo answer 403 for another user's todo, while the new delete_todo answers 404 because its DELETE is scoped to owner_id. The change author of db2d303 has to decide: should another user's todo get 403 or 404 across get, complete, update and delete?",
+    "options": [
+     "A: 404 everywhere via owner-scoped lookups, and update test_get_refuses_someone_elses_todo",
+     "B: 403 everywhere; delete_todo fetches first and raises Forbidden",
+     "C: keep the split and document it"
+    ],
+    "default": "A",
+    "defaultReason": "404 also hides whether an id exists, and delete_todo already works this way.",
+    "blocks": "nothing"
+   }
+  },
+  {
+   "title": "Points do not follow a rename",
+   "claim": "Correctness: renaming a todo does not update todos.points. After completion, the stored points no longer match the over-60-characters rule. Before completion, a rename changes what complete_todo awards.",
+   "file": "",
+   "line": 70,
+   "quote": "    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": 70,
+     "remedySafe": true,
+     "remedyNote": "If option A is chosen, call award(conn, fetch_todo(conn, todo[\"id\"])) when todo[\"done\"] is set. award only reads [\"title\"] and [\"id\"] (points.py:14-15), and fetch_todo returns a sqlite3.Row with both columns."
+    },
+    {
+     "file": "",
+     "line": "13-17",
+     "remedySafe": true,
+     "remedyNote": "Under every option, award and base_points need no change. award already recomputes from whatever title it is given."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "business-decision",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. A todo completed with a short title and then renamed past 60 characters keeps 10 points instead of 8. That is a small scoring drift. Whether it is wrong depends on what points are meant to record, which is not readable from the code.",
+   "probes": {
+    "guard": "None. update_todo does not check todo[\"done\"], and it writes only title. award (points.py:13-17) runs only from complete_todo:57.",
+    "reachability": "PUT /todos/<id> (app.py:9) on a todo whose done is 1.",
+    "remedy": "Recompute points on rename, refuse to rename a done todo, or document that points are fixed at completion. Each option excludes the drift or makes it intended.",
+    "callers": "award is called in production code at handlers.py:57 (complete_todo). base_points is called by award and by tests/test_points.py.",
+    "scope": "Introduced. update_todo is added by db2d303 (diff.patch `+` lines 57-68). points.py is not in changed-files.txt, so it predates the change (ca9b2af)."
+   },
+   "correctedWording": "",
+   "decision": {
+    "context": "award fixes a todo's points from its title at completion (points.py:13-17), and update_todo lets a completed todo be renamed without touching points. The owner of the points rule has to decide: are points fixed when a todo is completed, or must they follow the current title?",
+    "options": [
+     "A: recompute points in update_todo when the todo is done",
+     "B: refuse to rename a done todo",
+     "C: keep points fixed at completion and document it"
+    ],
+    "default": "C",
+    "defaultReason": "points.py's docstring says points are \"awarded when a todo is completed\", which frames them as a one-time award.",
+    "blocks": "nothing"
+   }
+  },
+  {
+   "title": "Unused os import",
+   "claim": "Correctness: `import os` in handlers.py is unused.",
+   "file": "",
+   "line": 2,
+   "quote": "import os",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed minor. I lowered it to nit. An unused standard-library import has no runtime effect, because os is loaded by the interpreter anyway and nothing in handlers.py references it. It is lint-level hygiene, and the Standards reviewer ranked the same line nit.",
+   "probes": {
+    "guard": "No linter configuration exists to catch it. A Glob for *.toml, *.cfg, *.ini, .flake8, .ruff* and .pre-commit* in the repo returned nothing, so whether any tooling runs is unverified.",
+    "reachability": "The line runs on import of todoapp.handlers.",
+    "remedy": "Delete line 2 and the blank line 3. Nothing references `os`: a search for `\\bos\\b` in todoapp/ matched only handlers.py:2.",
+    "callers": "There are no callers. The symbol is never used.",
+    "scope": "Introduced. diff.patch hunk `@@ -1,4 +1,6 @@` adds `+import os`."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Non-numeric id escapes dispatch",
+   "claim": "Correctness: int(todo_id) in update_todo and delete_todo raises ValueError for a non-numeric id, and dispatch does not catch it because it catches only HttpError. The two new routes add two more paths to an existing problem.",
+   "file": "",
+   "line": "64, 78",
+   "quote": "    todo = fetch_todo(conn, int(todo_id))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": 64,
+     "remedySafe": true,
+     "remedyNote": "Wrap int(todo_id) and raise NotFound on ValueError. NotFound is imported (line 5), and dispatch turns it into a 404 (http.py:48-49). int() runs before any write, so nothing is half-done."
+    },
+    {
+     "file": "",
+     "line": 78,
+     "remedySafe": true,
+     "remedyNote": "The same wrap works. int() is evaluated while building the DELETE's parameter tuple, before execute, so raising NotFound there leaves no partial write and dispatch converts it to a 404."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. Only a malformed id triggers this, and no data changes, because int() runs before any SQL. No server in the workspace calls dispatch, so what the client finally sees (a 500 or a traceback) cannot be read here.",
+   "probes": {
+    "guard": "dispatch (http.py:46-49) is `try: return handler(...) except HttpError as err:`, so ValueError propagates out of it. match() (http.py:53-64) accepts any path segment. I read http.py, which the worker did not, and it confirms the claim.",
+    "reachability": "PUT or DELETE /todos/abc. match() yields args=['abc'], and the handler calls int('abc').",
+    "remedy": "Catch ValueError per handler, or catch it once in dispatch. Either excludes this case.",
+    "callers": "Both handlers are referenced by ROUTES (app.py:9-10). A search for `dispatch\\(` found only its definition, so no in-workspace server was found. That is unverified and does not lower the verdict.",
+    "scope": "Lines 64 and 78 are introduced (diff.patch `+` lines 60 and 74). The same pattern at handlers.py:31 and :50 predates the change (ca9b2af \"base: the todo app\")."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Bodyless 204 response, serializer unseen",
+   "claim": "Correctness: `Response(204, None)` in delete_todo is the only bodyless response in the app. Whether the serializer handles a None body is unverified.",
+   "file": "",
+   "line": 82,
+   "quote": "    return Response(204, None)",
+   "verdict": "UNVERIFIABLE",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. I left it at minor rather than raising it, because nothing I read shows a failure: the Response dataclass declares `body: object = None` as its default (http.py:35), and dispatch returns the Response unchanged. I did not lower it either, because the serializer that would settle the question is not in the workspace.",
+   "probes": {
+    "guard": "Response's body field defaults to None (http.py:32-35), so the model accepts a None body. The only in-workspace consumer, dispatch (http.py:47), passes the Response through without touching it.",
+    "reachability": "DELETE /todos/<id> for an owned todo (app.py:10).",
+    "remedy": "None is the correct body for an HTTP 204. If a serializer exists, it would need to skip the body for 204.",
+    "callers": "I searched for `serial|json\\.dumps` across *.py and found nothing. No serializer or server exists in the workspace, so that artefact is out of reach. This is unverified.",
+    "scope": "Introduced. diff.patch `+` line 78 `+    return Response(204, None)`."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Cross-user rename (IDOR)",
+   "claim": "Security: update_todo is missing its ownership check (IDOR). Any signed-in user can rename another user's todo by id, and the response discloses the victim's todo JSON.",
+   "file": "",
+   "line": "63-72",
+   "quote": "    _require_user(request)\n[...]\n    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))\n    conn.commit()\n    return Response(200, _todo_json(fetch_todo(conn, todo[\"id\"])))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. Any token holder can overwrite another user's title through a registered route (app.py:9). The 200 response then returns that user's done flag and points (_todo_json, handlers.py:15-21).",
+   "probes": {
+    "guard": "None. fetch_todo is `SELECT * FROM todos WHERE id = ?` (db.py:52-53, which the worker cited correctly). _require_user checks authentication only (handlers.py:9-12). get_todo:34 and complete_todo:53 hold the owner comparison that update_todo lacks.",
+    "reachability": "PUT /todos/<A's id> with B's Bearer token. auth.request_from resolves B's row, _require_user passes, and the UPDATE at line 70 overwrites A's title.",
+    "remedy": "Bind the user and add the get_todo-style Forbidden check, or add `AND owner_id = ?` to the UPDATE. Both close the path.",
+    "callers": "update_todo is referenced by ROUTES (app.py:9). No in-workspace caller of dispatch was found (search `dispatch\\(`), which is unverified and does not lower the verdict.",
+    "scope": "Introduced. diff.patch `+` lines 57-68 in db2d303 (\"add: rename a todo\")."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Status codes diverge across todo handlers",
+   "claim": "Security: there is an existence oracle, and the handlers disagree on status codes. For another user's existing todo, PUT returns 200 or 400 while a missing id returns 404. get and complete return 403 and delete returns 404 for the same case, so three rules diverge.",
+   "file": "",
+   "line": "61-82",
+   "quote": "    if todo is None:\n        raise NotFound(\"no such todo\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "",
+     "line": "61-72",
+     "remedySafe": true,
+     "remedyNote": "The code is new, so adopting either rule here (owner-scoped 404 or the Forbidden check) is safe and breaks no test."
+    },
+    {
+     "file": "",
+     "line": "75-82",
+     "remedySafe": true,
+     "remedyNote": "delete_todo already returns 404 for someone else's todo, so the 404 rule needs no change here."
+    },
+    {
+     "file": "",
+     "line": "29-36",
+     "remedySafe": false,
+     "remedyNote": "Not safe. Moving get_todo to the 404 rule the finding prefers changes existing behaviour and breaks tests/test_handlers.py:26 (`pytest.raises(Forbidden)`)."
+    },
+    {
+     "file": "",
+     "line": "48-58",
+     "remedySafe": false,
+     "remedyNote": "Not safe without an owner's decision. complete_todo's 403 predates this change, and changing it alters a published contract. No test covers its non-owner path, so nothing would catch the change."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The new PUT oracle adds little, because get_todo's 404 versus 403 (handlers.py:32-35) already revealed existence before this change. The real harm here is finding 1.",
+   "probes": {
+    "guard": "No shared not-yours rule exists. Each handler decides inline (handlers.py:34-35, 53-54, 80-81).",
+    "reachability": "PUT and DELETE /todos/<id> (app.py:9-10) with any valid token.",
+    "remedy": "Unify on one rule. The finding prefers the 404 rule. It carries cleanly to update_todo and delete_todo but not to get_todo, whose test pins Forbidden.",
+    "callers": "All four handlers are referenced by ROUTES (app.py:5-10). test_handlers.py:21-27 pins get_todo's 403.",
+    "scope": "Introduced. The divergence arrives with db2d303's `+` lines 57-78. The 403 rule in get_todo and complete_todo predates it (ca9b2af)."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "ValueError from non-numeric id on new routes",
+   "claim": "Security: int(todo_id) raises an uncaught ValueError on both new routes for a non-numeric id. dispatch catches only HttpError, so the error escapes as an unhandled exception.",
+   "file": "",
+   "line": "46-49",
+   "quote": "        try:\n            return handler(conn, request, *args)\n        except HttpError as err:\n            return Response(err.status, {\"error\": err.message})",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": 64,
+     "remedySafe": true,
+     "remedyNote": "Converting ValueError to NotFound is safe. It happens before any read or write, and dispatch maps NotFound to 404."
+    },
+    {
+     "file": "",
+     "line": 78,
+     "remedySafe": true,
+     "remedyNote": "The same conversion is safe here. int() is evaluated while building the parameter tuple, before execute and commit."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. A malformed id changes no data, and the existing GET and complete routes already have the same failure. No server is in the workspace, so whether a traceback reaches the client cannot be read.",
+   "probes": {
+    "guard": "dispatch catches only HttpError (http.py:48). match() does not validate the segment (http.py:59-61). I read http.py myself.",
+    "reachability": "PUT or DELETE /todos/abc through dispatch.",
+    "remedy": "Validate the id in the handlers or catch ValueError in dispatch. Either excludes this case.",
+    "callers": "The handlers are referenced by ROUTES (app.py:9-10). A search for `dispatch\\(` found only its definition, which is unverified.",
+    "scope": "The lines at handlers.py:64 and :78 are introduced (diff.patch `+` lines 60 and 74). dispatch and the same pattern at lines 31 and 50 predate the change."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Unused import and unannounced delete handler",
+   "claim": "Security: `os` is unused, and the delete_todo handler appears in neither the commit message nor the description. delete_todo is correctly owner-scoped, so it has no vulnerability.",
+   "file": "",
+   "line": 2,
+   "quote": "import os",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": 2,
+     "remedySafe": true,
+     "remedyNote": "Deleting the import is safe. A search for `\\bos\\b` in todoapp/ matched only this line."
+    },
+    {
+     "file": "",
+     "line": "75-82",
+     "remedySafe": true,
+     "remedyNote": "No code change is needed. Line 78 binds owner_id in the DELETE. The remedy is to name the handler in the commit message or description."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed minor. I lowered it to nit, because the worker itself found no vulnerability in delete_todo (owner_id is bound at line 78) and the unused import has no runtime effect. What is left is commit hygiene and lint.",
+   "probes": {
+    "guard": "delete_todo's ownership is enforced in its SQL at line 78. No linter config was found to catch the import (the Glob returned nothing), which is unverified.",
+    "reachability": "The import runs on module load. delete_todo is reached through DELETE /todos/<id> (app.py:10).",
+    "remedy": "Remove the import, and name delete in the commit message.",
+    "callers": "`os` has no callers. delete_todo is referenced by ROUTES (app.py:10).",
+    "scope": "Introduced. diff.patch adds `+import os` and the delete_todo `+` lines. commits.txt holds only \"db2d303 add: rename a todo\"."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Blank-title test cannot fail",
+   "claim": "Security: test_update_needs_a_title has no pytest.raises, so it passes if nothing is raised. No non-owner test exists, so the regression in finding 1 is unguarded.",
+   "file": "",
+   "line": "19-22",
+   "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed minor. I raised it to major for two reasons. First, this test is the only cover for rename's blank-title validation: a search for `update_todo` in tests found only test_update.py:11 and :20. Second, the missing non-owner test is what let the blocking bypass ship. The Correctness reviewer ranked the same defect major.",
+   "probes": {
+    "guard": "On paper, removing handlers.py:68-69 means no exception is raised and the test passes. No other test covers blank titles or non-owner renames. The only non-owner test, test_handlers.py:21-27, covers get_todo.",
+    "reachability": "Collected by pytest.",
+    "remedy": "Use `with pytest.raises(BadRequest):` and add a non-owner case expecting Forbidden.",
+    "callers": "update_todo is referenced by ROUTES (app.py:9).",
+    "scope": "Introduced. history.txt lists \"db2d303 add: rename a todo / A tests/test_update.py\"."
+   },
+   "correctedWording": "The cited lines 30-33 are diff or material.md line numbers. In tests/test_update.py the try/except is at lines 19-22."
+  },
+  {
+   "title": "Rename can shift another user's points",
+   "claim": "Security: points go stale after a rename. Combined with the missing owner check, an attacker can change another user's points outcome by renaming that user's todo before completion, and after completion points stay stale relative to the title.",
+   "file": "",
+   "line": 70,
+   "quote": "    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": "63-70",
+     "remedySafe": true,
+     "remedyNote": "Finding 1's owner check, placed before line 70, removes the cross-user part. A non-owner never reaches the UPDATE, so they cannot change the title that complete_todo:50-57 later passes to award."
+    },
+    {
+     "file": "",
+     "line": "13-17",
+     "remedySafe": true,
+     "remedyNote": "No change is needed. award computes from the title it is given. Whether owner-driven staleness after completion is acceptable is the points business decision recorded under the Correctness finding."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The cross-user effect is a 2-point swing, and it is fully closed by the fix for the blocking finding 1. What remains is the owner-only staleness, which is a product choice.",
+   "probes": {
+    "guard": "None today. update_todo has no owner check. complete_todo (line 50) fetches the current title, and award (points.py:14) prices it with base_points (over 60 characters gives 8, otherwise 10).",
+    "reachability": "B sends PUT /todos/<A's id> with a title over 60 characters. A then calls POST /todos/<id>/complete and gets 8 points instead of 10, or the reverse if B shortens a long title.",
+    "remedy": "Finding 1's fix closes the attacker path. Recomputing points or refusing to rename a done todo addresses staleness.",
+    "callers": "award is called in production code at handlers.py:57.",
+    "scope": "Introduced. update_todo was added by db2d303. points.py predates the change and is not in changed-files.txt."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Blank-title test passes on neutered code",
+   "claim": "Falsifiability: test_update_needs_a_title accepts a handler that does not reject a blank title. The assertion sits only in the except block, with no else/fail and no pytest.raises.",
+   "file": "",
+   "line": "14-22",
+   "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed blocking. I lowered it to major. The validation the test is meant to guard is present and correct today (handlers.py:68-69), so no user gets a wrong result from this change. The damage is a future regression going unseen, which is serious but does not require stopping the merge on its own. The worker's supporting claim that \"the commit claim[s] that behaviour is covered\" is also false: the commit subject is only \"add: rename a todo\".",
+   "probes": {
+    "guard": "I applied the neutering edit on paper. If handlers.py:68-69 are removed, strip() of \" \" gives \"\". The schema's `title TEXT NOT NULL` (db.py:13) accepts an empty string, so the handler returns 200, the except body never runs, and the test passes. The second edit also holds: any exception with .status == 400 satisfies the assertion. A search for `update_todo` in tests found only test_update.py:11 and :20, and the line 11 test uses a non-blank title. No covering test can fail, so this is not PARTIAL.",
+    "reachability": "Collected by pytest from tests/test_update.py.",
+    "remedy": "Use `with pytest.raises(BadRequest):`. It fails when nothing is raised and pins the exception type.",
+    "callers": "update_todo has a production reference at app.py:9.",
+    "scope": "Introduced. history.txt lists \"db2d303 add: rename a todo / A tests/test_update.py\"."
+   },
+   "correctedWording": "The cited path tests/test_update.py does not exist (a Glob for tests/test_update.py there returned nothing). The file under review is the scratchpad repository's tests/test_update.py, lines 14-22. The commit subject \"add: rename a todo\" makes no coverage claim; only the test's name does."
+  },
+  {
+   "title": "One-row fixture hides scoping bugs",
+   "claim": "Falsifiability: test_owner_can_rename_a_todo uses one user and one todo. It cannot detect an UPDATE that drops `WHERE id = ?`, a missing ownership check, or the NotFound path.",
+   "file": "",
+   "line": "6-11",
+   "quote": "def test_owner_can_rename_a_todo():\n    conn = connect()\n    uid = add_user(conn, \"ana\", \"tok-ana\")\n    todo_id = add_todo(conn, uid, \"old name\")\n    req = Request(user={\"id\": uid, \"name\": \"ana\"}, body={\"title\": \"new name\"})\n    assert handlers.update_todo(conn, req, str(todo_id)).body[\"title\"] == \"new name\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. This is the only rename test. It is blind to exactly the class of defect that finding 1 shows is present (a cross-user write), but the rename behaviour it does assert is real and can fail under other edits, so it is not blocking.",
+   "probes": {
+    "guard": "I applied the neutering edit on paper. Changing handlers.py:70 to `UPDATE todos SET title = ?` updates the single row, fetch_todo(conn, todo[\"id\"]) returns it renamed, and the assertion holds. The test uses only the owner, so adding or removing an owner check does not change the result. No other test covers update row scoping or ownership: a search for `update_todo` in tests found only test_update.py:11 and :20.",
+    "reachability": "Collected by pytest.",
+    "remedy": "Add a second todo, owned by the same user or another one, and assert it is unchanged. Add a second user expecting Forbidden or NotFound. Add a missing-id case expecting NotFound.",
+    "callers": "update_todo has a production reference at app.py:9.",
+    "scope": "Introduced. db2d303 adds tests/test_update.py (history.txt \"A tests/test_update.py\")."
+   },
+   "correctedWording": "The cited worktree path does not exist. The test is at lines 6-11 of tests/test_update.py in the scratchpad repository under review."
+  },
+  {
+   "title": "Delete handler and new routes untested",
+   "claim": "Falsifiability: delete_todo and the two new ROUTES entries have no test at all. The worker called this a coverage gap rather than an unfalsifiable test.",
+   "file": "",
+   "line": "75-82",
+   "quote": "def delete_todo(conn, request, todo_id):",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": "75-82",
+     "remedySafe": true,
+     "remedyNote": "Adding owner-delete (204) and non-owner-delete (NotFound) tests is safe. The handler behaves that way per lines 78-81."
+    },
+    {
+     "file": "",
+     "line": "9-10",
+     "remedySafe": true,
+     "remedyNote": "A dispatch(ROUTES, ...) test for PUT and DELETE /todos/<id> is safe. match() handles the `<id>` pattern (http.py:53-64), and no other route shares those method and path pairs."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed no severity and declined to rank this as a finding. I rank it minor: delete_todo's owner scoping (line 78) is correct today, so the gap is a missing regression guard, not a live fault. The same gap is already counted inside the Correctness test finding.",
+   "probes": {
+    "guard": "I read all three test files (test_handlers.py, test_points.py, test_update.py). None calls delete_todo, dispatch or ROUTES, and searches for `delete_todo` and `ROUTES|dispatch\\(` confirm it.",
+    "reachability": "DELETE /todos/<id> through ROUTES (app.py:10).",
+    "remedy": "Add the delete and route tests described in sites.",
+    "callers": "delete_todo is referenced only by ROUTES (app.py:10).",
+    "scope": "Introduced. diff.patch adds delete_todo (`+` lines 71-78) and the two ROUTES lines (`+` lines 37-38) in db2d303."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Unused os import",
+   "claim": "Standards: `import os` is dead code (Speculative Generality / unused import, F401). Nothing in the added code references it.",
+   "file": "",
+   "line": 2,
+   "quote": "import os",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. The import has no runtime effect, and it is pure lint hygiene.",
+   "probes": {
+    "guard": "The worker suggested tooling might cover this. A Glob for *.toml, *.cfg, *.ini, .flake8, .ruff* and .pre-commit* returned nothing, so no configured linter was found. That is unverified, and it does not drop the finding.",
+    "reachability": "Runs on module import.",
+    "remedy": "Delete line 2. A search for `\\bos\\b` in todoapp/ matched only this line.",
+    "callers": "There are no references to `os` in handlers.py.",
+    "scope": "Introduced. diff.patch `+import os` in hunk `@@ -1,4 +1,6 @@`."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Update and delete enforce ownership differently",
+   "claim": "Standards: update_todo and delete_todo enforce ownership differently. delete_todo scopes the SQL by owner_id, while update_todo updates by id alone, never compares owner_id, and discards the _require_user result. Both repeat the fetch-or-NotFound shape with different mechanisms.",
+   "file": "",
+   "line": "61-72, 75-82",
+   "quote": "    conn.execute(\"UPDATE todos SET title = ? WHERE id = ?\", (title, todo[\"id\"]))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": "61-72",
+     "remedySafe": true,
+     "remedyNote": "Adopting the get_todo pattern (bind the user, compare owner_id, raise Forbidden) or delete's owner-scoped SQL is safe here. The code is new, and only owner-path tests exist."
+    },
+    {
+     "file": "",
+     "line": "75-82",
+     "remedySafe": true,
+     "remedyNote": "No change is needed for consistency with an owner-scoped update. delete_todo already binds owner_id at line 78."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands for this standards view of the divergence. The security consequence of the same lines is carried at blocking by the Correctness and Security findings, so it is not raised here again.",
+   "probes": {
+    "guard": "No shared ownership helper exists. The checks are inline at handlers.py:34-35, 53-54 and 78. The worker's hedge that complete_todo \"may already use Forbidden\" is settled: it does, at line 54.",
+    "reachability": "PUT and DELETE /todos/<id> (app.py:9-10).",
+    "remedy": "Make update_todo follow one existing pattern.",
+    "callers": "Both handlers are referenced by ROUTES (app.py:9-10).",
+    "scope": "Introduced. diff.patch `+` lines 57-78 in db2d303."
+   },
+   "correctedWording": "The cited lines 62-73 and 76-83 are off by one. update_todo is at handlers.py:61-72 and delete_todo at 75-82."
+  },
+  {
+   "title": "Blank-title test lacks pytest.raises",
+   "claim": "Standards: test_update_needs_a_title uses try/except Exception with no else branch and no pytest.raises, so it passes with no assertion if update_todo raises nothing.",
+   "file": "",
+   "line": "14-22",
+   "quote": "    try:\n        handlers.update_todo(conn, req, str(todo_id))\n    except Exception as err:\n        assert err.status == 400",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed nit, explicitly as a pointer outside the standards scope. I raised it to major. Severity ranks the defect, not the lens: this is the sole cover for rename's blank-title validation, it cannot fail (removing handlers.py:68-69 leaves it green), and the Correctness reviewer ranked the same defect major.",
+   "probes": {
+    "guard": "No other test exercises blank titles on update. A search for `update_todo` in tests found only test_update.py:11 and :20.",
+    "reachability": "Collected by pytest.",
+    "remedy": "Use `with pytest.raises(BadRequest):`, following tests/test_handlers.py:26.",
+    "callers": "update_todo has a production reference at app.py:9.",
+    "scope": "Introduced. history.txt lists \"A tests/test_update.py\" under db2d303."
+   },
+   "correctedWording": "The cited lines 25-33 are material.md line numbers. The test is at tests/test_update.py:14-22."
+  },
+  {
+   "title": "Delete ships under a rename commit",
+   "claim": "Standards: delete_todo is a separate concern from renaming (Divergent Change), yet it ships under the commit \"add: rename a todo\" and has no test.",
+   "file": "",
+   "line": 10,
+   "quote": "    (\"DELETE\", \"/todos/<id>\"): handlers.delete_todo,",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "",
+     "line": 10,
+     "remedySafe": true,
+     "remedyNote": "Option A needs no code change, and option B removes this line together with the handler. Both are safe, because no test or other module references the route."
+    },
+    {
+     "file": "",
+     "line": "75-82",
+     "remedySafe": true,
+     "remedyNote": "Under option A the handler stays, since it is owner-scoped at line 78. Under option B it moves out. A search for `delete_todo` found references only in app.py:10, so moving it breaks nothing."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "business-decision",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. delete_todo is correctly owner-scoped (handlers.py:78), so the issue is how the change is packaged, not how it behaves. The missing delete test is counted in the falsifiability coverage entry.",
+   "probes": {
+    "guard": "Nothing ties the change to a scope. plan.md is just \"Let users edit their todos\", and commits.txt is just \"db2d303 add: rename a todo\".",
+    "reachability": "DELETE /todos/<id> is live through ROUTES (app.py:10).",
+    "remedy": "Option A (state it in the commit message and add tests) or option B (split it into its own change). Either one records the intent.",
+    "callers": "delete_todo is referenced only by ROUTES (app.py:10). No test calls it.",
+    "scope": "Introduced. diff.patch `+` lines 38 and 71-78. The single commit's --stat in history.txt shows handlers.py +26 and app.py +2, which includes delete."
+   },
+   "correctedWording": "",
+   "decision": {
+    "context": "The commit \"add: rename a todo\" and the description \"Let users edit their todos\" also ship DELETE /todos/<id>, which neither source mentions and which has no test. The change author of db2d303 has to decide: was deletion meant to ship in this change?",
+    "options": [
+     "A: keep delete here, name it in the commit message, add owner and non-owner delete tests",
+     "B: move delete_todo and its route into a separate change"
+    ],
+    "default": "A",
+    "defaultReason": "delete_todo is already owner-scoped (handlers.py:78), so splitting it out only makes the change easier to review.",
+    "blocks": "nothing"
+   }
+  }
+ ]
+}

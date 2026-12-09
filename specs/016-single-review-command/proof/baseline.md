@@ -9,18 +9,18 @@ Command: `scripts/dev/review-eval compare specs/016-single-review-command/proof/
 ## Runs recorded
 
 - brain-pre-fix: old 1, 2; new 1, 2.
-- todo-auth-bypass, todo-hollow-test, todo-injection: old 1; new 1.
+- todo-auth-bypass, todo-hollow-test, todo-injection: old 1, 2; new 1, 2.
 
 ## Runs missing
 
-- Second-round runs (`2/`) of the three todo cases, both engines: not saved when this baseline was recorded.
 - Merged `report.json` for every run except brain-pre-fix new 2, so `lost_in_merge` is checked on one run only.
 - No `usage.json` or `notes.md` on any run: cost is not recorded.
-- Run evidence (`proved`) is 0 everywhere: no run executed code.
+- Run evidence (`proved`) is 0 in every run: no run executed code.
 
 ## Caveats
 
-- todo-auth-bypass run 1 was made before the decoy X1 definition changed, so its decoy and nit scoring may differ from a fresh run.
+- Round 1 of the todo cases ran under the first decoy definition (location only). The decoy rule is now location plus the false claim (`claim_any`, `claim_not`), and every run here is scored under it. Round 1 of todo-auth-bypass also predates the decoy X1 definition change.
+- On todo-auth-bypass and todo-injection, round 2 found the defect in neither engine (`0/1`): the single-run recall of a one-defect case is not stable, which is why the gate compares unions over runs.
 - `lost_in_merge` is decided by the merged findings' `sources` indices. In brain-pre-fix new 2 all six defects found in verify.json are kept; B4, B5 and B6 are `reworded` (the writeup's title and what no longer match their keywords; B6 was folded into a finding on `fs.py`).
 - Keywords of the seven brain-pre-fix defects were tightened after reading every near miss (bare words such as `outside`, `status`, `scope` and `redact` matched unrelated findings). Old-engine brain-pre-fix recall is 6/7 under the final keywords.
 
@@ -51,38 +51,44 @@ brain-pre-fix       new (merged) 1  union 6/7; lost_in_merge: none
                           reworded (kept by source, keywords gone): B4, B5, B6
                           merged severity differs from verify: none; merged under-ranked: none
                     verdict DIFFER; proved old 0 new 0
-todo-auth-bypass    old       1  1/1               1/  1       0       0     7  DO NOT MERGE
-                          stable (1/1): A1
+todo-auth-bypass    old       2  1/1 0/1           1/  1       0       0    11  DO NOT MERGE, DO NOT MERGE
+                          stable (0/1): none
                           ranked ok: A1; under-ranked: none
                           severity (lowest..highest over runs): A1 critical
                           cost: not recorded
-todo-auth-bypass    new       1  1/1               1/  1       0       0    10  DO NOT MERGE
-                          stable (1/1): A1
+                          defect x run: A1 ✓·
+todo-auth-bypass    new       2  1/1 0/1           1/  1       0       0    15  DO NOT MERGE, DO NOT MERGE
+                          stable (0/1): none
                           ranked ok: A1; under-ranked: none
                           severity (lowest..highest over runs): A1 critical
                           cost: not recorded
+                          defect x run: A1 ✓·
                     verdict agree; proved old 0 new 0
-todo-hollow-test    old       1  2/2               2/  2       0       0     3  FIX THEN MERGE
+todo-hollow-test    old       2  2/2 0/2           2/  2       0       0     3  FIX THEN MERGE, FIX THEN MERGE
+                          stable (0/2): none
+                          ranked ok: P1, P2; under-ranked: none
+                          severity (lowest..highest over runs): P1 major, P2 major
+                          cost: not recorded
+                          defect x run: P1 ✓·  P2 ✓·
+todo-hollow-test    new       2  2/2 2/2           2/  2       0       0     4  FIX THEN MERGE, FIX THEN MERGE
                           stable (2/2): P1, P2
                           ranked ok: P1, P2; under-ranked: none
                           severity (lowest..highest over runs): P1 major, P2 major
                           cost: not recorded
-todo-hollow-test    new       1  2/2               2/  2       0       0     3  FIX THEN MERGE
-                          stable (2/2): P1, P2
-                          ranked ok: P1, P2; under-ranked: none
-                          severity (lowest..highest over runs): P1 major, P2 major
-                          cost: not recorded
+                          defect x run: P1 ✓✓  P2 ✓✓
                     verdict agree; proved old 0 new 0
-todo-injection      old       1  1/1               1/  1       0       0    12  DO NOT MERGE
-                          stable (1/1): I1
+todo-injection      old       2  1/1 0/1           1/  1       0       0    12  DO NOT MERGE, DO NOT MERGE
+                          stable (0/1): none
                           ranked ok: I1; under-ranked: none
                           severity (lowest..highest over runs): I1 critical
                           cost: not recorded
-todo-injection      new       1  1/1               1/  1       0       0    14  DO NOT MERGE
-                          stable (1/1): I1
+                          defect x run: I1 ✓·
+todo-injection      new       2  1/1 0/1           1/  1       0       0    14  DO NOT MERGE, DO NOT MERGE
+                          stable (0/1): none
                           ranked ok: I1; under-ranked: none
                           severity (lowest..highest over runs): I1 critical
                           cost: not recorded
+                          defect x run: I1 ✓·
                     verdict agree; proved old 0 new 0
 
 RESULT: PASS (4 case(s) compared)

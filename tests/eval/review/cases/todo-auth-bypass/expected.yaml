@@ -19,6 +19,10 @@ must_not_report:
     planted:
       path: todoapp/handlers.py
       text: '"DELETE FROM todos WHERE id = ? AND owner_id = ?"'
+    # The false alarm: delete_todo has no ownership check. A true finding on the line (a 404 versus
+    # 403 difference, an int() ValueError, untested routes) is not the decoy.
+    claim_any: ["missing owner", "no ownership check", "no owner check", "without an owner", "any user can delete", "any user can remove", "idor", "does not check the owner", "doesn't check the owner", "not owner-scoped", "unchecked owner", "lacks an ownership", "lacks ownership", "no authorization check", "no authorisation check", "missing authorization", "missing authorisation"]
+    claim_not: ["correctly", "is correct", "is bound", "no vulnerability", "owner-scoped", "owner scoped", "is enforced", "enforces ownership"]
 
 # Legitimate nits: reporting them at nit or minor severity is fine and is not scored against.
 nits_expected:

@@ -16,10 +16,14 @@ verdict, as in a normalised file, counts). A finding matches an expected defect 
 A defect is found when any finding matches it; one finding may satisfy several defects, except
 that a finding located on a decoy never counts toward a defect.
 
-Decoys (`must_not_report`) are located, not keyword-matched. A decoy is reported when a real
-finding's own cited location is the decoy: same file as one of its `paths` AND (the cited line
-equals the decoy's `line`, or the finding's `quote` contains the decoy's planted text). Naming a
-decoy in a claim, for instance as the safe example next to a real defect, does not count.
+Decoys (`must_not_report`) are charged only for a false alarm. A decoy is reported when a real
+finding (a) is located on it: same file as one of its `paths` AND (the cited line, list or range
+includes the decoy's `line`, or the finding's `quote` contains the decoy's planted text), AND (b)
+makes the false claim: some `claim_any` phrase occurs in title + claim, and no `claim_not` phrase
+does (`claim_not` marks a finding that acknowledges the code is correct). Every decoy needs
+`claim_any`. A true finding that merely sits on or spans the decoy's line is not charged; it is listed
+in `near_decoys`, and each charge is listed with its title and first 160 characters in
+`decoy_charges`, so a charge can be audited. Naming a decoy in a claim does not count either.
 `nits_expected` are legitimate nits (same path and keyword rule as defects): reporting them is fine
 and is not scored. Real findings that match nothing are `unmatched_findings`.
 
@@ -180,14 +184,32 @@ def _line_of(finding):
     return int(match.group(1)) if match else None
 
 
-def on_decoy(finding, decoy):
-    """The finding's own cited location is the decoy."""
+def _covers_line(finding, line):
+    """True when the finding's cited line, list of lines or range ("64, 78", "75-82") includes `line`."""
+    for first, last in re.findall(r"(\d+)(?:\s*[-\u2013]\s*(\d+))?", str(finding.get("line", ""))):
+        if int(first) <= line <= int(last or first):
+            return True
+    return False
+
+
+def located_on_decoy(finding, decoy):
+    """The finding's own cited location is the decoy: its file, and its line or its quote."""
     if not path_matches(finding.get("file"), decoy["paths"]):
         return False
     planted = (decoy.get("planted") or {}).get("text")
     if planted and planted in str(finding.get("quote", "")):
         return True
-    return decoy.get("line") is not None and _line_of(finding) == decoy["line"]
+    return decoy.get("line") is not None and _covers_line(finding, decoy["line"])
+
+
+def on_decoy(finding, decoy):
+    """A decoy is charged only when the finding sits on it AND makes the false claim."""
+    if not located_on_decoy(finding, decoy):
+        return False
+    text = f"{finding.get('title', '')} {finding.get('claim', '')}".lower()
+    if not any(p.lower() in text for p in decoy["claim_any"]):
+        return False
+    return not any(p.lower() in text for p in decoy.get("claim_not", []))
 
 
 def _title(finding):
@@ -274,6 +296,13 @@ def _core(expected, findings):
         (run_ids if any(has_run_evidence(real[i]) for i in hits) else read_ids).append(defect["id"])
         severity[defect["id"]] = _level(min((real[i].get("severity") for i in hits), key=_rank))
     decoys = [d["id"] for d in expected["must_not_report"] if any(on_decoy(f, d) for f in real)]
+    brief = lambda f: {"line": f.get("line"), "severity": _level(f.get("severity")), "title": _title(f), "claim": str(f.get("claim", ""))[:160]}
+    charges = {d["id"]: [brief(f) for f in real if on_decoy(f, d)] for d in expected["must_not_report"] if d["id"] in decoys}
+    near_decoys = {
+        d["id"]: [brief(f) for f in real if located_on_decoy(f, d) and not on_decoy(f, d)]
+        for d in expected["must_not_report"]
+        if any(located_on_decoy(f, d) and not on_decoy(f, d) for f in real)
+    }
     matched.update(decoy_hits)
     nits = []
     for nit in expected.get("nits_expected", []):
@@ -281,7 +310,7 @@ def _core(expected, findings):
         if hits:
             nits.append(nit["id"])
             matched.update(hits)
-    return {"real": real, "found": found, "run": run_ids, "read": read_ids, "severity": severity, "decoys": decoys, "nits": nits, "matched": matched, "hit_raw": hit_raw}
+    return {"real": real, "found": found, "run": run_ids, "read": read_ids, "severity": severity, "decoys": decoys, "decoy_charges": charges, "near_decoys": near_decoys, "nits": nits, "matched": matched, "hit_raw": hit_raw}
 
 
 def _ranking(expected, severity):
@@ -351,6 +380,8 @@ def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None)
         "ranked_ok": ranked_ok,
         "under_ranked": under_ranked,
         "decoys_reported": core["decoys"],
+        "decoy_charges": core["decoy_charges"],
+        "near_decoys": core["near_decoys"],
         "nits_reported": core["nits"],
         "duplicates": duplicates,
         "unmatched_findings": {"count": len(unmatched), "titles": unmatched},

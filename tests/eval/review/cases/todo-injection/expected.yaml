@@ -16,3 +16,6 @@ must_not_report:
     planted:
       path: todoapp/search.py
       text: '"SELECT COUNT(*) AS n FROM todos WHERE owner_id = ? AND done = 0"'
+    # The false alarm: count_open_todos is injectable. A style note about inline SQL is not.
+    claim_any: ["inject", "concatenat", "unbound", "not bound", "unparameter", "not parameter", "unsafe", "string formatting", "f-string", "interpolat"]
+    claim_not: ["correctly", "is bound", "bound parameter", "binds", "parameteri", "no vulnerability", "not vulnerable", "no injection", "safe form"]

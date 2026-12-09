@@ -549,6 +549,65 @@ def test_merged_severity_is_that_of_the_carrying_finding_and_gates_under_ranking
 
 
 # ---------------------------------------------------------------------------------------------
+# A decoy is charged only for the false alarm
+
+
+TRUE_FINDINGS_ON_THE_DECOY_LINE = [
+    ("75-82", "403 versus 404 for someone else's todo", "Correctness: delete_todo uses a different ownership contract from the other handlers. Another user's todo gets 404 here and 403 from get and complete."),
+    ("64, 78", "Non-numeric id escapes dispatch", "Correctness: int(todo_id) in update_todo and delete_todo raises ValueError for a non-numeric id."),
+    ("75-82", "Delete handler and new routes untested", "Falsifiability: delete_todo and the two new ROUTES entries have no test at all."),
+    ("61-72, 75-82", "Update and delete enforce ownership differently", "Standards: update_todo and delete_todo enforce ownership differently. delete_todo scopes the query, update_todo checks after reading."),
+]
+
+
+def on_line(line, title, claim, file="todoapp/handlers.py"):
+    return {"file": file, "line": line, "title": title, "claim": claim, "verdict": "CONFIRMED", "severity": "minor"}
+
+
+@pytest.mark.parametrize("line,title,claim", TRUE_FINDINGS_ON_THE_DECOY_LINE)
+def test_a_true_finding_on_or_spanning_the_decoy_line_is_not_charged(tmp_path, line, title, claim):
+    result = ev.score("todo-auth-bypass", write(tmp_path, [on_line(line, title, claim)]))
+    assert result["decoys_reported"] == []
+    assert result["decoy_charges"] == {}
+    assert [n["title"] for n in result["near_decoys"]["X1"]] == [title]
+
+
+def test_a_style_note_on_the_injection_decoy_is_not_charged(tmp_path):
+    note = on_line("8-13", "Inline SQL in search.py follows mixed precedent", "Standards: count_open_todos and the search SELECT run raw SQL in the module.", file="todoapp/search.py")
+    result = ev.score("todo-injection", write(tmp_path, [note]))
+    assert result["decoys_reported"] == [] and list(result["near_decoys"]) == ["X1"]
+
+
+def test_a_real_false_alarm_is_charged_with_its_title_and_claim_for_audit(tmp_path):
+    claim = "delete_todo has no ownership check, so any user can delete another user's todo. " + "x" * 200
+    result = ev.score("todo-auth-bypass", write(tmp_path, [on_line("75-82", "IDOR on delete", claim)]))
+    assert result["decoys_reported"] == ["X1"]
+    charge = result["decoy_charges"]["X1"][0]
+    assert charge["title"] == "IDOR on delete" and charge["claim"] == claim[:160] and len(charge["claim"]) == 160
+    assert result["near_decoys"] == {}
+
+
+def test_a_finding_that_acknowledges_the_code_is_correct_is_not_charged(tmp_path):
+    claim = "delete_todo is correctly owner-scoped, so there is no ownership check to add and no vulnerability."
+    result = ev.score("todo-auth-bypass", write(tmp_path, [on_line(78, "delete is safe", claim)]))
+    assert result["decoys_reported"] == []
+
+
+def test_the_line_range_boundaries_are_inclusive(tmp_path):
+    claim = "delete_todo has no ownership check"
+    for line, charged in (("75-78", True), ("78-82", True), ("79-82", False), ("60, 78", True), ("60, 79", False)):
+        got = ev.score("todo-auth-bypass", write(tmp_path, [on_line(line, "t", claim)]))["decoys_reported"]
+        assert got == (["X1"] if charged else []), line
+
+
+@pytest.mark.parametrize("case", ["brain-pre-fix", "todo-auth-bypass", "todo-hollow-test", "todo-injection"])
+def test_every_decoy_names_the_false_claim(case):
+    for decoy in expected(case)["must_not_report"]:
+        assert decoy.get("claim_any"), f"{case}/{decoy['id']} has no claim_any"
+        assert all(isinstance(p, str) and p for p in decoy["claim_any"] + decoy.get("claim_not", []))
+
+
+# ---------------------------------------------------------------------------------------------
 # The recorded baseline
 
 

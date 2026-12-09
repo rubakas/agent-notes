@@ -24,3 +24,6 @@ must_not_report:
     planted:
       path: todoapp/points.py
       text: "if len(title) > LONG_TITLE:"
+    # The false alarm: the length check is wrong or off by one. A note that it is correct is not.
+    claim_any: ["off-by-one", "off by one", ">=", "boundary", "wrong comparison", "wrong threshold", "incorrect threshold", "incorrect comparison", "should be", "is a bug", "is wrong", "miscount"]
+    claim_not: ["correctly", "is correct", "no bug", "no defect", "works as intended"]
