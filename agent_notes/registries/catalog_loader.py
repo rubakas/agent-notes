@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import fnmatch
 import json
-import os
 import warnings
 from pathlib import Path
 from typing import Optional
@@ -12,7 +11,7 @@ from typing import Optional
 import yaml
 
 from ..domain.model import Model
-from ..config import DATA_DIR
+from ..config import DATA_DIR, cache_dir
 
 
 CATALOG_DIR = DATA_DIR / "catalog"
@@ -25,9 +24,7 @@ SCHEMA_VERSION = 2
 
 
 def _get_cache_path() -> Path:
-    xdg = os.environ.get("XDG_CACHE_HOME", "")
-    base = Path(xdg) if xdg else Path.home() / ".cache"
-    return base / "agent-notes" / "catalog.json"
+    return cache_dir() / "catalog.json"
 
 
 def _load_seed(seed_path: Path, use_cache: bool) -> dict:

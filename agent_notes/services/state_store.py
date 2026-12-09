@@ -13,7 +13,7 @@ from pathlib import Path
 from dataclasses import asdict
 from typing import Optional
 from ..domain.state import State, ScopeState, BackendState, InstalledItem, MemoryConfig
-from ._memory_utils import _now_iso as _memory_now_iso
+from ._memory_utils import now_iso as _memory_now_iso
 
 
 class StateUnreadable(Exception):

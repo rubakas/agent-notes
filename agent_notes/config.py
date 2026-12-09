@@ -39,6 +39,12 @@ MEMORY_DIR = Path.home() / ".claude" / "agent-memory"  # Keep claude-specific fo
 BACKUP_DIR = Path.home() / ".agent-notes" / "memory-backup"
 
 
+def cache_dir() -> Path:
+    """Where agent-notes keeps rebuildable data: $XDG_CACHE_HOME/agent-notes, else ~/.cache/agent-notes."""
+    xdg = os.environ.get("XDG_CACHE_HOME", "")
+    return (Path(xdg) if xdg else Path.home() / ".cache") / "agent-notes"
+
+
 def default_brain_dir() -> Path:
     return Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME
 

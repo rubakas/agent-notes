@@ -6,9 +6,8 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
-from ..services._memory_utils import _slug
+from ..services._memory_utils import now_iso, slugify
 from .project import valid_slug
 
 SCOPES = ("project", "global", "private")
@@ -41,7 +40,7 @@ class Note:
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return now_iso()
 
 
 def compact_time(iso: str) -> str:
@@ -144,7 +143,7 @@ def filename(note: Note) -> str:
     if note.type == "session":
         return f"session-{safe_session_id(note.session)}.md"
     suffix = note.id.rsplit("-", 1)[-1]
-    slug = _slug(note.title) or "note"
+    slug = slugify(note.title) or "note"
     return f"{compact_time(note.created)}_{suffix}_{slug}.md"
 
 

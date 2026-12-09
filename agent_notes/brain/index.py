@@ -60,9 +60,8 @@ class Hit:
 
 
 def index_path() -> Path:
-    xdg = os.environ.get("XDG_CACHE_HOME", "")
-    base = Path(xdg) if xdg else Path.home() / ".cache"
-    return base / "agent-notes" / "brain" / "index.sqlite"
+    from ..config import cache_dir
+    return cache_dir() / "brain" / "index.sqlite"
 
 
 def fts5_available() -> bool:
