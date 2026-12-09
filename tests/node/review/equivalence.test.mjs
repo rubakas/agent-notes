@@ -21,7 +21,7 @@ const NEW_SRC = readFileSync(NEW_PATH, "utf8");
 
 const OLD_AGENT_TYPE = "af:reviewer";
 const NEW_AGENT_TYPE = "review-step";
-const ADDED_STEPS = ["standards", "spec"];
+const ADDED_STEPS = ["standards", "spec", "writeup"];
 const APPENDED_PROMPTS = ["verify", "synthesis"];
 
 // The tables and meta are plain data above the engine body; evaluate just that part.
@@ -117,11 +117,11 @@ const inheritedCalls = (calls) => calls.filter((call) => !ADDED_STEPS.includes(c
 
 function withoutAddedSteps(outcome) {
   if (!outcome.value) return outcome;
-  const { coverage } = outcome.value;
+  const { coverage, report, ...kept } = outcome.value;
   const keep = (entry) => !ADDED_STEPS.includes(typeof entry === "string" ? entry : entry.step);
   return {
     value: {
-      ...outcome.value,
+      ...kept,
       coverage: {
         ran: coverage.ran.filter(keep),
         failed: coverage.failed.filter(keep),
@@ -137,12 +137,14 @@ function withoutAddedVerifyFields(schema) {
   const props = copy.properties.codeReviewFindings.items.properties;
   delete props.decision;
   delete props.title;
+  delete props.evidenceKind;
   props.severity.enum = props.severity.enum.filter((value) => value !== "nit");
   return copy;
 }
 
 function withoutAddedFields(schemas) {
-  return { ...schemas, verify: withoutAddedVerifyFields(schemas.verify) };
+  const { report, ...rest } = schemas;
+  return { ...rest, verify: withoutAddedVerifyFields(schemas.verify) };
 }
 
 const optsOf = (call) =>
@@ -181,12 +183,12 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     const withSpecs = await run(NEW_RUN, ARGS_SPECS, same);
     assert.deepEqual(
       withSpecs.calls.map((call) => call.opts.label),
-      ["brief", "radius", "correctness", "security", "falsifiability", "delivery", "standards", "spec", "verify", "synthesis"]
+      ["brief", "radius", "correctness", "security", "falsifiability", "delivery", "standards", "spec", "verify", "synthesis", "writeup"]
     );
     const without = await run(NEW_RUN, ARGS_NO_SPECS, same);
     assert.deepEqual(
       without.calls.map((call) => call.opts.label),
-      ["brief", "radius", "correctness", "security", "falsifiability", "standards", "verify", "synthesis"]
+      ["brief", "radius", "correctness", "security", "falsifiability", "standards", "verify", "synthesis", "writeup"]
     );
   });
 
@@ -197,6 +199,17 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     assert.match(radius.outcome.error, /radius returned no output/);
     const verify = await run(NEW_RUN, ARGS_SPECS, fails("verify", "null"));
     assert.match(verify.outcome.error, /verify returned no output/);
+  });
+
+  it("returns the writeup beside the synthesis, and a failed writeup leaves it out without ending the run", async () => {
+    const healthyRun = await run(NEW_RUN, ARGS_SPECS, same);
+    assert.equal(healthyRun.outcome.value.report, "writeup output");
+    const failed = await run(NEW_RUN, ARGS_SPECS, fails("writeup", "throw"));
+    assert.ok(!("report" in failed.outcome.value), "no report data when the writeup failed");
+    assert.ok(failed.outcome.value.synthesis, "the synthesis still comes back");
+    assert.ok(failed.logs.some((line) => /writeup failed/.test(line)));
+    const empty = await run(NEW_RUN, ARGS_SPECS, fails("writeup", "null"));
+    assert.ok(!("report" in empty.outcome.value));
   });
 
   it("refuses missing args, differing only in the skill name it points at", async () => {
@@ -218,7 +231,7 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     for (const key of inheritedKeys) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
     for (const key of Object.keys(before.MODELS)) assert.equal(after.MODELS[key], before.MODELS[key], `${key}: model differs`);
     assert.deepEqual(withoutAddedFields(after.SCHEMAS), before.SCHEMAS);
-    assert.deepEqual(Object.keys(after.SCHEMAS), Object.keys(before.SCHEMAS));
+    assert.deepEqual(Object.keys(after.SCHEMAS).filter((key) => key !== "report"), Object.keys(before.SCHEMAS));
     assert.deepEqual(Object.keys(after.PROMPTS).filter((key) => !inheritedKeys.includes(key)).sort(), ADDED_STEPS.slice().sort());
     assert.deepEqual(Object.keys(after.MODELS).filter((key) => !(key in before.MODELS)).sort(), ADDED_STEPS.slice().sort());
   });

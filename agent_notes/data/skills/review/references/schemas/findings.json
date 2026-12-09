@@ -105,6 +105,10 @@
           "title": {
             "type": "string"
           },
+          "evidenceKind": {
+            "type": "string",
+            "enum": ["run", "read"]
+          },
           "decision": {
             "type": "object",
             "properties": {

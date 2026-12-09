@@ -8,6 +8,7 @@
 //
 //   node check.mjs <findings|delivery> <file.json>
 //   node check.mjs verdict <runDir>
+//   node check.mjs report <runDir>
 //   exit 0 valid; exit 1 invalid - an unreadable file, text that is not JSON (a fenced code
 //   block, say) or a schema/rule violation - with one readable line per problem on stdout;
 //   exit 2 only for a usage error (bad argv, unknown schema name), on stderr
@@ -16,6 +17,12 @@
 // findings schema) and <runDir>/out/coverage.json: exit 0 and the line on stdout, also written
 // to <runDir>/out/verdict.txt, when a verdict is established, ready or not; exit 1 and
 // "Verdict not established: <why>" when an input is missing or invalid.
+//
+// `report` checks <runDir>/out/report.json (the merged findings the report is drawn from) against
+// its schema and against <runDir>/out/verify.json: every CONFIRMED or PARTIAL entry is in exactly
+// one `sources` list, a merged finding is never less severe than its sources, a nit never holds a
+// blocking or major entry, a finding is never older (pre-existing) than a source, and a question
+// is well formed. Exit 0 and "report ok", or exit 1 and one line per problem.
 
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -366,16 +373,115 @@ function verdictMain(runDir) {
   return 0;
 }
 
+const SEVERITY_RANK = { blocking: 0, critical: 0, major: 1, minor: 2, nit: 3 };
+const isReal = (entry) => entry.verdict === "CONFIRMED" || entry.verdict === "PARTIAL";
+
+/**
+ * The rules out/report.json must keep against the verifier's entries. Code, not the model, holds
+ * them: the report is built from merged findings only if none of the verified entries was lost.
+ * @returns one message per problem; empty when the report is sound
+ */
+export function checkReport(verify, report) {
+  const errors = validate(loadSchema("report"), report);
+  if (errors.length > 0) return errors;
+  const entries = verify.codeReviewFindings;
+  const seen = new Map();
+  const claim = (list, label) => {
+    if (list.length === 0) errors.push(`${label}: sources is empty`);
+    for (const index of list) {
+      if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+        errors.push(`${label}: source ${String(index)} is not an entry index`);
+      } else if (!isReal(entries[index])) {
+        errors.push(`${label}: source ${String(index)} is ${entries[index].verdict}, not a real finding`);
+      } else if (seen.has(index)) {
+        errors.push(`${label}: source ${String(index)} is also in ${seen.get(index)}`);
+      } else {
+        seen.set(index, label);
+      }
+    }
+  };
+  const sourcesOf = (item) => item.sources.filter((i) => Number.isInteger(i) && entries[i]).map((i) => entries[i]);
+  report.findings.forEach((finding, i) => {
+    const label = `findings/${String(i)}`;
+    claim(finding.sources, label);
+    const sources = sourcesOf(finding);
+    const strongest = Math.min(...sources.map((s) => SEVERITY_RANK[s.severity] ?? 3));
+    if (sources.length > 0 && SEVERITY_RANK[finding.severity] > strongest) {
+      errors.push(`${label}: severity ${finding.severity} is below its sources' highest`);
+    }
+    if (finding.scope === "pre-existing" && sources.some((s) => s.scope !== "pre-existing")) {
+      errors.push(`${label}: scope pre-existing, but a source is ${sources.find((s) => s.scope !== "pre-existing").scope}`);
+    }
+    if (sources.some((s) => s.kind !== "defect")) errors.push(`${label}: holds a business-decision or external-confirmation entry; that is a question`);
+    if (oneLine(finding.title).split(" ").length > 8) errors.push(`${label}: title is longer than eight words`);
+    for (const field of ["title", "what", "why", "fix", "evidence"]) {
+      if (oneLine(finding[field]) === "") errors.push(`${label}: ${field} is empty`);
+    }
+  });
+  report.questions.forEach((question, i) => {
+    const label = `questions/${String(i)}`;
+    claim(question.sources, label);
+    if (sourcesOf(question).some((s) => s.kind === "defect")) errors.push(`${label}: holds a defect entry; that is a finding`);
+    if (!oneLine(question.question).endsWith("?")) errors.push(`${label}: question does not end in "?"`);
+    if (question.options.length < 2 || question.options.some((o) => oneLine(o) === "")) {
+      errors.push(`${label}: needs two or three options`);
+    }
+    if (!Number.isInteger(question.default) || question.default < 0 || question.default >= question.options.length) {
+      errors.push(`${label}: default is not an option index`);
+    }
+    if (oneLine(question.blocks) === "") errors.push(`${label}: blocks is empty`);
+  });
+  report.nits.forEach((nit, i) => {
+    const label = `nits/${String(i)}`;
+    claim(nit.sources, label);
+    if (sourcesOf(nit).some((s) => SEVERITY_RANK[s.severity] < 2)) errors.push(`${label}: holds a blocking or major entry`);
+  });
+  entries.forEach((entry, index) => {
+    if (isReal(entry) && !seen.has(index)) errors.push(`entry ${String(index)} (${oneLine(entry.claim).slice(0, 60)}) is in no finding, question or nit`);
+  });
+  if (report.dropped.raised !== entries.length) {
+    errors.push(`dropped.raised is ${String(report.dropped.raised)}, the verifier raised ${String(entries.length)}`);
+  }
+  return errors;
+}
+
+function reportMain(runDir) {
+  const out = join(runDir, "out");
+  let verify;
+  let report;
+  try {
+    verify = JSON.parse(readFileSync(join(out, "verify.json"), "utf8"));
+    const problems = validate(loadSchema("findings"), verify);
+    if (problems.length > 0) throw new Error(`verify.json breaks the findings schema (${problems[0]})`);
+    report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+  } catch (err) {
+    process.stdout.write(`report not checked: ${oneLine(err instanceof Error ? err.message : String(err))}\n`);
+    return 1;
+  }
+  const errors = checkReport(verify, report);
+  if (errors.length > 0) {
+    process.stdout.write(errors.map(oneLine).join("\n") + "\n");
+    return 1;
+  }
+  process.stdout.write("report ok\n");
+  return 0;
+}
+
 function main(argv) {
   if (argv[0] === "verdict") {
     if (argv.length === 2) return verdictMain(argv[1]);
     process.stderr.write("usage: node check.mjs verdict <runDir>\n");
     return 2;
   }
+  if (argv[0] === "report") {
+    if (argv.length === 2) return reportMain(argv[1]);
+    process.stderr.write("usage: node check.mjs report <runDir>\n");
+    return 2;
+  }
   const [name, file] = argv;
   if (argv.length !== 2 || !SCHEMAS.includes(name)) {
     process.stderr.write(
-      "usage: node check.mjs <findings|delivery> <file.json> | node check.mjs verdict <runDir>\n"
+      "usage: node check.mjs <findings|delivery> <file.json> | node check.mjs verdict|report <runDir>\n"
     );
     return 2;
   }

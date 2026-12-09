@@ -547,6 +547,7 @@ export function runCapture(argv, cwd, gh) {
   const meta = {
     runId,
     runDir,
+    root: realpathSync(root),
     baseline: material.baseline,
     baselineRule: material.baselineRule,
     head: material.head,

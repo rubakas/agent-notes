@@ -368,3 +368,219 @@ describe("the renderer", () => {
     assert.equal(renderReport(data), renderReport(data));
   });
 });
+
+
+// ---------------------------------------------------------------------------------------------
+// Real data: a trimmed, todo-app copy of one live run (fixtures/real-run), with the merged
+// findings the writeup step produced for it.
+
+const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "real-run");
+const CHECK = join(scripts, "check.mjs");
+
+function fixtureRun({ report = true, mutate } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "review-real-"));
+  roots.push(dir);
+  mkdirSync(join(dir, "out"));
+  const verify = JSON.parse(readFileSync(join(FIXTURE, "verify.json"), "utf8"));
+  const merged = JSON.parse(readFileSync(join(FIXTURE, "report.json"), "utf8"));
+  if (mutate) mutate({ verify, merged });
+  writeFileSync(join(dir, "out", "verify.json"), JSON.stringify(verify));
+  if (report) writeFileSync(join(dir, "out", "report.json"), JSON.stringify(merged));
+  writeFileSync(join(dir, "meta.json"), readFileSync(join(FIXTURE, "meta.json")));
+  writeFileSync(join(dir, "out", "coverage.json"), JSON.stringify({ ran: ["falsifiability", "correctness", "security", "radius", "standards"], failed: [], skipped: [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }] }));
+  writeFileSync(join(dir, "commits.txt"), "a119e9f add search\n");
+  writeFileSync(join(dir, "changed-files.txt"), "todoapp/app.py\ntodoapp/search.py\ntests/test_search.py\n");
+  writeFileSync(join(dir, "diff.patch"), "+a\n".repeat(48) + "-b\n");
+  return dir;
+}
+
+const sections = (text) => text.split("\n").filter((line) => line.startsWith("### "));
+
+describe("the report drawn from merged findings (real data)", () => {
+  it("lists the SQL injection once, though three entries raised it, at the highest severity", () => {
+    const text = render(fixtureRun());
+    assertLayout(text);
+    const heads = sections(text).filter((line) => / F-\d+ /.test(line));
+    assert.equal(heads.length, 4);
+    assert.equal(heads.filter((line) => /concatenates raw q into SQL/.test(line)).length, 1);
+    assert.match(heads[0], /\u{1F534} F-01 · critical · new · verified · Search query concatenates raw q into SQL/u);
+    assert.doesNotMatch(text, /Correctness \d|Security \d|Falsifiability \d|Standards:/);
+  });
+
+  it("prints repository-relative paths everywhere, never the run's root", () => {
+    for (const withReport of [true, false]) {
+      const text = render(fixtureRun({ report: withReport }));
+      assert.doesNotMatch(text, /\/work\/todo/, `report=${withReport}`);
+      assert.match(text, /\*\*Where:\*\* `todoapp\/search\.py:21`/);
+      assert.match(text, /\*\*Evidence:\*\* read `todoapp\/search\.py:21`/);
+    }
+  });
+
+  it("writes a fix, not a correction, and a failure scenario, not the severity argument", () => {
+    const text = render(fixtureRun());
+    const fixes = text.split("\n").filter((line) => line.startsWith("**Fix:**"));
+    const whys = text.split("\n").filter((line) => line.startsWith("**Why:**"));
+    assert.equal(fixes.length, 4);
+    for (const line of [...fixes, ...whys]) assert.doesNotMatch(line, /worker|it stands|lowered|I also|corrections?\b|…/i);
+    for (const line of fixes) assert.match(line, /^\*\*Fix:\*\* [A-Z][a-z]+ /);
+    for (const line of text.split("\n").filter((l) => l.startsWith("**What:**"))) {
+      assert.doesNotMatch(line, /^\*\*What:\*\* (Correctness|Security|Falsifiability|Standards)/);
+    }
+  });
+
+  it("never prints a What line equal to its heading", () => {
+    const text = render(fixtureRun({ mutate: ({ merged }) => { merged.findings[3].what = merged.findings[3].title; } }));
+    for (const part of text.split("\n\n").filter((p) => / F-\d+ /.test(p.split("\n")[0] ?? ""))) {
+      const [heading, ...rest] = part.split("\n");
+      const title = heading.split(" · ").pop().toLowerCase();
+      const what = rest.find((line) => line.startsWith("**What:**"));
+      if (what) assert.notEqual(what.replace("**What:** ", "").replace(/\\$/, "").toLowerCase().replace(/\.$/, ""), title);
+    }
+  });
+
+  it("renders the question as a question with plain options and a default", () => {
+    const text = render(fixtureRun());
+    assert.match(text, /### \u{1F7E3} Q1 · Should the open count cover all of the user's todos or only the matching ones\?/u);
+    assert.match(text, /\*\*Options:\*\* A\) Keep the user-wide total and say so in the key name · B\) Count only/);
+    assert.doesNotMatch(text, /A\) A:|B\) B:/);
+    assert.match(text, /\*\*Default:\*\* A\. The count_open_todos docstring/);
+    assert.match(text, /\*\*Blocks:\*\* nothing/);
+  });
+
+  it("shows ref names whole, abbreviates only SHAs, and counts commits in the singular", () => {
+    const text = render(fixtureRun());
+    assert.match(text, /\| \*\*Reviewed\*\* \| `eval-base\.\.a119e9f5` · 1 commit · 3 files · \+48\/−1 · spec: none \|/u);
+    assert.doesNotMatch(text, /eval-bas\b/);
+  });
+
+  it("lists the engine's own checks when the skill wrote none, with the suite NOT RUN and why", () => {
+    const text = render(fixtureRun());
+    assert.match(text, /\u2705 Findings schema PASS/u);
+    assert.match(text, /\u2705 Verdict check PASS/u);
+    assert.match(text, /\u2705 Report data PASS/u);
+    assert.match(text, /Working tree (PASS|NOT RUN)/);
+    assert.match(text, /\u2B1C Suite and lint NOT RUN \(branch mode runs no suite\)/u);
+    assert.doesNotMatch(text, /none run/);
+  });
+
+  it("keeps the verdict word from the verifier's entries, whatever the report data says", () => {
+    const only = ({ verify, merged }) => {
+      verify.codeReviewFindings = [verify.codeReviewFindings[5]];
+      merged.findings = [];
+      merged.nits = [];
+      merged.questions[0].sources = [0];
+      merged.questions[0].blocks = "merge";
+      merged.dropped.raised = 1;
+    };
+    const text = render(fixtureRun({ mutate: only }));
+    assert.match(text, /\*\*MERGE\*\* · /);
+    assert.doesNotMatch(text, /FIX THEN MERGE/);
+  });
+
+  it("falls back to the verifier's entries with a visible note when report.json is missing", () => {
+    const text = render(fixtureRun({ report: false }));
+    assertLayout(text);
+    assert.match(text, /\*\*Note:\*\* out\/report\.json is missing/);
+    assert.ok(sections(text).filter((line) => / F-\d+ /.test(line)).length > 4, "unmerged entries are listed as raised");
+  });
+
+  it("refuses readiness, and says why, when report.json loses an entry", () => {
+    const text = render(fixtureRun({ mutate: ({ merged }) => { merged.findings[0].sources = [0, 1]; } }));
+    assertLayout(text);
+    assert.match(text, /\u2B1C \*\*READINESS NOT ESTABLISHED\*\* · out\/report\.json breaks its rules/u);
+    assert.match(text, /\*\*Note:\*\* out\/report\.json breaks its rules/);
+  });
+
+  it("puts a path in backticks only for `read <path>` evidence and leaves other evidence alone", () => {
+    const ran = ({ merged }) => { merged.findings[0].evidence = "ran `python -m pytest tests/test_search.py` and it exited 1 (3 failed)"; merged.findings[0].evidenceKind = "run"; };
+    const text = render(fixtureRun({ mutate: ran }));
+    assert.match(text, /\*\*Evidence:\*\* ran `python -m pytest tests\/test_search\.py` and it exited 1 \(3 failed\)/);
+    assert.match(text, /\*\*Evidence:\*\* read `tests\/test_search\.py:14`/);
+  });
+});
+
+function checkReport(mutate) {
+  const dir = fixtureRun({ mutate });
+  const result = spawnSync(process.execPath, [CHECK, "report", dir], { encoding: "utf8" });
+  return { status: result.status, out: result.stdout.trim() };
+}
+
+describe("check.mjs report", () => {
+  it("accepts the fixture's merged findings", () => {
+    assert.deepEqual(checkReport(), { status: 0, out: "report ok" });
+  });
+
+  it("fails when a real entry is in no finding, question or nit", () => {
+    const result = checkReport(({ merged }) => { merged.findings[0].sources = [0, 1]; });
+    assert.equal(result.status, 1);
+    assert.match(result.out, /entry 2 \(Standards: possible Primitive Obsession/);
+  });
+
+  it("fails when an entry is in two items", () => {
+    const result = checkReport(({ merged }) => { merged.findings[3].sources = [9, 0]; });
+    assert.equal(result.status, 1);
+    assert.match(result.out, /source 0 is also in findings\/0/);
+  });
+
+  it("fails when a merged finding is less severe than its sources", () => {
+    const result = checkReport(({ merged }) => { merged.findings[0].severity = "major"; });
+    assert.match(result.out, /severity major is below its sources' highest/);
+  });
+
+  it("fails when a nit holds a major entry or a finding hides a newer source as pre-existing", () => {
+    const nit = checkReport(({ merged }) => { merged.nits[0].sources = [6]; merged.findings[1].sources = [7]; });
+    assert.match(nit.out, /nits\/0: holds a blocking or major entry/);
+    const old = checkReport(({ merged }) => { merged.findings[0].scope = "pre-existing"; });
+    assert.match(old.out, /scope pre-existing, but a source is introduced/);
+  });
+
+  it("fails on a question that is not a question, or has one option or a bad default", () => {
+    const result = checkReport(({ merged }) => {
+      merged.questions[0].question = "Count all of the user's todos.";
+      merged.questions[0].options = ["only one"];
+      merged.questions[0].default = 4;
+    });
+    assert.match(result.out, /does not end in "\?"/);
+    assert.match(result.out, /needs two or three options/);
+    assert.match(result.out, /default is not an option index/);
+  });
+
+  it("fails on a finding that holds a question's entry, an unknown index and a wrong dropped count", () => {
+    const result = checkReport(({ merged }) => {
+      merged.findings[0].sources = [0, 1, 2, 5];
+      merged.questions[0].sources = [42];
+      merged.dropped.raised = 3;
+    });
+    assert.match(result.out, /holds a business-decision/);
+    assert.match(result.out, /source 42 is not an entry index/);
+    assert.match(result.out, /dropped\.raised is 3, the verifier raised 10/);
+  });
+
+  it("fails on a declined entry used as a source, and on a title over eight words", () => {
+    const result = checkReport(({ verify, merged }) => {
+      verify.codeReviewFindings[9].verdict = "DECLINED";
+      merged.findings[0].title = "one two three four five six seven eight nine";
+    });
+    assert.match(result.out, /source 9 is DECLINED, not a real finding/);
+    assert.match(result.out, /title is longer than eight words/);
+  });
+
+  it("fails on data that breaks the schema", () => {
+    const result = checkReport(({ merged }) => { delete merged.findings[0].why; });
+    assert.equal(result.status, 1);
+    assert.match(result.out, /missing required field "why"/);
+  });
+});
+
+describe("questions drawn from the verifier's entries", () => {
+  it("strips letters the verifier put in front of its options, so none prints twice", () => {
+    const entryWithOptions = entry({
+      kind: "business-decision",
+      claim: "Should archived lists keep their tasks",
+      decision: decision({ options: ["A: Keep the tasks", "B) Drop the tasks"] }),
+    });
+    const text = render(runDir([entryWithOptions]));
+    assert.match(text, /\*\*Options:\*\* A\) Keep the tasks · B\) Drop the tasks/);
+    assert.doesNotMatch(text, /A\) A:|B\) B\)/);
+  });
+});

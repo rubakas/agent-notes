@@ -7,7 +7,7 @@ export const meta = {
     { title: 'Brief', detail: 'what the change is and what it is for' },
     { title: 'Review', detail: 'blast radius, falsifiability, delivery, correctness, security, standards, spec' },
     { title: 'Verify', detail: 'an independent check of every claim against the files' },
-    { title: 'Synthesis', detail: 'one prioritised report from the verified findings only' },
+    { title: 'Synthesis', detail: 'one prioritised report from the verified findings only, and the same findings merged into the structured data the report is drawn from' },
   ],
 }
 
@@ -23,7 +23,8 @@ const MODELS = {
   "standards": "sonnet",
   "spec": "haiku",
   "verify": "opus",
-  "synthesis": "opus"
+  "synthesis": "opus",
+  "writeup": "sonnet"
 }
 
 const SCHEMAS = @@SCHEMAS@@
@@ -68,7 +69,7 @@ const NO_SPEC_FINDINGS =
 // The af prompts stay byte for byte as they were ported; the two added dimensions reach the
 // verifier and the synthesis through these sections, appended when the prompt is rendered.
 const VERIFY_EXTRA =
-  '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
+  '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`. `evidenceKind` is optional: `run` only when you executed a command and name it, with its result, in `severityRationale`; otherwise `read`.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
 const SYNTHESIS_EXTRA =
   '\n\nTwo further dimensions are covered beyond the five named above: standards (whether the change follows the repository\u0027s documented standards and the baseline smells) and spec (whether the code implements what the originating spec asked). Give each its own line in the "Searched and not found" section, on the same terms as the other dimensions. Label every finding with the dimension that produced it: a claim that begins `Standards:` or `Spec:` came from that dimension. When two dimensions report the same defect, merge them into one finding and name both.'
 
@@ -197,13 +198,40 @@ const verify = await required(
 
 // Synthesis is handed the verifier's output and nothing else, by construction.
 phase('Synthesis')
-const synthesis = await agent(
-  render(PROMPTS.synthesis + SYNTHESIS_EXTRA, { verify: text(verify) }),
-  options('synthesis', 'Synthesis', MODELS.synthesis)
-)
+
+// The writeup merges the verified entries into the structured data the report is drawn from. It
+// reads the verifier's entries, each with its index, and runs beside the synthesis, so it adds no
+// waiting time. It is optional: when it fails the report falls back to the verifier's entries.
+const entryLines =
+  verify && Array.isArray(verify.codeReviewFindings)
+    ? verify.codeReviewFindings.map((entry, index) => JSON.stringify(Object.assign({ index: index }, entry))).join('\n')
+    : text(verify)
+async function writeup() {
+  try {
+    const out = await agent(
+      render(PROMPTS.writeup, { verify: entryLines }),
+      options('writeup', 'Synthesis', MODELS.writeup, { schema: SCHEMAS.report })
+    )
+    if (out !== null && out !== undefined) return out
+    log('writeup returned no output - the report will be drawn from the verifier entries')
+  } catch (err) {
+    log('writeup failed (' + (err && err.message ? String(err.message) : String(err)) + ') - the report will be drawn from the verifier entries')
+  }
+  return null
+}
+
+const [synthesis, reportData] = await parallel([
+  () =>
+    agent(
+      render(PROMPTS.synthesis + SYNTHESIS_EXTRA, { verify: text(verify) }),
+      options('synthesis', 'Synthesis', MODELS.synthesis)
+    ),
+  writeup,
+])
 if (synthesis === null || synthesis === undefined) log('synthesis returned no output')
 
 const result = { synthesis: synthesis, verify: verify }
+if (reportData !== null && reportData !== undefined) result.report = reportData
 
 // Which review dimensions ran, failed or were skipped - known here and nowhere else, so the
 // merge verdict (check.mjs verdict) never has to guess it from prose. radius is required: had it
