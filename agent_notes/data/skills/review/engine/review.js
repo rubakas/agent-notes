@@ -1099,13 +1099,40 @@ const VERIFY_GROUPS =
   '\n\n<input>\nThe findings of this call arrive deduplicated: each numbered entry \x60[g<n>]\x60 is ONE defect that one or more steps reported, with its location, whether it is about code or about a test, the severity first proposed and a one-sentence claim; the \x60also reported\x60 lines are the other wordings of the same defect. Settle each entry once and write exactly one entry per \x60[g<n>]\x60 in your output; none vanishes and none is split. The sentence is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
 // The pointers below are substituted for EVERY occurrence of their placeholder, prose
 // mentions included, so each reads as a noun phrase.
-const MATERIAL =
+// What each step is told to read of the material. A pointer holds no parenthesis inside its brackets.
+// The sections a step does not need are named, so that it does not page through them: the spec sources
+// reach the steps that judge a spec through their own pointer, and a diff is searched, not read, by the
+// steps that only look things up in it.
+const materialPointer = (instruction) =>
   'the review material in the file \x60' + runDir + '/material.md\x60 (the baseline, diff, commits, changed files, ' +
-  'paths withheld by credential policy, history probes and spec sources of the change under review; read ALL of it - ' +
-  'page through it with Read offset/limit until the end - and open the full artefact files its section headings name)'
+  'paths withheld by credential policy, history probes and spec sources of the change under review; ' + instruction + ')'
+const PAGE = 'page through a section with Read offset/limit until it ends'
+// correctness, security, standards, spec and radius: the whole change except the spec sources.
+const MATERIAL_CODE = materialPointer(
+  'read every section except \x60## spec sources\x60, which is not your input: ' + PAGE + ', and open the full artefact file a section heading names only where its text is capped and you need what it left out'
+)
+// falsifiability: the changed files, then the hunks of the tests and of the code under test.
+const MATERIAL_TESTS = materialPointer(
+  'read \x60## changed files\x60 and \x60## baseline\x60 in full, then only the hunks of \x60## diff\x60 that belong to a changed test file or to the code a test of the change exercises: find a file with Grep for its \x60diff --git\x60 line and Read from there. Skip \x60## spec sources\x60 and \x60## commits\x60. ' +
+  'Open the full artefact file a heading names only where its section is capped and you need what it left out'
+)
+// brief: the intent of the change, not a review of it.
+const MATERIAL_BRIEF = materialPointer(
+  'read \x60## baseline\x60, \x60## commits\x60, \x60## changed files\x60 and \x60## spec sources\x60 in full. Of \x60## diff\x60 list the files with Grep for \x60diff --git\x60 and read only the hunks you need to say what a changed file is for. Skip \x60## history probes\x60'
+)
+// delivery: the spec sources in full, the change by lookup.
+const MATERIAL_DELIVERY = materialPointer(
+  'read \x60## spec sources\x60 in full, then \x60## baseline\x60, \x60## commits\x60 and \x60## changed files\x60. Look in \x60## diff\x60 only for what a requirement points at: Grep it for the file or identifier and Read those hunks, never the whole diff. ' +
+  'Open the full spec file only where its section ends in a cut marker'
+)
+// verify: the evidence the Scope probe is settled from, and the hunks of the findings it carries.
+const MATERIAL_VERIFY = materialPointer(
+  'read \x60## baseline\x60, \x60## commits\x60, \x60## changed files\x60 and \x60## history probes\x60 for the Scope probe. Look in \x60## diff\x60 only for the files of the findings you carry: Grep it for each file and Read those hunks. Read \x60## spec sources\x60 only when a finding begins \x60Spec:\x60 or you adjudicate a delivery entry. ' +
+  'Open each cited file only at the cited range and what its code calls, never the whole file'
+)
 const PLAN = ARGS.plan ? String(ARGS.plan) : ''
 const SPEC_SOURCES = hasSpecs
-  ? 'the "## spec sources" sections of \x60' + runDir + '/material.md\x60 (read all of them) and the full spec files in \x60' +
+  ? 'the "## spec sources" sections of \x60' + runDir + '/material.md\x60 (read all of them), and, only for a source whose section ends in a cut marker, its full spec file in \x60' +
     runDir + '/specs/\x60'
   : '(no spec sources were provided)'
 
@@ -1188,11 +1215,13 @@ async function required(name, phaseTitle, vars, extra, suffix) {
 
 phase('Brief')
 const brief = text(
-  await optional('brief', 'Brief', { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES })
+  await optional('brief', 'Brief', { material: MATERIAL_BRIEF, plan: PLAN, specSources: SPEC_SOURCES })
 )
 
 phase('Review')
-const base = { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
+const base = { material: MATERIAL_CODE, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
+const testsVars = Object.assign({}, base, { material: MATERIAL_TESTS })
+const deliveryVars = Object.assign({}, base, { material: MATERIAL_DELIVERY })
 const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOURCES, smells: SMELLS, commandRule: COMMAND_RULE })
 
 // What a verify call that does not carry a dimension is told in its place.
@@ -1203,8 +1232,8 @@ function partMaterial(part) {
     'the review material of part ' + part.n + ' of ' + PARTS.length + ' in the file \x60' + runDir + '/material.part-' + part.n +
     '.md\x60 (this part\u0027s diff hunks only; read ALL of it - page through it with Read offset/limit until the end). ' +
     'The change is larger than this part: its ' + PART_FILES.length + ' changed files are ' + PART_FILES.join(', ') +
-    '; the whole change, with its baseline, commits, history probes and spec sources, is in \x60' + runDir + '/material.md\x60. ' +
-    'Review this part, but read any file of the repository freely, in any part, and open the full artefact files the material names. ' +
+    '; the whole change, with its baseline, commits and history probes, is in \x60' + runDir + '/material.md\x60, of which you need only those sections: its diff and its spec sources are not your input, and the other parts are reviewed elsewhere. ' +
+    'Review this part, and open a file of the repository, in any part, only to follow a call, a type or a value out of this part\u0027s hunks. ' +
     'A concern that depends on code in another part is yours to report: name that part, never drop it'
   )
 }
@@ -1233,8 +1262,8 @@ if (PARTS.length === 0) {
       ])
       return { radiusOut: radiusResult, correctnessOut: correctnessOut, securityOut: securityOut }
     },
-    () => worker('falsifiability', base),
-    () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
+    () => worker('falsifiability', testsVars),
+    () => (hasSpecs ? worker('delivery', deliveryVars, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
     () => worker('standards', standardsVars),
     () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
   ])
@@ -1271,8 +1300,8 @@ if (PARTS.length === 0) {
     },
     async () => {
       const [falsifiabilityOut, delivered, standardsOut, specOut] = await parallel([
-        () => worker('falsifiability', base),
-        () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
+        () => worker('falsifiability', testsVars),
+        () => (hasSpecs ? worker('delivery', deliveryVars, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
         () => worker('standards', standardsVars),
         () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
       ])
@@ -1328,7 +1357,7 @@ function indexedFindings() {
 }
 
 phase('Verify')
-const verifyCommon = Object.assign({}, base, { radius: text(radiusOut) })
+const verifyCommon = Object.assign({}, base, { material: MATERIAL_VERIFY, radius: text(radiusOut) })
 const indexed = indexedFindings()
 let verify
 let dedupeSummary

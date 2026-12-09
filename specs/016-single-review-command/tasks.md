@@ -95,6 +95,9 @@ Changes made after the quality gate runs, each in its own commit on the branch; 
 - Confinement: every step prompt names the repository root; a step reports reads outside it; `check.mjs` and `review-eval reads` enforce it; a harness result file under `tool-results/toolu_*` is not a read (16k).
 - Callers outside the change: the radius step answers a required `External callers` section, which correctness and security already receive; a short defect-class checklist in the correctness prompt (16m).
 - One verify per defect: findings index, script merge, chunked verify, shorter verifier and spec/delivery output (16l).
+- The caller list is complete or it is a finding: the radius step enumerates each kind of caller from the place that registers it, one line per registered caller with its registration, its path to the changed behaviour and its guard or `no guard`, and ends `N registered, N traced`; correctness treats a `no guard` line as a candidate finding and fewer traced than registered as a coverage gap (16m).
+- Case bases are pinned commits and `materialise` refuses an empty range; three keyword lists were widened with phrases a real run used; `score` prints the title of a near miss on stderr.
+- What each step reads: a pointer per step names the sections of the material it needs (16n).
 
 ## Dependencies
 

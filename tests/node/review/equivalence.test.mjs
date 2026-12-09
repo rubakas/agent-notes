@@ -224,6 +224,20 @@ function splitBlock(prompt) {
   return { head: index === -1 ? before : before.slice(0, index), block };
 }
 
+// Each step is now told which sections of the material to read, so its pointer to material.md and the
+// pointer to the spec files say less than the original's "read ALL of it". The new pointers are put back
+// to the original text here, so the comparison still covers every other character of the prompt; that each
+// step got its own pointer is pinned in tests/node/review/reads.test.mjs.
+const MATERIAL_POINTER = /the review material in the file `[^`]*material\.md` \([^)]*\)/g;
+const SPEC_POINTER = /the "## spec sources" sections of `[^`]*material\.md`[^`]*`[^`]*\/specs\/`/g;
+function withOriginalPointers(head, original) {
+  const material = original.match(MATERIAL_POINTER);
+  const specs = original.match(SPEC_POINTER);
+  let out = material ? head.replace(MATERIAL_POINTER, material[0]) : head;
+  if (specs) out = out.replace(SPEC_POINTER, specs[0]);
+  return out;
+}
+
 describe("the built engine is equivalent to the agent-flows engine at d746331", () => {
   for (const scenario of SCENARIOS) {
     it(scenario.name, async () => {
@@ -239,7 +253,7 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       );
       for (const [index, call] of inherited.entries()) {
         const expected = original[index].prompt;
-        const { head } = splitBlock(call.prompt);
+        const head = withOriginalPointers(splitBlock(call.prompt).head, expected);
         if (EXTENDED_PROMPTS.includes(call.opts.label)) {
           assert.ok(carriesEveryLine(head, expected), `${call.opts.label}: a line of the original prompt is missing or reordered`);
         } else if (SHORTENED_PROMPTS.includes(call.opts.label)) {
