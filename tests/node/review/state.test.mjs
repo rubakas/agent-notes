@@ -101,7 +101,7 @@ function makeEnv(t, config = {}) {
       });
     },
     scan: () => env.run(["scan", "--repo-root", root, "--config", cfgFile]),
-    cmd: (...args) => env.run([...args, "--repo-root", root]),
+    cmd: (...args) => env.run([...args, "--repo-root", root, "--config", cfgFile]),
     readState: () => JSON.parse(readFileSync(env.stateFile, "utf8")),
     gitLog: () => readLog(`${path.join(base, "calls")}.git`),
     ghLog: () => readLog(`${path.join(base, "calls")}.gh`),
@@ -137,6 +137,7 @@ const pr = (number, head, extra = {}) => ({
   title: `PR ${number}`,
   author: { login: "alice" },
   updatedAt: "2026-01-01T00:00:00Z",
+  isCrossRepository: false,
   ...extra,
 });
 
@@ -260,12 +261,12 @@ test("a closed PR that still has a worktree is listed with its cleanup command",
     r.json.closed.map((c) => c.number),
     ["1", "9"],
   );
-  assert.equal(r.json.closed[0].cleanup, `git -C ${env.root} worktree remove ${path.join(env.root, ".worktrees", "1")}`);
+  assert.equal(r.json.closed[0].cleanup, `git -C '${env.root}' worktree remove '${path.join(env.root, ".worktrees", "1")}'`);
   assert.equal(env.readState().prs["1"].status, "closed");
 
   assert.equal(env.cmd("index").status, 0);
   const index = readFileSync(env.indexFile, "utf8");
-  assert.match(index, /worktree remove .*\.worktrees\/1`/);
+  assert.match(index, /worktree remove '.*\.worktrees\/1'`/);
 });
 
 test("a PR beyond gh's list cap is not reported closed", (t) => {
@@ -382,7 +383,10 @@ test("suite-pending is listed on the next scan until a clean review clears it", 
 
   const r = env.scan();
   assert.deepEqual(r.json.review, []);
-  assert.deepEqual(r.json.suitePending, [{ number: "1", head, report: "/r.md" }]);
+  assert.equal(r.json.suitePending.length, 1);
+  const { runChecks, ...rest } = r.json.suitePending[0];
+  assert.deepEqual(rest, { number: "1", head, report: "/r.md", fork: false });
+  assert.equal(runChecks[1], "--same-repo");
 
   assert.equal(env.cmd("begin", "1", head).status, 0);
   assert.equal(env.cmd("done", "1", head, "/r.md", "ok").status, 0);
@@ -524,24 +528,91 @@ test("a config file that does not exist stops the scan and names its path", (t) 
   assert.ok(r.stderr.includes(`no config for this repository: ${missing}`), r.stderr);
 });
 
-test("a fork PR is marked in the scan and in select, a same-repository PR is not", (t) => {
-  const env = makeEnv(t);
-  const head1 = env.commit(env.baseSha, "a1", 1);
-  const head2 = env.commit(env.baseSha, "b1", 2);
-  const head3 = env.commit(env.baseSha, "c1", 3);
-  env.setList([
-    pr(1, head1, { isCrossRepository: true }),
-    pr(2, head2, { isCrossRepository: false }),
-    pr(3, head3),
-  ]);
+test("an explicit false is the only same-repository value: missing, null and strings are forks", (t) => {
+  const env = makeEnv(t, { maxPerTick: 10 });
+  const values = [
+    [1, { isCrossRepository: false }, false],
+    [2, { isCrossRepository: true }, true],
+    [3, { isCrossRepository: undefined }, true],
+    [4, { isCrossRepository: null }, true],
+    [5, { isCrossRepository: "false" }, true],
+    [6, { isCrossRepository: 0 }, true],
+  ];
+  const heads = values.map(([n]) => env.commit(env.baseSha, `p${n}`, n));
+  env.setList(values.map(([n, extra], index) => pr(n, heads[index], extra)));
   const scan = env.scan();
   assert.equal(scan.status, 0, scan.stderr);
-  const forkOf = Object.fromEntries(scan.json.review.map((entry) => [entry.number, entry.fork]));
-  assert.deepEqual(forkOf, { 1: true, 2: false, 3: false });
+  const flagOf = Object.fromEntries(scan.json.review.map((entry) => [entry.number, [entry.fork, entry.runChecks[1]]]));
+  assert.deepEqual(flagOf, {
+    1: [false, "--same-repo"],
+    2: [true, "--fork"],
+    3: [true, "--fork"],
+    4: [true, "--fork"],
+    5: [true, "--fork"],
+    6: [true, "--fork"],
+  });
 
-  env.setView(pr(1, head1, { isCrossRepository: true }));
-  const selected = env.cmd("select", "1");
+  env.setView(pr(3, heads[2], { isCrossRepository: undefined }));
+  const selected = env.cmd("select", "3");
   assert.equal(selected.json.review[0].fork, true);
+  assert.equal(selected.json.review[0].runChecks[1], "--fork");
+  env.setView(pr(1, heads[0]));
+  assert.equal(env.cmd("select", "1").json.review[0].runChecks[1], "--same-repo");
+});
+
+test("the run-checks argv names the script, the worktree, the logs and the config", (t) => {
+  const env = makeEnv(t);
+  const head = env.commit(env.baseSha, "a1", 1);
+  env.setList([pr(1, head)]);
+  const [entry] = env.scan().json.review;
+  assert.deepEqual(entry.runChecks.slice(2), [
+    path.join(env.root, ".worktrees", "1"),
+    path.join(env.root, "tmp", "1-review", head.slice(0, 8), "checks"),
+    env.cfgFile,
+  ]);
+  assert.ok(entry.runChecks[0].endsWith(path.join("scripts", "pr", "run-checks.sh")));
+});
+
+test("a fork PR whose suite was deferred is still a fork on the next scan", (t) => {
+  const env = makeEnv(t);
+  const head = env.commit(env.baseSha, "a1", 1);
+  env.setList([pr(1, head, { isCrossRepository: true })]);
+  assert.equal(env.scan().status, 0);
+  assert.equal(env.cmd("begin", "1", head).status, 0);
+  assert.equal(env.cmd("suite-pending", "1").status, 0);
+  assert.equal(env.cmd("done", "1", head, "/r.md", "ok").status, 0);
+  const [pending] = env.scan().json.suitePending;
+  assert.equal(pending.fork, true);
+  assert.equal(pending.runChecks[1], "--fork");
+});
+
+test("a config with the wrong type for a key stops the scan and names the key", (t) => {
+  const cases = [
+    ["setup", "make"],
+    ["setup", [1]],
+    ["suite", ["rspec"]],
+    ["lint", "rubocop"],
+    ["lint", [null]],
+    ["runChecksOnForks", "true"],
+    ["suiteGuard", 3],
+  ];
+  for (const [key, value] of cases) {
+    const env = makeEnv(t, { [key]: value });
+    env.setList([]);
+    const r = env.scan();
+    assert.equal(r.status, 2, `${key}=${JSON.stringify(value)}`);
+    assert.ok(r.stderr.includes(`"${key}" must be`), r.stderr);
+  }
+  const env = makeEnv(t, { setup: ["a"], suite: "b", lint: ["c"], runChecksOnForks: false, suiteGuard: "d" });
+  env.setList([]);
+  assert.equal(env.scan().status, 0);
+});
+
+test("select needs the config too and stops without it", (t) => {
+  const env = makeEnv(t);
+  const r = env.run(["select", "1", "--repo-root", env.root]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /no config for this repository/);
 });
 
 test("only read commands reach gh and git", (t) => {

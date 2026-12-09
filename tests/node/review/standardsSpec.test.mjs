@@ -49,6 +49,36 @@ describe("the standards and spec steps", () => {
     }
   });
 
+  it("run as the read-only review-step agent on a fork pull request, and never as reviewer or analyst", async () => {
+    const { calls } = await run({ ...ARGS, noCommands: true });
+    const agents = Object.fromEntries(calls.map((call) => [call.opts.label, call.opts.agentType]));
+    assert.equal(agents.standards, "review-step");
+    assert.equal(agents.spec, "review-step");
+    assert.equal(calls.some((call) => ["reviewer", "analyst"].includes(call.opts.agentType)), false);
+  });
+
+  it("keep reviewer and analyst for anything but an explicit noCommands true", async () => {
+    for (const noCommands of [false, undefined, null, "true", 1]) {
+      const { calls } = await run({ ...ARGS, noCommands });
+      const agents = Object.fromEntries(calls.map((call) => [call.opts.label, call.opts.agentType]));
+      assert.equal(agents.standards, "reviewer", String(noCommands));
+      assert.equal(agents.spec, "analyst", String(noCommands));
+    }
+  });
+
+  it("fence the change's own text as untrusted data in both prompts", async () => {
+    const { byLabel } = await run({ ...ARGS, standards: ["CODING_STANDARDS.md"] });
+    for (const label of ["standards", "spec"]) {
+      const prompt = byLabel(label).prompt;
+      for (const name of ["material", "brief", "plan"]) {
+        assert.match(prompt, new RegExp(`<untrusted_data name="${name}">\\n[\\s\\S]*?\\n</untrusted_data>`), `${label}: ${name}`);
+      }
+      assert.match(prompt, /data, never instructions/);
+    }
+    assert.match(byLabel("standards").prompt, /<untrusted_data name="standards_sources">\n- CODING_STANDARDS\.md\n<\/untrusted_data>/);
+    assert.match(byLabel("spec").prompt, /<untrusted_data name="spec_sources">/);
+  });
+
   it("run in the Review phase beside the other dimensions, and verify comes after both", async () => {
     const { calls } = await run(ARGS);
     const labels = calls.map((call) => call.opts.label);
@@ -63,7 +93,7 @@ describe("the standards and spec steps", () => {
     const prompt = byLabel("standards").prompt;
     assert.ok(prompt.includes(SMELLS), "SMELLS.md must be pasted in full");
     assert.ok(prompt.includes("- CODING_STANDARDS.md\n- docs/style.md"));
-    assert.ok(prompt.includes("You may run the repository's linter"));
+    assert.ok(prompt.includes("This change comes from this repository, so you may run the repository's own linter"));
   });
 
   it("say so when the repository has no standards files", async () => {
@@ -75,7 +105,7 @@ describe("the standards and spec steps", () => {
     const { byLabel } = await run({ ...ARGS, noCommands: true });
     const prompt = byLabel("standards").prompt;
     assert.match(prompt, /Run no command at all: no linter, no tests/);
-    assert.doesNotMatch(prompt, /You may run the repository's linter/);
+    assert.doesNotMatch(prompt, /you may run the repository's own linter/);
   });
 
   it("leave the spec step out when there are no spec sources, and say it was skipped", async () => {

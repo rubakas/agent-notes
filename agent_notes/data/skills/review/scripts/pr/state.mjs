@@ -4,7 +4,7 @@
 // and only for reads: `gh pr list|view`, `git fetch|merge-base|cat-file`.
 //
 //   node state.mjs scan --config <file> [--repo-root <dir>]
-//   node state.mjs select <n> [--repo-root <dir>]
+//   node state.mjs select <n> --config <file> [--repo-root <dir>]
 //   node state.mjs begin <n> <head>
 //   node state.mjs done <n> <head> <report> <verdict>
 //   node state.mjs fail <n> <why>
@@ -29,7 +29,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NUM_RE = /^[1-9][0-9]{0,8}$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
@@ -49,6 +51,7 @@ const die = (code, message) => {
 
 const now = () => new Date().toISOString();
 const short = (sha) => (sha ? sha.slice(0, 8) : "");
+const shq = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
 function run(cmd, args, cwd, timeout = 120_000) {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
@@ -163,7 +166,8 @@ function normPr(raw) {
     base,
     headRef: REF_RE.test(headRef) ? headRef : "",
     isDraft: raw.isDraft === true,
-    fork: raw.isCrossRepository === true,
+    // Anything but an explicit false is a fork: an unknown origin is never trusted.
+    fork: raw.isCrossRepository !== false,
     title: typeof raw.title === "string" ? raw.title : "",
     author: typeof raw.author?.login === "string" ? raw.author.login : "",
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
@@ -183,8 +187,32 @@ function loadConfig(root, opts) {
   } catch {
     return die(2, `${file} is not valid JSON`);
   }
+  if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg)) die(2, `${file} must hold a JSON object`);
+  const isStrings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  const shapes = {
+    setup: [isStrings, "an array of strings"],
+    suite: [(value) => typeof value === "string", "a string"],
+    lint: [isStrings, "an array of strings"],
+    suiteGuard: [(value) => typeof value === "string", "a string"],
+    runChecksOnForks: [(value) => typeof value === "boolean", "a boolean"],
+    includeDrafts: [(value) => typeof value === "boolean", "a boolean"],
+  };
+  for (const [key, [valid, expected]] of Object.entries(shapes)) {
+    if (key in cfg && !valid(cfg[key])) die(2, `${file}: "${key}" must be ${expected}`);
+  }
   const max = Number.isInteger(cfg.maxPerTick) && cfg.maxPerTick >= 1 ? cfg.maxPerTick : 3;
-  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true };
+  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, file };
+}
+
+// The argv for run-checks.sh up to the phase. The fork flag is decided here, never by the caller.
+function runChecksArgv(root, pr, cfg) {
+  return [
+    path.join(SCRIPT_DIR, "run-checks.sh"),
+    pr.fork ? "--fork" : "--same-repo",
+    worktreeDir(root, pr.number),
+    path.join(root, "tmp", `${pr.number}-review`, short(pr.head), "checks"),
+    cfg.file,
+  ];
 }
 
 // ---- classification ----
@@ -313,7 +341,13 @@ function cmdScan(root, opts) {
       continue;
     }
     if (entry.suitePending) {
-      out.suitePending.push({ number: pr.number, head: pr.head, report: entry.report ?? null });
+      out.suitePending.push({
+        number: pr.number,
+        head: pr.head,
+        report: entry.report ?? null,
+        fork: pr.fork,
+        runChecks: runChecksArgv(root, pr, cfg),
+      });
     } else if (entry.seenUpdatedAt && Date.parse(pr.updatedAt) > Date.parse(entry.seenUpdatedAt)) {
       out.commentsOnly.push({ number: pr.number, head: pr.head, updatedAt: pr.updatedAt });
       recordComments.push(pr);
@@ -330,7 +364,7 @@ function cmdScan(root, opts) {
       out.skipped.push({ number: pr.number, reason: planned.error });
       continue;
     }
-    out.review.push(planned);
+    out.review.push({ ...planned, runChecks: runChecksArgv(root, pr, cfg) });
     observe(root, pr, () => ({ observed: { head: pr.head, updatedAt: pr.updatedAt } }));
   }
   for (const pr of recordComments) {
@@ -357,14 +391,15 @@ function cmdScan(root, opts) {
       }
       const dir = worktreeDir(root, number);
       if (existsSync(dir)) {
-        out.closed.push({ number, worktree: dir, cleanup: `git -C ${root} worktree remove ${dir}` });
+        out.closed.push({ number, worktree: dir, cleanup: `git -C ${shq(root)} worktree remove ${shq(dir)}` });
       }
     }
   }
   return out;
 }
 
-function cmdSelect(root, number) {
+function cmdSelect(root, number, opts) {
+  const cfg = loadConfig(root, opts);
   const n = checkNumber(number);
   const raw = ghJson(root, ["pr", "view", n, "--json", `${PR_FIELDS},state`]);
   const pr = normPr(raw);
@@ -382,7 +417,7 @@ function cmdSelect(root, number) {
     out.skipped.push({ number: n, reason: planned.error });
     return out;
   }
-  out.review.push({ ...planned, prState: pr.state, isDraft: pr.isDraft });
+  out.review.push({ ...planned, prState: pr.state, isDraft: pr.isDraft, runChecks: runChecksArgv(root, pr, cfg) });
   observe(root, pr, () => ({ observed: { head: pr.head, updatedAt: pr.updatedAt } }));
   return out;
 }
@@ -485,7 +520,7 @@ function cmdIndex(root) {
     const entry = state.prs[n];
     let cleanup = "";
     if (entry.status === "closed" && existsSync(worktreeDir(root, n))) {
-      cleanup = `\`git -C ${root} worktree remove ${worktreeDir(root, n)}\``;
+      cleanup = `\`git -C ${shq(root)} worktree remove ${shq(worktreeDir(root, n))}\``;
     }
     const pending = entry.status === "closed" ? [pendingItems(entry), "closed"].filter(Boolean).join("; ") : pendingItems(entry);
     lines.push(
@@ -529,7 +564,7 @@ function main(argv) {
     case "scan":
       return cmdScan(root, opts);
     case "select":
-      return cmdSelect(root, args[0]);
+      return cmdSelect(root, args[0], opts);
     case "begin":
       return cmdBegin(root, args[0], args[1]);
     case "done":

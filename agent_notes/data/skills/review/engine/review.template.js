@@ -48,17 +48,18 @@ if (!ARGS || !ARGS.runDir) {
 const runDir = String(ARGS.runDir)
 const hasSpecs = ARGS.hasSpecs === true
 
-// Standards and Spec run as the project's reviewer and analyst agents, not as review-step.
-const AGENTS = { standards: 'reviewer', spec: 'analyst' }
+// A change that comes from a fork is read, never run: Standards and Spec then use the read-only
+// review-step agent, which has no Bash. Any other change gets the project's reviewer and analyst.
+const NO_COMMANDS = ARGS.noCommands === true
+const AGENTS = NO_COMMANDS ? {} : { standards: 'reviewer', spec: 'analyst' }
 
 const STANDARDS_SOURCES =
   Array.isArray(ARGS.standards) && ARGS.standards.length > 0
     ? ARGS.standards.map((file) => '- ' + String(file)).join('\n')
     : '(no standards files were found in this repository; apply the baseline smells only)'
-const COMMAND_RULE =
-  ARGS.noCommands === true
-    ? 'Run no command at all: no linter, no tests, nothing from the checkout under review. Read files only, because this change comes from a fork and its code must not run on this machine.'
-    : 'You may run the repository\u0027s linter on the changed files when it is configured, as long as the command writes no file and contacts no host.'
+const COMMAND_RULE = NO_COMMANDS
+  ? 'Run no command at all: no linter, no tests, nothing from the checkout under review. Read files only, because this change comes from a fork and its code must not run on this machine.'
+  : 'This change comes from this repository, so you may run the repository\u0027s own linter on the changed files when it is configured, as long as the command writes no file and contacts no host. Run nothing else.'
 
 const NO_SPECS = '{"specSourcesProvided":false,"codeReviewDelivery":[]}'
 const NO_SPEC_FINDINGS =
