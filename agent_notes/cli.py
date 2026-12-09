@@ -343,9 +343,10 @@ def _main():
 
     # hook
     p_hook = subparsers.add_parser("hook", help="Claude Code hook integrations")
-    p_hook.add_argument("subaction", choices=["memory-bridge", "precompact-memory-bridge", "session-discover", "guard-credentials",
-        "brain-session-start", "brain-prompt", "brain-session-end"],
-        help="Hook to run")
+    # No `choices`: argparse would exit 2 on an unknown name, and a hook that exits 2 blocks the
+    # user's prompt. An unknown name is reported by the handler and exits 0.
+    p_hook.add_argument("subaction", help="Hook to run: memory-bridge, precompact-memory-bridge, "
+        "session-discover, guard-credentials, brain-session-start, brain-prompt, brain-session-end")
 
     # cost-report
     p_cost_report = subparsers.add_parser("cost-report", help="Report token usage and cost for the current AI session")

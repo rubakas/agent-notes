@@ -1,7 +1,6 @@
 """Claude Code hook entry points for the brain. Every path returns normally, so every path exits 0."""
 
 from __future__ import annotations
-import functools
 import json
 import os
 import sys
@@ -16,17 +15,6 @@ SESSION_START_CAP = 6000
 PROMPT_CAP = 2000
 SESSION_START_LIMIT = 10
 PROMPT_LIMIT = 3
-
-
-def _safely(fn):
-    """A hook that raises must still exit 0: exit 2 would reject the user's prompt."""
-    @functools.wraps(fn)
-    def wrapper() -> None:
-        try:
-            fn()
-        except Exception as exc:
-            print(f"agent-notes brain hook: {type(exc).__name__}: {exc}", file=sys.stderr)
-    return wrapper
 
 
 def _payload() -> dict:
@@ -51,7 +39,6 @@ def _connect(root: Path):
         return None
 
 
-@_safely
 def session_start() -> None:
     payload = _payload()
     settings = brain_settings()
@@ -69,7 +56,6 @@ def session_start() -> None:
         print(text)
 
 
-@_safely
 def prompt() -> None:
     payload = _payload()
     settings = brain_settings()
@@ -89,7 +75,6 @@ def prompt() -> None:
         print(framed)
 
 
-@_safely
 def session_end() -> None:
     payload = _payload()
     settings = brain_settings()

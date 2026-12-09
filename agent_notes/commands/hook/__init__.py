@@ -55,20 +55,23 @@ def hook(subaction: str) -> None:
         _session_discover()
     elif subaction == "guard-credentials":
         _guard_credentials()
-    elif subaction in _BRAIN_HOOKS:
+    elif subaction in ("brain-session-start", "brain-prompt", "brain-session-end"):
         _brain_hook(subaction)
-
-
-_BRAIN_HOOKS = ("brain-session-start", "brain-prompt", "brain-session-end")
+    else:
+        print(f"agent-notes hook: unknown hook {subaction!r}", file=sys.stderr)
 
 
 def _brain_hook(subaction: str) -> None:
-    """Brain hooks never raise and never exit non-zero; even an import failure stays silent."""
+    """The one catch-all for brain hooks, import failures included: a hook that exits 2 would
+    reject the user's prompt, so every path exits 0."""
     try:
         from ...brain import hooks
-        {"brain-session-start": hooks.session_start,
-         "brain-prompt": hooks.prompt,
-         "brain-session-end": hooks.session_end}[subaction]()
+        if subaction == "brain-session-start":
+            hooks.session_start()
+        elif subaction == "brain-prompt":
+            hooks.prompt()
+        elif subaction == "brain-session-end":
+            hooks.session_end()
     except Exception as exc:
         print(f"agent-notes brain hook: {type(exc).__name__}: {exc}", file=sys.stderr)
 
