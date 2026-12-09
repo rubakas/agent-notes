@@ -27,6 +27,15 @@ const REMOVED_STEPS = ["synthesis"];
 const APPENDED_PROMPTS = ["verify"];
 // Prompts that gained a severity rule: every line of the original is still there, in order.
 const EXTENDED_PROMPTS = ["verify", "correctness", "security"];
+// Prompts whose output instructions were shortened (one evidence line, a short quote instead of the whole
+// requirement): at most this many lines of the original differ, every other line is carried in order.
+const SHORTENED_PROMPTS = ["delivery"];
+const MAX_SHORTENED_LINES = 4;
+
+function changedLines(text, original) {
+  const lines = new Set(text.split("\n"));
+  return original.split("\n").filter((line) => !lines.has(line)).length;
+}
 
 function carriesEveryLine(text, original) {
   const lines = text.split("\n");
@@ -160,9 +169,18 @@ function withoutReadsField(schema) {
   return copy;
 }
 
+// The verify schema gained a length limit on the probes and remedy notes, so a long answer is retried.
+function withoutLengthLimits(value) {
+  if (Array.isArray(value)) return value.map(withoutLengthLimits);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "maxLength").map(([key, item]) => [key, withoutLengthLimits(item)]));
+  }
+  return value;
+}
+
 // The verify schema gained the nit severity and the optional decision object; nothing else.
 function withoutAddedVerifyFields(schema) {
-  const copy = withoutReadsField(schema);
+  const copy = withoutLengthLimits(withoutReadsField(schema));
   const props = copy.properties.codeReviewFindings.items.properties;
   delete props.decision;
   delete props.title;
@@ -193,13 +211,17 @@ const optsOf = (call) =>
 
 // Every prompt ends with the one confinement block; the original prompt (and the verify extra) come before it.
 const BLOCK_OPEN = "\n\n<repository-root>\n";
+// The finders also end with the findings-index fragment, before the confinement block.
+const INDEX_OPEN = "\n\n<findings-index>\n";
 function splitBlock(prompt) {
   const at = prompt.lastIndexOf(BLOCK_OPEN);
   assert.notEqual(at, -1, "the prompt has no repository-root block");
   const block = prompt.slice(at);
   assert.ok(block.endsWith("\n</repository-root>"), "the block is last");
   assert.ok(block.includes("/work/repo"), "the block names the root");
-  return { head: prompt.slice(0, at), block };
+  const before = prompt.slice(0, at);
+  const index = before.lastIndexOf(INDEX_OPEN);
+  return { head: index === -1 ? before : before.slice(0, index), block };
 }
 
 describe("the built engine is equivalent to the agent-flows engine at d746331", () => {
@@ -220,6 +242,10 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
         const { head } = splitBlock(call.prompt);
         if (EXTENDED_PROMPTS.includes(call.opts.label)) {
           assert.ok(carriesEveryLine(head, expected), `${call.opts.label}: a line of the original prompt is missing or reordered`);
+        } else if (SHORTENED_PROMPTS.includes(call.opts.label)) {
+          const changed = changedLines(head, expected);
+          assert.ok(changed > 0 && changed <= MAX_SHORTENED_LINES, `${call.opts.label}: ${String(changed)} lines of the original differ`);
+          assert.match(head, /at most 120 characters/, `${call.opts.label}: the shortened instruction is missing`);
         } else if (APPENDED_PROMPTS.includes(call.opts.label)) {
           assert.ok(head.startsWith(expected), `${call.opts.label}: the original prompt is not carried first`);
         } else {
@@ -285,7 +311,9 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     const before = tablesOf(OLD_SRC);
     const after = tablesOf(NEW_SRC);
     const inheritedKeys = Object.keys(before.PROMPTS).filter((key) => !REMOVED_STEPS.includes(key));
-    for (const key of inheritedKeys.filter((key) => !EXTENDED_PROMPTS.includes(key))) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
+    for (const key of inheritedKeys.filter((key) => !EXTENDED_PROMPTS.includes(key) && !SHORTENED_PROMPTS.includes(key))) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
+    assert.match(after.PROMPTS.spec, /without restating them/, "spec: the shortened instruction is missing");
+    for (const key of SHORTENED_PROMPTS) assert.ok(changedLines(after.PROMPTS[key], before.PROMPTS[key]) <= MAX_SHORTENED_LINES, `${key}: too many lines differ`);
     for (const key of EXTENDED_PROMPTS) assert.ok(carriesEveryLine(after.PROMPTS[key], before.PROMPTS[key]), `${key}: the original prompt is not carried`);
     assert.deepEqual(withoutAddedFields(after.SCHEMAS), before.SCHEMAS);
     assert.deepEqual(Object.keys(after.SCHEMAS).filter((key) => key !== "report"), Object.keys(before.SCHEMAS));

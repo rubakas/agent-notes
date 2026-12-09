@@ -59,7 +59,8 @@
                   "type": "boolean"
                 },
                 "remedyNote": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 240
                 }
               },
               "required": ["file", "line", "remedySafe", "remedyNote"],
@@ -85,19 +86,24 @@
             "type": "object",
             "properties": {
               "guard": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 240
               },
               "reachability": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 240
               },
               "remedy": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 240
               },
               "callers": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 240
               },
               "scope": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 240
               }
             },
             "required": ["guard", "reachability", "remedy", "callers", "scope"],

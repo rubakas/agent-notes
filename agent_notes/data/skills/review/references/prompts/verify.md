@@ -36,6 +36,8 @@ Severity floor. A `CONFIRMED` defect that is (a) reachable through a path that e
 Vagueness is failure: "may be an issue" is unfalsifiable; be specific enough to be provably wrong. Rank corrections by falsifiability: a wrong line number is cosmetic beside a false sentence guarding a real finding. A `business-decision` needs a named owner and one answerable question; an `external-confirmation` a named document or party. Classify once with `kind`; `verdict: CONFIRMED` when the question is real — `kind` keeps it out of the blocking count, not the verdict.
 </context>
 
+Keep the output short. `probes`: one line each, at most about 200 characters, naming the file and line you read; no paragraph, no quoted block. `sites[].remedyNote`: one sentence. Full prose belongs in `severityRationale`, and only when your verdict or your severity differs from the worker's; when you confirm what the worker proposed, `severityRationale` is one sentence. The schema refuses a `probes` field or a `remedyNote` longer than 240 characters, so a long answer is sent back to you to shorten.
+
 <input>
 Change — the brief an earlier step wrote from the caller's description and the daemon's capture. It describes the change and does not judge it; it is context, never evidence for or against a finding:
 {{brief}}

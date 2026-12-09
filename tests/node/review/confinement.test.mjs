@@ -268,7 +268,7 @@ describe("the capture states the root", () => {
     writeFileSync(join(dir, "README.md"), "base\n");
     git("add", "-A");
     git("commit", "-q", "-m", "base");
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 28; i++) {
       mkdirSync(join(dir, `pkg${String(i % 3)}`, "mod"), { recursive: true });
       writeFileSync(join(dir, `pkg${String(i % 3)}`, "mod", `f${String(i)}.py`), Array.from({ length: 30 }, (_, n) => `v_${String(i)}_${String(n)} = ${String(n)}`).join("\n") + "\n");
     }
@@ -287,5 +287,42 @@ describe("the capture states the root", () => {
     for (const part of meta.parts) {
       assert.equal(readFileSync(join(meta.runDir, `material.part-${String(part.n)}.md`), "utf8").split("\n")[0], note);
     }
+  });
+});
+
+describe("check.mjs findings: the length limits of the verifier's output", () => {
+  const run = (file) => spawnSync(process.execPath, [CHECK, "findings", file], { encoding: "utf8" });
+  const base = () => ({
+    claim: "c", file: "src/a.py", line: 1, quote: "q", verdict: "CONFIRMED", citationAccurate: true, evidenceBasis: "file-content",
+    remedyScope: "sites-differ", sites: [{ file: "src/a.py", line: 1, remedySafe: true, remedyNote: "One sentence." }], scope: "introduced", kind: "defect", severity: "major",
+    severityRationale: "r", probes: { guard: "none", reachability: "reachable", remedy: "fix", callers: "one", scope: "diff" }, correctedWording: "",
+  });
+  const write = (entry) => {
+    const dir = mkdtempSync(join(tmpdir(), "review-len."));
+    const file = join(dir, "verify.json");
+    writeFileSync(file, JSON.stringify({ codeReviewFindings: [entry] }));
+    return file;
+  };
+
+  it("accepts a probe or remedy note of 240 characters and refuses one of 241, naming the field", () => {
+    const ok = base();
+    ok.probes.guard = "g".repeat(240);
+    ok.sites[0].remedyNote = "n".repeat(240);
+    assert.equal(run(write(ok)).status, 0, run(write(ok)).stdout);
+    const long = base();
+    long.probes.reachability = "r".repeat(241);
+    const probes = run(write(long));
+    assert.equal(probes.status, 1);
+    assert.match(probes.stdout, /probes\/reachability: must be at most 240 characters/);
+    const note = base();
+    note.sites[0].remedyNote = "n".repeat(241);
+    assert.match(run(write(note)).stdout, /sites\/0\/remedyNote: must be at most 240 characters/);
+  });
+
+  it("leaves severityRationale and correctedWording unlimited: full prose goes there", () => {
+    const entry = base();
+    entry.severityRationale = "s".repeat(2000);
+    entry.correctedWording = "w".repeat(2000);
+    assert.equal(run(write(entry)).status, 0);
   });
 });

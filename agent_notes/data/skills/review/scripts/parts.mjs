@@ -4,10 +4,10 @@
 //   node:  import { classifyFiles, diffFileStats, needsParts, partitionFiles, renderPartMaterial } from "./parts.mjs"
 
 /** A change with more changed source lines than this, or more source files than the next constant, is reviewed in parts. */
-export const PARTS_MIN_LINES = 1200;
-export const PARTS_MIN_FILES = 20;
+export const PARTS_MIN_LINES = 1500;
+export const PARTS_MIN_FILES = 25;
 /** The size one part is packed to, in changed source lines. A single larger file is a part of its own. */
-export const PART_TARGET_LINES = 600;
+export const PART_TARGET_LINES = 800;
 /** Never more parts than this: the smallest are merged. */
 export const MAX_PARTS = 8;
 
@@ -143,7 +143,7 @@ function sourceFor(test, sources) {
  * Partitions the changed files into parts of at most PART_TARGET_LINES changed source lines.
  *
  * Only source files are packed: they group by their top two path segments, groups are packed
- * greedily in key order, a group over the target is split into its files, and a single file over
+ * greedily in key order to an even share of the target (the total over the number of parts it needs), a group over the target is split into its files, and a single file over
  * the target is a part of its own. When there are more than MAX_PARTS parts the smallest is merged
  * into its smaller neighbour until there are not. Each test file then joins the part of the source
  * file it names (see sourceFor); a test that names none joins the part with the most files in the
@@ -166,37 +166,47 @@ export function partitionFiles(files) {
     groups.get(key).push(file);
   }
 
+  // Packed to the target, but spread evenly: 1,585 lines are two parts of about 800, not 800 and 785 in
+  // two and a short tail in a third. The units (a directory group, or its files when the group is too big
+  // for one part) are placed largest first into the part where they leave the least room (best fit), so
+  // related files stay together and the number of parts is the least the sizes allow.
+  const total = source.reduce((sum, file) => sum + file.lines, 0);
+  const capacity = Math.min(PART_TARGET_LINES, Math.ceil(total / Math.max(1, Math.ceil(total / PART_TARGET_LINES))));
   const notes = [];
+  const units = [];
   const parts = [];
-  let open;
-  const close = () => {
-    if (open) parts.push(open);
-    open = undefined;
-  };
-  const add = (list) => {
-    const lines = list.reduce((sum, file) => sum + file.lines, 0);
-    if (open && open.lines + lines > PART_TARGET_LINES) close();
-    open ??= { files: [], lines: 0 };
-    for (const file of list) open.files.push(file.path);
-    open.lines += lines;
-  };
   for (const key of [...groups.keys()].sort()) {
     const list = groups.get(key);
     const lines = list.reduce((sum, file) => sum + file.lines, 0);
-    if (lines <= PART_TARGET_LINES) {
-      add(list);
+    if (lines <= capacity) {
+      units.push({ files: list.map((file) => file.path), lines });
       continue;
     }
     for (const file of list) {
-      if (file.lines > PART_TARGET_LINES) {
-        close();
-        parts.push({ files: [file.path], lines: file.lines });
-      } else {
-        add([file]);
-      }
+      if (file.lines > PART_TARGET_LINES) parts.push({ files: [file.path], lines: file.lines });
+      else units.push({ files: [file.path], lines: file.lines });
     }
   }
-  close();
+  const open = [];
+  for (const unit of units.sort((a, b) => b.lines - a.lines || (a.files[0] < b.files[0] ? -1 : 1))) {
+    let best;
+    for (const part of open) {
+      if (part.lines + unit.lines <= capacity && (!best || capacity - part.lines - unit.lines < capacity - best.lines - unit.lines)) best = part;
+    }
+    // No room left at the even share: with the least number of parts already open, the unit goes to the
+    // smallest part it still fits in under the target, rather than into a part of its own.
+    if (!best && open.length >= Math.ceil(total / PART_TARGET_LINES)) {
+      for (const part of open) if (part.lines + unit.lines <= PART_TARGET_LINES && (!best || part.lines < best.lines)) best = part;
+    }
+    if (!best) {
+      best = { files: [], lines: 0 };
+      open.push(best);
+    }
+    best.files.push(...unit.files);
+    best.lines += unit.lines;
+  }
+  parts.push(...open);
+  parts.sort((a, b) => (a.files.slice().sort()[0] < b.files.slice().sort()[0] ? -1 : 1));
 
   while (parts.length > MAX_PARTS) {
     let at = 0;

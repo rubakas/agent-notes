@@ -52,9 +52,9 @@ Return a list of spec findings. Begin the Issue of every finding with `Spec:`. R
 For each finding:
 
 - **Location** — the file path and the line or hunk; for a missing requirement, the place it should be.
-- **Issue** — `Spec:` then what is wrong, quoting the spec line it rests on.
+- **Issue** — `Spec:` then what is wrong, naming the spec line it rests on by its source and a short quoted phrase (never the whole line).
 - **Evidence** — what you read in the repository that supports it.
 - **Severity** — one of: blocking, major, minor, nit. A nit is a style or naming point that never blocks.
 
-If every requirement is delivered, reply exactly: "Every requirement is delivered — no spec findings." and list the requirements you checked.
+If every requirement is delivered, reply exactly: "Every requirement is delivered — no spec findings." and say how many requirements you checked, without restating them.
 </output_format>

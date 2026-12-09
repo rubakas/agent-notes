@@ -16,9 +16,9 @@
       "severity": "blocking",
       "severityRationale": "The worker proposed blocking. It stands, and the blast radius is wider than claimed. todos has six columns (db.py:10-17), so `x' UNION SELECT id, id, token, 0, 0, 0 FROM users --` returns every users row with the token in the title slot, and _todo_json (handlers.py:13-19) emits it. Those tokens are the bearer credentials auth.request_from accepts (auth.py:7-8), so the result is account takeover, not only cross-tenant reads of todos.",
       "probes": {
-        "guard": "None. q is read raw at search.py:19. auth.request_from passes params through unchanged (auth.py:9, `params=params or {}`). dispatch does no validation (http.py:38-49). The SORTS.get whitelist at search.py:20 covers only `order`. Every other query in the repo binds with ? (db.py:34, 40, 44-46, 53, 57-58; handlers.py:53; points.py:15; search.py:11), but none of that reaches this line.",
-        "reachability": "Entry point: GET /todos/search, registered at app.py:7 and matched by http.match/dispatch. Any signed-in user controls q, with no length or character clamp. Checked on paper: q = `%' OR 1=1 --` yields `... title LIKE '%%' OR 1=1 --%' ORDER BY id DESC`, which returns every user's rows. Grep for `dispatch|request_from` in *.py found only their definitions, so the server layer that calls dispatch is not in the workspace: unverified. That does not lower the verdict.",
-        "remedy": "Bind both values: `WHERE owner_id = ? AND title LIKE ? ESCAPE <char>` with (user[\"id\"], '%' + escaped_term + '%'). Keep ORDER BY from the SORTS whitelist, which cannot be bound. No q value can then change the statement. count_open_todos (search.py:10-12) already uses this pattern.",
+        "guard": "None. q is read raw at search.py:19. auth.request_from passes params through unchanged (auth.py:9, `params=params or {}`). dispatch does no validation (http.py:38-49). The SORTS.get whitelist at search.py:20 covers only `order`.",
+        "reachability": "Entry point: GET /todos/search, registered at app.py:7 and matched by http.match/dispatch. Any signed-in user controls q, with no length or character clamp. Checked on paper: q = `%' OR 1=1 --` yields `...",
+        "remedy": "Bind both values: `WHERE owner_id = ? AND title LIKE ? ESCAPE <char>` with (user[\"id\"], '%' + escaped_term + '%'). Keep ORDER BY from the SORTS whitelist, which cannot be bound. No q value can then change the statement.",
         "callers": "search_todos is in ROUTES (app.py:7), which is the production wiring. Tests call it directly (test_search.py:12, 23). dispatch has no caller in the workspace (Grep found only its definition at http.py:38): unverified.",
         "scope": "introduced. history.txt lists `A\ttodoapp/search.py` under a119e9f 'add: search a user's todos', and line 21 is on the diff's added side (`+    sql = \"SELECT * FROM todos WHERE owner_id = \" + ...`)."
       },
@@ -40,7 +40,7 @@
       "severity": "blocking",
       "severityRationale": "The worker proposed blocking and it stands. I checked the payload on paper: it yields `owner_id = <id> AND title LIKE '%x%' OR owner_id != 0 OR title LIKE '%%' ORDER BY id DESC`, which is true for every row of every user. The worker's 'users or tokens' is concrete: users.token (db.py:8) holds the bearer credentials auth.request_from accepts (auth.py:7-8), so a six-column UNION reading that column means account takeover.",
       "probes": {
-        "guard": "None on q. It is read at search.py:19 and reaches conn.execute(sql) at :22 with no binding. request_from (auth.py:9) and dispatch (http.py:38-49) do no validation. sort is guarded by SORTS.get at :20. The user id is guarded: users.id is INTEGER PRIMARY KEY (db.py:6) and comes from the token row (auth.py:8).",
+        "guard": "None on q. It is read at search.py:19 and reaches conn.execute(sql) at :22 with no binding. request_from (auth.py:9) and dispatch (http.py:38-49) do no validation. sort is guarded by SORTS.get at :20.",
         "reachability": "Any signed-in user can reach it with GET /todos/search (app.py:7). q is unclamped. The server layer that calls dispatch is not in the workspace (Grep `dispatch|request_from` found only definitions): unverified.",
         "remedy": "The worker's fix, `owner_id = ? AND title LIKE ? ESCAPE <char>` with (user[\"id\"], '%' + escaped_term + '%'), excludes every injection through q. ORDER BY stays on the SORTS whitelist (search.py:20).",
         "callers": "search_todos is in ROUTES (app.py:7). count_open_todos at search.py:10-12 already binds, which confirms the worker's contrast.",
@@ -172,7 +172,7 @@
       "severityRationale": "The worker proposed blocking. I lowered it to major because the code under test is correct today: search.py:11 has both `owner_id = ?` and `done = 0`, so nothing wrong ships with this change, and that removes the case for blocking the merge. It stays above minor because the same assertion would also pass if a regression dropped the owner_id filter. That cross-tenant count leak would go unnoticed, and no other test covers count_open_todos.",
       "probes": {
         "guard": "No other test covers it. Grep for `count_open_todos` found only search.py:8 and :23. test_handlers.py never reads `open`, and test_search_only_sees_own_todos (lines 17-23) asserts only results.",
-        "reachability": "I applied both neutering edits on paper. (a) Dropping `AND done = 0` at search.py:11: ana's two todos come from add_todo, with done defaulting to 0 (db.py:14, 44-46), so the count is 2 and line 14 holds. (b) Also dropping `owner_id = ?`: ana is the only user, so the count is still 2. The test passes either way.",
+        "reachability": "I applied both neutering edits on paper. (a) Dropping `AND done = 0` at search.py:11: ana's two todos come from add_todo, with done defaulting to 0 (db.py:14, 44-46), so the count is 2 and line 14 holds.",
         "remedy": "Use a fixture with at least one done todo and one open todo belonging to another user, so the expected count differs from both neutered variants.",
         "callers": "count_open_todos has one production caller, search.py:23.",
         "scope": "introduced. history.txt lists `A\ttests/test_search.py` under a119e9f."
@@ -195,7 +195,7 @@
       "severity": "nit",
       "severityRationale": "The worker proposed minor. I lowered it to nit because no reachable input makes the inlined value anything but an integer. The only production builder of Request.user is auth.request_from (auth.py:8), which takes the row from user_by_token (db.py:40), and users.id is `INTEGER PRIMARY KEY` (db.py:6), a rowid alias that SQLite refuses to hold a non-integer. What remains is a consistency point, and finding 1's fix closes it.",
       "probes": {
-        "guard": "Yes on the production path. users.id is `id INTEGER PRIMARY KEY` (db.py:6), and auth.request_from builds Request.user from that row (auth.py:8). Request.user is typed `object` (http.py:27), so a future caller could pass a dict with a non-integer id, the way the tests pass hand-built dicts (test_search.py:11, 22).",
+        "guard": "Yes on the production path. users.id is `id INTEGER PRIMARY KEY` (db.py:6), and auth.request_from builds Request.user from that row (auth.py:8).",
         "reachability": "Not attacker-reachable. The id comes from the authenticated row, not from params or the body.",
         "remedy": "Bind owner_id with ?, the same fix as finding 1.",
         "callers": "auth.request_from has no caller in the workspace (Grep `request_from` found only auth.py:6): unverified. It is still the only constructor of a user-bearing Request outside the tests.",
@@ -248,7 +248,7 @@
           "file": "/work/todo/todoapp/http.py",
           "line": "46-49",
           "remedySafe": false,
-          "remedyNote": "Binding in search.py leaves dispatch's `except HttpError` (http.py:48) unchanged. Other non-HttpError exceptions still escape it, such as ValueError from int(todo_id) at handlers.py:29 and 48 on a non-numeric id. That gap predates this change, and the remedy does not reach it."
+          "remedyNote": "Binding in search.py leaves dispatch's `except HttpError` (http.py:48) unchanged. Other non-HttpError exceptions still escape it, such as ValueError from int(todo_id) at handlers.py:29 and 48 on a non-numeric id."
         }
       ],
       "scope": "introduced",

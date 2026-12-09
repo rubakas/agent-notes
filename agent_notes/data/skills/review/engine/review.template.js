@@ -138,6 +138,22 @@ const withoutReadsLine = (out) =>
   typeof out === 'string' ? out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) !== 0).join('\n').replace(/\s+$/, '') : out
 const outsideReason = (paths) => 'read outside the repository under review: ' + paths.join(', ')
 
+// scripts/dedupe.mjs, inlined by build.mjs: merges the findings the finders report twice.
+@@DEDUPE@@
+
+// The findings index every finder ends its answer with, so a script (not a model) can merge the
+// findings reported twice before the verifier reads them. One fragment, appended by render().
+const FINDER_STEPS = ['correctness', 'security', 'falsifiability', 'standards', 'spec']
+function findingsIndex(name) {
+  if (FINDER_STEPS.indexOf(name) < 0) return ''
+  return (
+    '\n\n<findings-index>\nAfter the rest of your answer, add a section whose first line is exactly \x60FINDINGS INDEX:\x60 and then one line per finding you raised, numbered from 1: ' +
+    '\x60FINDING <n> | <file>:<line, or first-last> | <code or test> | <blocking, major, minor or nit> | <the finding in one sentence>\x60. ' +
+    'Use \x60test\x60 only for a finding about a test that cannot fail or is missing, and \x60code\x60 for every other finding. When you raised no finding, write \x60none\x60 on the line after the heading. ' +
+    'The index repeats your findings so that a script can merge the ones reported twice; it does not replace them.\n</findings-index>'
+  )
+}
+
 const NO_SPECS = '{"specSourcesProvided":false,"codeReviewDelivery":[]}'
 const NO_SPEC_FINDINGS =
   'The spec step did not run: no spec sources were provided. This is not a pass, and it carries no finding to adjudicate.'
@@ -146,6 +162,9 @@ const NO_SPEC_FINDINGS =
 // verifier through this section, appended when the prompt is rendered.
 const VERIFY_EXTRA =
   '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`. `evidenceKind` is optional: `run` only when you executed a command and name it, with its result, in `severityRationale`; otherwise `read`.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
+// Appended to the verify prompt only when the findings arrive deduplicated.
+const VERIFY_GROUPS =
+  '\n\n<input>\nThe findings of this call arrive deduplicated: each numbered entry \x60[g<n>]\x60 is ONE defect that one or more steps reported, with its location, whether it is about code or about a test, the severity first proposed and a one-sentence claim; the \x60also reported\x60 lines are the other wordings of the same defect. Settle each entry once and write exactly one entry per \x60[g<n>]\x60 in your output; none vanishes and none is split. The sentence is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
 // The pointers below are substituted for EVERY occurrence of their placeholder, prose
 // mentions included, so each reads as a noun phrase.
 const MATERIAL =
@@ -179,7 +198,7 @@ function render(template, vars, step) {
     (name) => !Object.prototype.hasOwnProperty.call(vars, name)
   )
   if (missing.length > 0) throw new Error('prompt placeholder(s) with no value: ' + missing.join(', '))
-  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + confinement(step)
+  return template.replace(/\{\{([\w.]+)\}\}/g, (_, name) => vars[name]) + findingsIndex(step) + confinement(step)
 }
 
 function text(value) {
@@ -265,83 +284,58 @@ function mergeVerify(outputs) {
   return Object.assign({}, outputs[0], { codeReviewFindings: entries })
 }
 
-let verify
+// The finder outputs in a fixed order (the order that numbers the findings), whole-change or by part.
+// The finders run first; the verifier reads their findings after, deduplicated across steps and parts.
+let finders
 let deliveryOut
+let radiusOut
 if (PARTS.length === 0) {
-  const base = { material: MATERIAL, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
-  const standardsVars = Object.assign({}, base, { standardsSources: STANDARDS_SOURCES, smells: SMELLS, commandRule: COMMAND_RULE })
-
   // correctness and security wait for radius only, never for falsifiability or delivery.
   const [blast, falsifiabilityOut, delivered, standardsOut, specOut] = await parallel([
     async () => {
-      const radiusOut = await required('radius', 'Review', base)
-      const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
+      const radiusResult = await required('radius', 'Review', base)
+      const withRadius = Object.assign({}, base, { radius: text(radiusResult) })
       const [correctnessOut, securityOut] = await parallel([
         () => worker('correctness', withRadius),
         () => worker('security', withRadius),
       ])
-      return { radiusOut: radiusOut, correctnessOut: correctnessOut, securityOut: securityOut }
+      return { radiusOut: radiusResult, correctnessOut: correctnessOut, securityOut: securityOut }
     },
     () => worker('falsifiability', base),
     () => (hasSpecs ? worker('delivery', base, { schema: SCHEMAS.delivery }) : Promise.resolve(NO_SPECS)),
     () => worker('standards', standardsVars),
     () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
   ])
-
   deliveryOut = delivered
-  phase('Verify')
-  verify = await required(
-    'verify',
-    'Verify',
-    Object.assign({}, base, {
-      standards: text(standardsOut),
-      spec: text(specOut),
-      radius: text(blast.radiusOut),
-      correctness: text(blast.correctnessOut),
-      security: text(blast.securityOut),
-      falsifiability: text(falsifiabilityOut),
-      delivery: text(delivered),
-    }),
-    { schema: SCHEMAS.verify },
-    VERIFY_EXTRA
-  )
+  radiusOut = blast.radiusOut
+  finders = [
+    { dim: 'correctness', part: 0, out: blast.correctnessOut },
+    { dim: 'security', part: 0, out: blast.securityOut },
+    { dim: 'falsifiability', part: 0, out: falsifiabilityOut },
+    { dim: 'standards', part: 0, out: standardsOut },
+    { dim: 'spec', part: 0, out: specOut, skipped: !hasSpecs },
+  ]
 } else {
   for (const note of PART_NOTES) log(note)
-  log('reviewing in ' + PARTS.length + ' parts: correctness and security run once per part, each part is verified as soon as it is ready')
-  // radius feeds every part, and the whole-change verify; start it once.
+  log('reviewing in ' + PARTS.length + ' parts: correctness and security run once per part, then the findings are deduplicated and verified together')
+  // radius feeds every part; start it once.
   const radiusRun = required('radius', 'Review', base)
   const [parted, whole] = await parallel([
     async () => {
-      const radiusOut = await radiusRun
-      const withRadius = Object.assign({}, base, { radius: text(radiusOut) })
-      const verified = await pipeline(PARTS, async (part) => {
+      const radiusResult = await radiusRun
+      const withRadius = Object.assign({}, base, { radius: text(radiusResult) })
+      const outs = await pipeline(PARTS, async (part) => {
         const vars = Object.assign({}, withRadius, { material: partMaterial(part) })
         const [correctnessOut, securityOut] = await parallel([
           () => optional('correctness', 'Review', vars, { label: partLabel('correctness', part) }, 'correctness[part ' + part.n + ']'),
           () => optional('security', 'Review', vars, { label: partLabel('security', part) }, 'security[part ' + part.n + ']'),
         ])
-        return required(
-          'verify',
-          'Verify',
-          Object.assign({}, base, {
-            standards: NOT_HERE,
-            spec: NOT_HERE,
-            radius: text(radiusOut),
-            correctness: text(correctnessOut),
-            security: text(securityOut),
-            falsifiability: NOT_HERE,
-            delivery: NO_SPECS,
-          }),
-          { schema: SCHEMAS.verify, label: partLabel('verify', part) },
-          VERIFY_EXTRA
-        )
+        return { part: part, correctnessOut: correctnessOut, securityOut: securityOut }
       })
       for (let i = 0; i < PARTS.length; i++) {
-        if (!verified || verified[i] === null || verified[i] === undefined) {
-          throw new Error('verify returned no output for part ' + PARTS[i].n + ' - the review cannot continue without it')
-        }
+        if (!outs || outs[i] === null || outs[i] === undefined) throw new Error('part ' + PARTS[i].n + ' did not finish - the review cannot continue without it')
       }
-      return verified
+      return { radiusOut: radiusResult, outs: outs }
     },
     async () => {
       const [falsifiabilityOut, delivered, standardsOut, specOut] = await parallel([
@@ -350,27 +344,157 @@ if (PARTS.length === 0) {
         () => worker('standards', standardsVars),
         () => (hasSpecs ? worker('spec', base) : Promise.resolve(NO_SPEC_FINDINGS)),
       ])
-      deliveryOut = delivered
-      const radiusOut = await radiusRun
-      return required(
+      return { falsifiabilityOut: falsifiabilityOut, delivered: delivered, standardsOut: standardsOut, specOut: specOut }
+    },
+  ])
+  deliveryOut = whole.delivered
+  radiusOut = parted.radiusOut
+  finders = []
+  for (const item of parted.outs) {
+    finders.push({ dim: 'correctness', part: item.part.n, out: item.correctnessOut })
+    finders.push({ dim: 'security', part: item.part.n, out: item.securityOut })
+  }
+  finders.push(
+    { dim: 'falsifiability', part: 0, out: whole.falsifiabilityOut },
+    { dim: 'standards', part: 0, out: whole.standardsOut },
+    { dim: 'spec', part: 0, out: whole.specOut, skipped: !hasSpecs }
+  )
+}
+
+// A step that failed left the unavailable marker in place of its output.
+const isMarker = (out) => typeof out === 'string' && /^## .+ unavailable\n/.test(out)
+const labelOf = (finder) => finder.dim + (finder.part > 0 ? ' ' + finder.part + '/' + PARTS.length : '')
+const prefixed = (dim, claim) =>
+  dim === 'standards' && claim.indexOf('Standards:') !== 0 ? 'Standards: ' + claim
+    : dim === 'spec' && claim.indexOf('Spec:') !== 0 ? 'Spec: ' + claim
+    : claim
+
+// The findings of every finder as indexed entries, or null when a finder gave no readable index: the
+// review then verifies the finders' texts as they are, without deduplication.
+function indexedFindings() {
+  const entries = []
+  const markers = {}
+  const bodies = []
+  let id = 0
+  for (const finder of finders) {
+    if (finder.skipped) continue
+    if (isMarker(finder.out)) {
+      if (!markers[finder.dim]) markers[finder.dim] = []
+      markers[finder.dim].push(finder.out)
+      bodies.push(finder.out)
+      continue
+    }
+    if (typeof finder.out !== 'string') return null
+    const parsed = parseIndex(withoutReadsLine(finder.out), ROOT)
+    if (!parsed.ok) return null
+    bodies.push(parsed.body)
+    for (const entry of parsed.entries) {
+      entries.push(Object.assign({}, entry, { id: id++, dim: finder.dim, origin: labelOf(finder), claim: prefixed(finder.dim, entry.claim) }))
+    }
+  }
+  return { entries: entries, markers: markers, bodies: bodies }
+}
+
+phase('Verify')
+const verifyCommon = Object.assign({}, base, { radius: text(radiusOut) })
+const indexed = indexedFindings()
+let verify
+let dedupeSummary
+if (indexed === null) {
+  // The legacy path: the finders' texts go to the verifier as they are, whole-change or part by part.
+  const textOf = (dim, part) => {
+    const finder = finders.find((f) => f.dim === dim && f.part === part)
+    return finder ? text(finder.out) : NOT_HERE
+  }
+  const wholeVars = (extra) => Object.assign({}, verifyCommon, extra)
+  if (PARTS.length === 0) {
+    verify = await required(
+      'verify',
+      'Verify',
+      wholeVars({
+        standards: textOf('standards', 0),
+        spec: textOf('spec', 0),
+        correctness: textOf('correctness', 0),
+        security: textOf('security', 0),
+        falsifiability: textOf('falsifiability', 0),
+        delivery: text(deliveryOut),
+      }),
+      { schema: SCHEMAS.verify },
+      VERIFY_EXTRA
+    )
+  } else {
+    const calls = PARTS.map((part) => () =>
+      required(
         'verify',
         'Verify',
-        Object.assign({}, base, {
-          standards: text(standardsOut),
-          spec: text(specOut),
-          radius: text(radiusOut),
+        wholeVars({
+          standards: NOT_HERE,
+          spec: NOT_HERE,
+          correctness: textOf('correctness', part.n),
+          security: textOf('security', part.n),
+          falsifiability: NOT_HERE,
+          delivery: NO_SPECS,
+        }),
+        { schema: SCHEMAS.verify, label: partLabel('verify', part) },
+        VERIFY_EXTRA
+      )
+    )
+    calls.push(() =>
+      required(
+        'verify',
+        'Verify',
+        wholeVars({
+          standards: textOf('standards', 0),
+          spec: textOf('spec', 0),
           correctness: NOT_HERE,
           security: NOT_HERE,
-          falsifiability: text(falsifiabilityOut),
-          delivery: text(delivered),
+          falsifiability: textOf('falsifiability', 0),
+          delivery: text(deliveryOut),
         }),
         { schema: SCHEMAS.verify },
         VERIFY_EXTRA
       )
-    },
-  ])
-  // A fixed order, so the indexes the writeup cites do not move: part by part, then the whole change.
-  verify = mergeVerify([...parted, whole])
+    )
+    // A fixed order, so the indexes the writeup cites do not move: part by part, then the whole change.
+    verify = mergeVerify(await parallel(calls))
+  }
+} else {
+  // One entry per defect: the findings merged across steps and parts, verified in chunks by file.
+  const groups = dedupeEntries(indexed.entries)
+  const chunks = chunkGroups(groups)
+  const chunkVars = (chunk, i) => {
+    const forDim = (dim) => {
+      const own = chunk.filter((group) => group.dim === dim)
+      const pieces = own.length > 0 ? [renderGroups(own)] : []
+      if (i === 0) pieces.push(...(indexed.markers[dim] || []))
+      return pieces.length > 0 ? pieces.join('\n\n') : NOT_HERE
+    }
+    return Object.assign({}, verifyCommon, {
+      correctness: forDim('correctness'),
+      security: forDim('security'),
+      falsifiability: forDim('falsifiability'),
+      standards: forDim('standards'),
+      spec: i === 0 && !hasSpecs ? NO_SPEC_FINDINGS : forDim('spec'),
+      delivery: i === 0 ? text(deliveryOut) : NO_SPECS,
+    })
+  }
+  const outs = await parallel(
+    chunks.map((chunk, i) => () =>
+      required(
+        'verify',
+        'Verify',
+        chunkVars(chunk, i),
+        { schema: SCHEMAS.verify, label: chunks.length > 1 ? 'verify ' + (i + 1) + '/' + chunks.length : 'verify' },
+        VERIFY_EXTRA + VERIFY_GROUPS
+      )
+    )
+  )
+  verify = mergeVerify(outs)
+  dedupeSummary = {
+    entries: indexed.entries.length,
+    groups: groups.map((group) => ({ id: group.id, file: group.file, start: group.start, end: group.end, sources: group.sources })),
+    chunks: chunks.length,
+  }
 }
 
 // The writeup merges the verified entries into the structured data the report is drawn from. It
@@ -403,6 +527,7 @@ async function writeup() {
 const reportData = await writeup()
 const result = { verify: verify }
 if (reportData !== null && reportData !== undefined) result.report = reportData
+if (dedupeSummary) result.dedupe = dedupeSummary
 
 // Which review dimensions ran, failed or were skipped - known here and nowhere else, so the
 // merge verdict (check.mjs verdict) never has to guess it from prose. radius is required: had it
@@ -420,6 +545,13 @@ for (const axis of ['falsifiability', 'correctness', 'security', 'radius', 'deli
 }
 // Nothing the splitting did is silent: the parts and any merge or oversize note are recorded.
 if (PARTS.length > 0) coverage.notes = ['reviewed in ' + PARTS.length + ' parts'].concat(PART_NOTES)
+if (dedupeSummary) {
+  coverage.notes = (coverage.notes || []).concat(
+    dedupeSummary.entries + ' reported finding(s) merged into ' + dedupeSummary.groups.length + ' entr' + (dedupeSummary.groups.length === 1 ? 'y' : 'ies') + ', verified in ' + dedupeSummary.chunks + ' call(s)'
+  )
+} else if (PARTS.length > 0) {
+  coverage.notes.push('a finder gave no readable findings index: the findings were verified without deduplication')
+}
 result.coverage = coverage
 
 // The delivery worker's own output, for the caller to check against its schema. A failed

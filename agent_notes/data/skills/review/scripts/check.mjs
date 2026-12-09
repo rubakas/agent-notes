@@ -44,6 +44,7 @@ const SUPPORTED = new Set([
   "enum",
   "const",
   "maxItems",
+  "maxLength",
   "pattern",
   "allOf",
   "if",
@@ -123,6 +124,9 @@ function collect(schema, value, path, errors) {
     errors.push(`${at}: must be ${display(schema.const)} — got ${display(value)}`);
   }
   if (typeof value === "string") {
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+      errors.push(`${at}: must be at most ${String(schema.maxLength)} characters - got ${String(value.length)}`);
+    }
     if (schema.pattern !== undefined && !new RegExp(schema.pattern, "u").test(value)) {
       errors.push(`${at}: must match pattern ${schema.pattern} — got ${display(value)}`);
     }

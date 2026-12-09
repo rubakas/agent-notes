@@ -86,6 +86,15 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Owner part (Req 15, steps 2 to 10): install the release and check one `/review` entry (SC-001); remove the hand skill and agent links in the exact list; uninstall the `af` plugin; move the per-repository config files; archive `~/code/claude/` (not delete) once steps 2 and 3 pass.
   - Acceptance: SC-001 in a new session. SC-010 in the sandbox. SC-006 passes. The owner confirms the archive location.
 
+## Gate follow-ups, as built
+
+Changes made after the quality gate runs, each in its own commit on the branch; the requirement text is in `spec.md` (16j, 16k, 16l, 16m).
+
+- Path recording: `review-eval record` finds the repository root from the paths and refuses an empty or absolute `file` (`score` refuses a real finding with no file).
+- Parts: the partition builds parts from source files, tests follow their source; thresholds 1,500 source lines or 25 source files, target about 800 lines, spread evenly (16j).
+- Confinement: every step prompt names the repository root; a step reports reads outside it; `check.mjs` and `review-eval reads` enforce it; a harness result file under `tool-results/toolu_*` is not a read (16k).
+- One verify per defect: findings index, script merge, chunked verify, shorter verifier and spec/delivery output (16l).
+
 ## Dependencies
 
 | Ticket | Depends on |
