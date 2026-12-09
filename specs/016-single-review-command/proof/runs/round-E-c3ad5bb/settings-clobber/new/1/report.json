@@ -1,0 +1,272 @@
+{
+ "findings": [
+  {
+   "title": "settings_writer has no tests",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "1-79"
+   },
+   "what": "No test file covers settings_writer; the plan requires tests/test_settings_writer.py for merge, remove, idempotent and corrupt-input cases.",
+   "why": "The list clobber and the corrupt or odd-shape handling in this change ship unchecked.",
+   "fix": "Add tests/test_settings_writer.py with existing-SessionStart, corrupt-JSON and hooks:null fixtures.",
+   "trace": "Glob tests/test_settings* returned nothing; Grep tests for settings_writer|has_hook returned nothing; read agent_notes/services/settings_writer.py:1",
+   "evidence": "traced",
+   "severityReason": "The defects such tests would catch are present in this change and are blocking.",
+   "sources": [
+    4
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Existing SessionStart hooks overwritten",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "6-13",
+    "symbol": "_deep_merge"
+   },
+   "what": "_deep_merge replaces a non-dict value wholesale, so install_hook replaces the user's hooks.SessionStart list with a one-element list. remove_hook only filters the current list.",
+   "why": "A user's own SessionStart hooks are deleted on install and cannot be restored on uninstall.",
+   "fix": "Append the entry to data['hooks'][event] instead of merging a replacement list.",
+   "trace": "read agent_notes/services/settings_writer.py:12 and :32-39, :53-64",
+   "evidence": "traced",
+   "severityReason": "The list is not a dict, so line 12 overwrites it and the hooks are lost permanently.",
+   "sources": [
+    5
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Unexpected settings shape crashes or wipes settings",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "18-41"
+   },
+   "what": "A non-dict or non-list hooks shape raises AttributeError or TypeError that callers do not catch (they catch only KeyError). install_hook treats unparseable JSON as {} and overwrites the file.",
+   "why": "Install aborts after files are placed and before state.json is written, doctor crashes, and a user's whole settings.json can be destroyed.",
+   "fix": "Validate the shape, warn and skip on bad input, and never write after a failed parse.",
+   "trace": "read agent_notes/services/settings_writer.py:21-26, :41; installer.py:203,248; doctor.py:54; install.py:83,89-97",
+   "evidence": "traced",
+   "severityReason": "install.py:83 is unguarded so state recording is skipped, and lines 22-23 plus 41 overwrite the user's whole settings.json.",
+   "sources": [
+    6,
+    10
+   ],
+   "dimension": [
+    "Correctness",
+    "Standards"
+   ]
+  },
+  {
+   "title": "Tests write to the real ~/.claude",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/test_installer.py",
+    "line": "12-356"
+   },
+   "what": "TestInstallUninstallAll does not patch the new hook functions, and its backend fixture uses global_home=~/.claude. Running the tests writes the context file and merges into the real settings.json, then deletes and rewrites them on uninstall.",
+   "why": "Running pytest replaces any existing SessionStart hooks in the developer's real ~/.claude/settings.json.",
+   "fix": "Patch _install_session_hook and _uninstall_session_hook (in conftest or the tests), or point the fixture at tmp_path and chdir for the local test.",
+   "trace": "read tests/test_installer.py:17, :313-345; tests/conftest.py:207",
+   "evidence": "traced",
+   "severityReason": "With the list clobber present, test_install_all_global and test_uninstall_all_global cause real data loss on any machine that runs pytest.",
+   "sources": [
+    7
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "missing_hook issue never shown or fixed",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/doctor.py",
+    "line": "58-63"
+   },
+   "what": "doctor appends a missing_hook Issue with no FixAction, and print_issues skips it with else: continue, so it is counted but never printed. doctor --fix then prints \"No fixes needed.\".",
+   "why": "The user sees \"1 issue(s) found\" with no explanation and a fix command that claims there is nothing to fix.",
+   "fix": "Add a missing_hook branch in print_issues and a FixAction in _check_session_hook, and expose _session_hook_paths publicly.",
+   "trace": "read agent_notes/services/diagnostics.py:465-486, :503-505; agent_notes/commands/doctor.py:44-63",
+   "evidence": "traced",
+   "severityReason": "diagnostics.py:454 counts the issue but 485-486 skips it, and do_fix returns True with no fixes.",
+   "sources": [
+    0,
+    8
+   ],
+   "dimension": [
+    "Correctness",
+    "Standards"
+   ]
+  },
+  {
+   "title": "Hook installed only by install_all",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "199-204"
+   },
+   "what": "The hook is installed only through install_all. The default wizard path never calls it, and install returns early when state exists.",
+   "why": "Most users never get the hook, doctor flags missing_hook, and its suggested \"agent-notes install\" remedy cannot add it.",
+   "fix": "Call _install_session_hook from the wizard and from the existing-state branch of install().",
+   "trace": "read agent_notes/commands/wizard.py:461; agent_notes/commands/install.py:21-54, :83; cli.py:305-310",
+   "evidence": "traced",
+   "severityReason": "The feature is absent on the default path and doctor's remedy is a no-op.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Context file never refreshed on update",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "289-291"
+   },
+   "what": "The context file is written once with the version and agent list. update calls install(), which returns early when state exists, and doctor ignores the context file.",
+   "why": "After an update every session gets a stale version and agent list, and a deleted context file goes unreported.",
+   "fix": "Re-render the context file in update and have doctor check context_file.exists().",
+   "trace": "read agent_notes/commands/update.py:167-170; install.py:21-54; doctor.py:57",
+   "evidence": "traced",
+   "severityReason": "The context file is a written copy, so after update the injected data is wrong.",
+   "sources": [
+    3
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Writes follow symlinks in .claude",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/session_context.py",
+    "line": "21-23",
+    "symbol": "write_context"
+   },
+   "what": "write_context and install_hook write through a symlinked .claude/agent-notes-context.md or settings.json, unlike place_file, which unlinks a symlinked destination first.",
+   "why": "A symlink planted in a checked-out project makes install --local overwrite the link target with fixed content.",
+   "fix": "Unlink or refuse a symlinked context file, and handle a symlinked settings.json by scope.",
+   "trace": "read agent_notes/services/session_context.py:21-23; settings_writer.py:41; fs.py:115-116",
+   "evidence": "traced",
+   "severityReason": "The content is fixed and the target must be writable, which limits impact but does not remove it.",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Local hook path is cwd-relative",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": 271
+   },
+   "what": "The local hook command is `cat .claude/agent-notes-context.md 2>/dev/null || true`, relative to the cwd rather than $CLAUDE_PROJECT_DIR.",
+   "why": "If a session's cwd is not the project root, the hook injects nothing and fails silently.",
+   "fix": "Use \"$CLAUDE_PROJECT_DIR\"/.claude/agent-notes-context.md, or write an absolute path at install time.",
+   "trace": "read agent_notes/services/installer.py:271",
+   "evidence": "needs-validation",
+   "howToValidate": "Install --local in a project, start `claude` from a subdirectory of that project (or after `cd` and /clear), and check whether the SessionStart output includes the context; compare with the Claude Code hooks docs on hook cwd and CLAUDE_PROJECT_DIR.",
+   "severityReason": "A relative path with 2>/dev/null || true fails silently, but whether Claude Code runs the hook from another cwd is runtime behaviour outside the repo.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Duplicated scope branch assignments",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "261-272",
+    "symbol": "_session_hook_paths"
+   },
+   "what": "Both scope branches assign the same settings_path and context_file; only hook_command differs.",
+   "why": "Duplicated code invites the two branches drifting apart.",
+   "fix": "Compute settings_path and context_file once after home, and branch only for hook_command.",
+   "trace": "read agent_notes/services/installer.py:261-272",
+   "evidence": "traced",
+   "sources": [
+    12
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Repeated claude-only registry lookup",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "199-204"
+   },
+   "what": "The registry.get(\"claude\") / except KeyError cascade is copied in install_all, uninstall_all and doctor.",
+   "why": "Three copies must be kept in step.",
+   "fix": "Extract a helper taking a registry and returning the claude backend or None.",
+   "trace": "read agent_notes/services/installer.py:199-204, :244-249; agent_notes/commands/doctor.py:50-55",
+   "evidence": "traced",
+   "sources": [
+    11
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/services/session_context.py",
+    "line": 13
+   },
+   "problem": "Agent names are sorted in both the installer and render_context.",
+   "fix": "Drop one of the two sorts.",
+   "sources": [
+    13
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 14,
+  "refuted": 0,
+  "answered": 0
+ },
+ "readsOutsideRoot": []
+}

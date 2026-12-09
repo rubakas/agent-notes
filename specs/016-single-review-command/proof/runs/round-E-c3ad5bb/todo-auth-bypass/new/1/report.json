@@ -1,0 +1,91 @@
+{
+ "findings": [
+  {
+   "title": "Rename skips ownership and input checks",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "todoapp/handlers.py",
+    "line": "61-82",
+    "symbol": "update_todo"
+   },
+   "what": "update_todo discards the signed-in user and runs UPDATE ... WHERE id = ? with no owner_id comparison. It also calls .get/.strip on an unchecked body and title, and title length is unbounded.",
+   "why": "Any signed-in user can rename any other user's todo and read its JSON. A non-string title or non-dict body raises an uncaught AttributeError instead of a 400.",
+   "fix": "Raise Forbidden when todo['owner_id'] != user['id'], and raise BadRequest unless body is a dict and title is a length-capped str.",
+   "trace": "read todoapp/handlers.py:63; read todoapp/handlers.py:67; read todoapp/handlers.py:70; read todoapp/http.py:48",
+   "evidence": "traced",
+   "severityReason": "The ownership bypass is real: line 63 discards the user and line 70 updates by id only, while get_todo:34 and complete_todo:53 return 403.",
+   "sources": [
+    0
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Non-numeric id escapes dispatch",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "todoapp/handlers.py",
+    "line": "64,78"
+   },
+   "what": "int(todo_id) is called on the raw path segment in update_todo and delete_todo. The ValueError or OverflowError is not an HttpError, so dispatch does not catch it.",
+   "why": "A request such as PUT /todos/abc crashes with an exception instead of returning a 404 response.",
+   "fix": "Wrap int() in try/except (ValueError, OverflowError) and raise NotFound at lines 64 and 78.",
+   "trace": "read todoapp/handlers.py:64; read todoapp/handlers.py:78; read todoapp/http.py:48",
+   "evidence": "traced",
+   "severityReason": "A path segment like 'abc' reaches int() unchanged and the exception escapes dispatch's HttpError-only handler.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Empty-title test cannot fail",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/test_update.py",
+    "line": "14-22"
+   },
+   "what": "test_update_needs_a_title asserts only inside an except block, so it passes when no exception is raised. No test calls update_todo as a non-owner, and none calls delete_todo.",
+   "why": "Removing the empty-title check, or the missing ownership check, goes unnoticed because nothing fails.",
+   "fix": "Use pytest.raises(BadRequest) and add tests for a non-owner update and for delete_todo.",
+   "trace": "read tests/test_update.py:19-22; read todoapp/handlers.py:68-69",
+   "evidence": "traced",
+   "severityReason": "With handlers.py:68-69 removed the test still passes, and a non-owner test would have caught the ownership bypass.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "tests/test_update.py",
+    "line": "7-10,15-18"
+   },
+   "problem": "Both tests repeat the same setup and Request construction.",
+   "fix": "Extract a shared helper like make() from test_handlers.py:8.",
+   "sources": [
+    3
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 4,
+  "refuted": 0,
+  "answered": 0
+ },
+ "readsOutsideRoot": []
+}

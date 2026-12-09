@@ -1256,7 +1256,7 @@ def test_the_widened_brain_b2_and_b4_wordings_match(tmp_path):
 
 def test_the_recorded_gate_rounds_are_scorable_have_no_reads_outside_and_each_finding_matches_at_most_one_defect():
     rounds = sorted(RUNS.glob("round-*/*/new/*/findings.json"))
-    assert len(rounds) == 13, [str(p.relative_to(RUNS)) for p in rounds]
+    assert len(rounds) == 17, [str(p.relative_to(RUNS)) for p in rounds]
     for path in rounds:
         case = path.relative_to(RUNS).parts[1]
         reads = json.loads((path.parent / "reads.json").read_text())

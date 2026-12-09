@@ -1,0 +1,24 @@
+{
+ "ran": [
+  "falsifiability",
+  "correctness",
+  "security",
+  "radius",
+  "standards"
+ ],
+ "failed": [],
+ "skipped": [
+  {
+   "step": "delivery",
+   "reason": "no spec sources"
+  },
+  {
+   "step": "spec",
+   "reason": "no spec sources"
+  }
+ ],
+ "notes": [
+  "15 reported finding(s) merged into 7 entries, verified in 1 call(s)",
+  "ran a reproduction of 3 blocking or major finding(s): 0 proved, 0 not reproduced, 3 could not run"
+ ]
+}
