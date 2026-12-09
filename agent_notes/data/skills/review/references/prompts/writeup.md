@@ -16,7 +16,7 @@ Return one JSON object with `findings`, `questions`, `nits` and `dropped`.
 
 **One concern per finding.** Entries that name the same defect in the same place are one finding, whichever dimension raised them: list all their indexes in `sources` and all their dimensions (the word before the first colon in `claim`, such as Correctness or Security) in `dimension`. A defect and the missing test for it are two findings. Do not merge entries that merely share a file.
 
-**Severity.** Use `critical` for the verifier's `blocking`, `major` for `major`, `minor` for `minor`. A merged finding takes the highest severity among its sources and never a lower one. Entries with severity `nit` go to `nits`. Never put an entry of severity blocking or major in `nits`.
+**Severity.** Use `critical` for the verifier's `blocking`, `major` for `major`, `minor` for `minor`. A merged finding takes the highest severity among its sources and never a lower one; a finding whose `evidence` is `needs-validation` keeps its sources' severity, and the report lists it apart. Entries with severity `nit` go to `nits`. Never put an entry of severity blocking or major in `nits`.
 
 **Scope.** `pre-existing` only when every source says so; otherwise `introduced` (or `undetermined` when a source says that and none says introduced).
 
@@ -28,8 +28,9 @@ Return one JSON object with `findings`, `questions`, `nits` and `dropped`.
 - `what`: at most two sentences, the behaviour observed in the code. Do not begin it with a dimension name or a number ("Correctness 1:").
 - `why`: at most two sentences, the concrete failure for a user or an operator ("a crafted search term returns other users' rows"). Never say how the severity was argued: no "the worker proposed", "it stands", "I lowered it".
 - `fix`: one imperative line saying what to change. When the verifier's `correctedWording` only corrects the claim and contains no remedy, take the remedy from `probes.remedy` or the claim. Never copy a correction of the claim into `fix`.
-- `evidence`: what shows it. When the verifier ran a command, the command and its result; otherwise `read <file>:<line>`.
-- `evidenceKind`: `run` only when a source has `evidenceKind` `run`; otherwise `read`.
+- `trace`: what shows it. When the verifier ran a command, the command and its result; otherwise `read <file>:<line>`.
+- `evidence`: the strongest `evidence` among the sources, in the order `run`, `traced`, `needs-validation`. Never raise or lower it.
+- `howToValidate`: only when `evidence` is `needs-validation`: the `howToValidate` of the source, as written. `repro`: only when `evidence` is `run`: the `repro` of the source that has it, as written.
 - `severityReason` (optional): the verifier's settled rationale for the severity, in one or two sentences, taken from the sources' `severityRationale`. It is data for whoever audits the severity and is never printed in the report.
 - `confidence`: `high` when every source is `CONFIRMED`, `medium` when the best source is `PARTIAL`, `low` otherwise.
 - `sources`: the indexes merged into this finding.

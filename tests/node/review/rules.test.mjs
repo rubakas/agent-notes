@@ -39,7 +39,7 @@ function finding(overrides = {}) {
     quote: "return unless lot",
     verdict: "CONFIRMED",
     citationAccurate: true,
-    evidenceBasis: "file-content",
+    evidenceBasis: "file-content", evidence: "traced",
     remedyScope: "all-sites-verified",
     sites: [site(), site({ file: "app/models/bid.rb", line: "40" })],
     scope: "introduced",

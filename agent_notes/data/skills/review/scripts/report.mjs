@@ -28,6 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkReport } from "./check.mjs";
 
+// "Needs validation" is printed between Findings and Checked and clean, only when a finding needs it.
 export const SECTIONS = ["Decisions needed", "Findings", "Checked and clean", "Dropped claims", "Follow-up"];
 export const HEADER_LABELS = ["Verdict", "Findings", "Decisions", "Reviewed", "Checks"];
 export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED"];
@@ -87,7 +88,12 @@ const blocksOf = (decision) => {
 /** A decision blocks the merge when its Blocks is `merge`. Works on an entry or on a question view. */
 export const blocksMerge = (decision) => decision.blocksMerge ?? blocksOf(decision).toLowerCase() === "merge";
 
-/** The findings the report shows: real ones, with the report's severity and origin words. */
+const NEEDS_VALIDATION = "needs-validation";
+
+/**
+ * The findings the report shows: real ones, with the report's severity and origin words. A defect whose
+ * evidence is needs-validation is listed apart (`unproven`): it is reported, and it counts toward nothing.
+ */
 export function shapeFindings(entries) {
   const kept = entries.filter(real).map((entry) => ({
     ...entry,
@@ -96,7 +102,13 @@ export function shapeFindings(entries) {
   }));
   const decisions = kept.filter(isDecision).sort(byRank);
   const all = kept.filter((entry) => !isDecision(entry)).sort(byRank);
-  return { defects: all.filter((entry) => entry.sev !== "nit"), nits: all.filter((entry) => entry.sev === "nit"), decisions };
+  const sized = all.filter((entry) => entry.sev !== "nit");
+  return {
+    defects: sized.filter((entry) => entry.evidence !== NEEDS_VALIDATION),
+    unproven: sized.filter((entry) => entry.evidence === NEEDS_VALIDATION),
+    nits: all.filter((entry) => entry.sev === "nit"),
+    decisions,
+  };
 }
 
 function byRank(a, b) {
@@ -217,6 +229,9 @@ function viewOfEntry(entry) {
     why: cut(entry.severityRationale, 240),
     fix: fixLine(entry),
     evidence: `read \`${entry.file}:${entry.line}\`${entry.quote ? ` \`${cut(entry.quote, 80)}\`` : ""}`,
+    level: entry.evidence,
+    howToValidate: oneLine(entry.howToValidate),
+    repro: oneLine(entry.repro),
     nitLine: `\`${entry.file}:${entry.line}\` ${sentence(entry.claim, 100)}; ${lcFirst(fixLine(entry))}`,
   };
 }
@@ -253,7 +268,10 @@ function viewOfMerged(finding, entries) {
     what: oneLine(finding.what),
     why: oneLine(finding.why),
     fix: ucFirst(plain(finding.fix)),
-    evidence: evidenceText(finding.evidence),
+    evidence: evidenceText(finding.trace),
+    level: finding.evidence,
+    howToValidate: oneLine(finding.howToValidate),
+    repro: oneLine(finding.repro),
     file: finding.where.file,
     line: finding.where.line,
   };
@@ -302,9 +320,22 @@ function renderFinding(view, id, status) {
     ...(view.what && norm(view.what) !== norm(view.title) ? [`**What:** ${view.what}`] : []),
     `**Why:** ${view.why}`,
     `**Fix:** ${view.fix}`,
-    `**Evidence:** ${view.evidence}`,
+    `**Evidence:** ${view.evidence}${view.level ? ` · ${view.level}` : ""}`,
+    ...(view.repro ? [`**Repro:** ${view.repro}`] : []),
   ];
   return [`### ${SEVERITY_DOT[view.sev]} ${id}${after} · ${view.sev} · ${view.origin} · verified · ${view.title}`, block(lines)].join("\n");
+}
+
+/** A finding the review could neither trace nor run: what it saw, and the exact step that would settle it. */
+function renderUnproven(view, id) {
+  const lines = [
+    `**Where:** ${view.where}`,
+    ...(view.what ? [`**What:** ${view.what}`] : []),
+    `**Why it matters:** ${view.why}`,
+    `**How to validate:** ${view.howToValidate || "not provided"}`,
+    ...(view.repro ? [`**Repro:** ${view.repro}`] : []),
+  ];
+  return [`### ⬜ ${id} · raised ${view.sev} · ${view.origin} · ${view.title}`, block(lines)].join("\n");
 }
 
 function renderFixed(previous) {
@@ -340,6 +371,7 @@ function decisionsCell(questions) {
 /** Everything the template needs, already read. Returns the report text. */
 export function renderReport(data) {
   const { subject, verdict, defects, nits, decisions, counts, reviewed, checks, clean, followUp, previous, note } = data;
+  const unproven = data.unproven ?? [];
   const nitGroup = nits && nits.lines.length > 0 ? nits : undefined;
   const tally = (sev) => defects.filter((finding) => finding.sev === sev).length;
   // The counts are report entries: each finding once, and the nit group once.
@@ -349,7 +381,7 @@ export function renderReport(data) {
     ["Verdict", `${VERDICT_DOT[verdict.word]} **${verdict.word}** · ${cell(cut(verdict.reason, 100))}`],
     [
       "Findings",
-      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nitGroup ? 1 : 0} nit group (new ${fresh} · pre-existing ${entries.length - fresh})`,
+      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nitGroup ? 1 : 0} nit group (new ${fresh} · pre-existing ${entries.length - fresh})${unproven.length > 0 ? ` · ⬜ ${unproven.length} need validation` : ""}`,
     ],
     ["Decisions", cell(decisionsCell(decisions))],
     [
@@ -365,6 +397,7 @@ export function renderReport(data) {
     ...(nitGroup ? [renderNits(nitGroup)] : []),
     ...fixed.map(renderFixed),
   ];
+  const validationBlocks = unproven.map((view, i) => renderUnproven(view, `V-${String(i + 1).padStart(2, "0")}`));
 
   const lines = [
     `# Review: ${cut(subject, 60)}`,
@@ -382,6 +415,7 @@ export function renderReport(data) {
     ...(note ? [`**Note:** ${note}`, ""] : []),
     findingBlocks.length > 0 ? findingBlocks.join("\n\n") : "None.",
     "",
+    ...(validationBlocks.length > 0 ? ["## Needs validation", "", validationBlocks.join("\n\n"), ""] : []),
     "## Checked and clean",
     "",
     ...(clean.length > 0
@@ -525,21 +559,25 @@ function buildData(runDir, subject, previousFile) {
     }
   } else {
     reportState = { name: "Report data", state: "FAIL", detail: UNMERGED };
-    if (shaped.defects.length + shaped.nits.length + shaped.decisions.length > 0) {
+    if (shaped.defects.length + shaped.unproven.length + shaped.nits.length + shaped.decisions.length > 0) {
       note = "out/report.json is missing, so findings are listed as raised and duplicates are not merged.";
     }
   }
 
   const ready = readiness(runDir);
   let defects;
+  let unproven;
   let nits;
   let decisions;
   if (merged) {
-    defects = merged.findings.map((f) => viewOfMerged(f, entries)).sort(byRank);
+    const views = merged.findings.map((f) => viewOfMerged(f, entries)).sort(byRank);
+    defects = views.filter((view) => view.level !== NEEDS_VALIDATION);
+    unproven = views.filter((view) => view.level === NEEDS_VALIDATION);
     nits = nitsOfMerged(merged.nits, entries);
     decisions = merged.questions.map(questionOfMerged);
   } else {
     defects = shaped.defects.map(viewOfEntry);
+    unproven = shaped.unproven.map(viewOfEntry);
     nits = { lines: shaped.nits.map((n) => viewOfEntry(n).nitLine), origin: shaped.nits.some((n) => n.origin === "new") ? "new" : "pre-existing" };
     decisions = shaped.decisions.map(questionOfEntry);
   }
@@ -555,7 +593,7 @@ function buildData(runDir, subject, previousFile) {
   const specDir = join(runDir, "specs");
   const specIds = existsSync(specDir) ? readdirSync(specDir).map((name) => name.replace(/\.[^.]+$/, "")).sort() : [];
   const prefixed = (axis, finding) => oneLine(finding.claim).toLowerCase().startsWith(`${axis}:`);
-  const surviving = [...shaped.defects, ...shaped.nits, ...shaped.decisions];
+  const surviving = [...shaped.defects, ...shaped.unproven, ...shaped.nits, ...shaped.decisions];
   const fromAdded = (finding) => prefixed("standards", finding) || prefixed("spec", finding);
   // A row appears only for an area a step reported as examined (coverage.ran) with no surviving
   // finding that can be tied to it. Standards and Spec findings carry their prefix; the five
@@ -569,6 +607,7 @@ function buildData(runDir, subject, previousFile) {
     subject: subject || `changes ${shown(meta.baseline)}..${shown(meta.head)}`,
     verdict,
     defects,
+    unproven,
     nits,
     decisions,
     note,

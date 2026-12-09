@@ -13,8 +13,8 @@
    "what": "_deep_merge recurses only into dicts, so the hooks.SessionStart list is replaced wholesale by the single agent-notes entry. remove_hook removes only the agent-notes entry, so the user's hooks are never restored.",
    "why": "Any user with an existing SessionStart hook (possibly a security or audit hook) permanently loses it on the default install path.",
    "fix": "Append the new entry to the existing SessionStart list instead of replacing it.",
-   "evidence": "read agent_notes/services/settings_writer.py:6-13; _deep_merge's only caller is install_hook:39",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/settings_writer.py:6-13; _deep_merge's only caller is install_hook:39",
+   "evidence": "traced",
    "severityReason": "Permanent loss of user configuration on the default install path, with no guard and no restore on uninstall.",
    "sources": [
     0,
@@ -38,8 +38,8 @@
    "what": "When settings.json fails to parse, install_hook treats it as empty and overwrites it with only the hooks block, without a backup or warning. remove_hook and has_hook return on the same error instead.",
    "why": "A single parse error such as a trailing comma wipes the user's permission allow/deny rules, env and other settings.",
    "fix": "Abort, or back up and warn, on JSONDecodeError, as remove_hook and has_hook already return.",
-   "evidence": "read agent_notes/services/settings_writer.py:20-23 and 39-41",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/settings_writer.py:20-23 and 39-41",
+   "evidence": "traced",
    "severityReason": "Silent loss of all user settings, including permission deny rules, on the default install path.",
    "sources": [
     1,
@@ -62,8 +62,8 @@
    "what": "install() returns early when install state exists and --reconfigure is absent, before install_all is reached. _verify_install does not check the hook.",
    "why": "A user who follows doctor's 'run: agent-notes install' hint sees 'Installation is healthy.' and still has no hook.",
    "fix": "Change the doctor message to name 'agent-notes install --reconfigure', or make doctor --fix re-add the hook.",
-   "evidence": "read agent_notes/commands/install.py:21-54",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/commands/install.py:21-54",
+   "evidence": "traced",
    "severityReason": "The instruction the change adds leads to a contradictory, non-working outcome for every upgrading user.",
    "sources": [
     4
@@ -84,8 +84,8 @@
    "what": "The missing_hook issue is counted but print_issues has no branch for it, so it falls to 'continue'. _check_session_hook adds no fix action, so do_fix prints 'No fixes needed.' and returns True; the context file is also ignored.",
    "why": "The user sees 'Warning: 1 issue(s) found' with no detail, and doctor --fix reports success while the hook stays missing.",
    "fix": "Add a missing_hook print branch and pass fix_actions into _check_session_hook with a direct action that re-adds the hook.",
-   "evidence": "read agent_notes/services/diagnostics.py:485-486 and 503-505; agent_notes/commands/doctor.py:44",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/diagnostics.py:485-486 and 503-505; agent_notes/commands/doctor.py:44",
+   "evidence": "traced",
    "severityReason": "The only output of the new check is an unexplained count, and --fix reports success over an unrepaired state.",
    "sources": [
     2,
@@ -109,8 +109,8 @@
    "what": "Valid JSON with an unexpected shape (top-level array, hooks null or a list, non-dict entries) raises AttributeError in install_hook, remove_hook and has_hook. Callers catch only KeyError.",
    "why": "Install aborts before state.json is written, uninstall aborts before state removal, and doctor aborts entirely.",
    "fix": "Add isinstance checks on data, hooks and entries in all three functions, returning False or skipping on a bad shape.",
-   "evidence": "read agent_notes/services/settings_writer.py:26-29, 53-57, 75-77; installer.py:203 and 248 catch only KeyError",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/settings_writer.py:26-29, 53-57, 75-77; installer.py:203 and 248 catch only KeyError",
+   "evidence": "traced",
    "severityReason": "A reachable crash with no guard that leaves install and uninstall state inconsistent.",
    "sources": [
     6,
@@ -133,8 +133,8 @@
    "what": "write_context, install_hook and remove_hook write through symlinks, with no is_symlink or resolve check. The rest of the installer unlinks symlinks before writing.",
    "why": "A cloned repo can plant .claude/agent-notes-context.md or settings.json as a symlink, and 'agent-notes install --local' then overwrites the link target.",
    "fix": "Unlink a symlink at the context file before writing, and refuse or containment-check a symlinked settings.json rather than unlinking it.",
-   "evidence": "read agent_notes/services/session_context.py:23 and agent_notes/services/settings_writer.py:41, 64; fs.py:104-105",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/session_context.py:23 and agent_notes/services/settings_writer.py:41, 64; fs.py:104-105",
+   "evidence": "traced",
    "severityReason": "Arbitrary user-file overwrite with no guard on the new write paths.",
    "sources": [
     13
@@ -155,8 +155,8 @@
    "what": "TestInstallUninstallAll calls the real install_all and uninstall_all with a backend whose global_home is Path('~/.claude').expanduser(), and the session-hook helpers are not patched. test_install_all_local writes .claude/ in the process cwd, and no test covers settings_writer, session_context or missing_hook.",
    "why": "Running pytest rewrites the developer's real settings.json, deletes their agent-notes-context.md and removes their real hook.",
    "fix": "Patch _install_session_hook and _uninstall_session_hook in these tests, and add tests for settings_writer, session_context and missing_hook.",
-   "evidence": "read tests/test_installer.py:17 and 310-356; conftest.py patches config.CLAUDE_HOME but not backend.global_home",
-   "evidenceKind": "read",
+   "trace": "read tests/test_installer.py:17 and 310-356; conftest.py patches config.CLAUDE_HOME but not backend.global_home",
+   "evidence": "traced",
    "severityReason": "Real data loss on a developer machine, and the autouse fixture's isolation promise is broken.",
    "sources": [
     5
@@ -177,8 +177,8 @@
    "what": "_install_session_hook writes the context file before install_hook and has no rollback. If install_hook raises, the file stays on disk with no hook registered.",
    "why": "A stray inert file is left behind after a failed install, until uninstall removes it.",
    "fix": "Call install_hook first, or unlink the context file when install_hook raises.",
-   "evidence": "read agent_notes/services/installer.py:291-292",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/installer.py:291-292",
+   "evidence": "traced",
    "severityReason": "The orphan is inert and removed by uninstall; the crash that causes it is carried by another finding.",
    "sources": [
     7
@@ -199,8 +199,8 @@
    "what": "_session_hook_paths hard-codes '~/.claude/...', '.claude/...' and 'settings.json' instead of using backend.global_home, local_dir and layout['settings'].",
    "why": "The values agree only because claude.yaml says the same; a different descriptor or fixture leaves the hook command pointing at the wrong file.",
    "fix": "Derive the hook command from the context file path and read the settings name from backend.layout.",
-   "evidence": "read agent_notes/services/installer.py:266-271; agent_notes/data/cli/claude.yaml:3,12",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/installer.py:266-271; agent_notes/data/cli/claude.yaml:3,12",
+   "evidence": "traced",
    "severityReason": "Consistent in production through YAML data; a maintainability and fixture risk with no runtime fault.",
    "sources": [
     8,
@@ -224,8 +224,8 @@
    "what": "remove_hook writes settings.json even when none of its entries is present. The write re-indents the file, escapes non-ASCII and drops an empty hooks key.",
    "why": "The user sees formatting churn in their settings file on every uninstall.",
    "fix": "Write the file only when the cleaned hooks differ from the original.",
-   "evidence": "read agent_notes/services/settings_writer.py:64",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/settings_writer.py:64",
+   "evidence": "traced",
    "severityReason": "All values are preserved by the JSON round-trip; the impact is formatting only.",
    "sources": [
     9
@@ -247,8 +247,8 @@
    "what": "When no dist agents exist, render_context emits '(see ~/.claude/agents/ ...)' even for a local-scope install, because it receives no scope argument.",
    "why": "The injected context gives a misleading directory hint to local-scope users.",
    "fix": "Pass the scope or agents directory into render_context and build the hint from it.",
-   "evidence": "read agent_notes/services/session_context.py:15; installer.py:286-287",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/session_context.py:15; installer.py:286-287",
+   "evidence": "traced",
    "severityReason": "A misleading hint that appears only in the empty-agents case; no behaviour depends on it.",
    "sources": [
     10
@@ -269,8 +269,8 @@
    "what": "Uninstall always unlinks <scope home>/agent-notes-context.md and rewrites settings.json, with no install-state or ownership check, even in a directory never installed into.",
    "why": "A user-authored file with that exact name would be deleted, but nothing else is lost.",
    "fix": "Check install state or the file's generated header before unlinking, and write settings only when changed.",
-   "evidence": "read agent_notes/services/installer.py:301-302; uninstall.py:16",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/installer.py:301-302; uninstall.py:16",
+   "evidence": "traced",
    "severityReason": "The deleted path is a fixed agent-notes-owned name and the settings rewrite preserves all values.",
    "sources": [
     14
@@ -291,8 +291,8 @@
    "what": "install_hook, remove_hook and has_hook each repeat a load-JSON-and-catch block and a scan for a matching command. The copies already diverge on decode errors: install_hook passes while the other two return.",
    "why": "The divergence is the root of the corrupt-file overwrite, and the duplication invites further drift.",
    "fix": "Extract a shared _load(path) and _find(data, event, command) used by all three functions.",
-   "evidence": "read agent_notes/services/settings_writer.py:18-30, 46-57, 69-79",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/settings_writer.py:18-30, 46-57, 69-79",
+   "evidence": "traced",
    "severityReason": "A maintainability issue with a demonstrated divergence between the copies.",
    "sources": [
     19
@@ -313,8 +313,8 @@
    "what": "Three sites repeat registry.get('claude') with a KeyError catch and hard-code the backend name: install_all, uninstall_all and doctor.",
    "why": "The identical narrow exception handling is copied three times and must be changed in three places.",
    "fix": "Add a _claude_backend(registry) helper returning None when absent and use it at all three sites.",
-   "evidence": "read agent_notes/services/installer.py:200-204, 245-249; agent_notes/commands/doctor.py:50-55",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/services/installer.py:200-204, 245-249; agent_notes/commands/doctor.py:50-55",
+   "evidence": "traced",
    "severityReason": "A maintainability concern with no direct runtime fault.",
    "sources": [
     20
@@ -336,8 +336,8 @@
    "what": "doctor imports the underscore-private _session_hook_paths from services.installer.",
    "why": "The commands layer is coupled to installer internals, so a rename there breaks doctor.",
    "fix": "Make the function public or move it into settings_writer or session_context.",
-   "evidence": "read agent_notes/commands/doctor.py:47",
-   "evidenceKind": "read",
+   "trace": "read agent_notes/commands/doctor.py:47",
+   "evidence": "traced",
    "severityReason": "A layering leak with no runtime fault.",
    "sources": [
     21

@@ -42,9 +42,9 @@ for the defects the lead found by reading the run when no keyword matched (findi
 defect x run matrix; the keyword result stays beside it and is never edited to fit one run.
 
 Evidence. `found_with_run_evidence` counts found defects whose matching finding has
-`evidenceKind: "run"` (the verifier sets it only when it executed something and named the
-command). Every other found defect is `found_with_read_evidence`. Findings from an engine that
-does not set `evidenceKind` therefore count as read.
+`evidence: "run"` (the verifier or the prove step sets it only when something was executed and the
+command is named in `repro`). Every other found defect is `found_with_read_evidence`: traced, needs
+validation, or from an engine that sets no `evidence`.
 
 Depth and noise. `severity_of_found` maps each found defect to the HIGHEST severity any matching
 finding gave it (blocking is critical). `ranked_ok` and `under_ranked` compare it with the defect's
@@ -254,7 +254,7 @@ def matches(finding, item):
 
 
 def has_run_evidence(finding):
-    return str(finding.get("evidenceKind", "")).lower() == "run"
+    return str(finding.get("evidence", "")).lower() == "run"
 
 
 def _line_of(finding):
@@ -341,7 +341,7 @@ def merged_findings(path):
                 "title": item.get("title", ""),
                 "claim": item.get("what", ""),
                 "severity": item.get("severity"),
-                "evidenceKind": item.get("evidenceKind"),
+                "evidence": item.get("evidence"),
                 "verdict": "CONFIRMED",
                 "sources": item.get("sources"),
             }

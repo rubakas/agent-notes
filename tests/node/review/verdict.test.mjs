@@ -22,7 +22,7 @@ function finding(overrides = {}) {
     quote: "return unless lot",
     verdict: "CONFIRMED",
     citationAccurate: true,
-    evidenceBasis: "file-content",
+    evidenceBasis: "file-content", evidence: "traced",
     remedyScope: "single-site",
     sites: [],
     scope: "introduced",

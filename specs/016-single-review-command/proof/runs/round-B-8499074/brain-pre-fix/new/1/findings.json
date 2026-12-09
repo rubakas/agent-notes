@@ -732,7 +732,7 @@
     "scope": "Introduced. history.txt: \"9ffceef9 feat(brain): add FTS5 index and atomic file operations / A agent_notes/brain/fs.py\", \"f367a4e6 feat(brain): add agent-notes brain command / A agent_notes/commands/brain.py\", \"cfe3126d ... / A agent_notes/brain/note.py\"."
    },
    "correctedWording": "The primary location `note.py:348-362` is a diff offset. In the file, `validate` is agent_notes/brain/note.py:57-71 and the empty check is lines 59-61. Every other cited line (cli.py:325, commands/brain.py:56, fs.py:21, memory/install.py:104-105, constants.py:36, _memory_utils.py:11) is accurate.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "--body-file reads credential files into notes",
@@ -776,7 +776,7 @@
     "scope": "Introduced. history.txt: \"f367a4e6 feat(brain): add agent-notes brain command / A agent_notes/commands/brain.py\" and \"cfe3126d feat(brain): add note model, schema check and redaction / A agent_notes/brain/redact.py\"."
    },
    "correctedWording": "The redaction patterns are at agent_notes/brain/redact.py:6-17, not 615-626 (a diff offset). The remaining citations (commands/brain.py:24-29, :71, memory/install.py:128-131, data/rules/safety.md:14,28) are accurate.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "env-assignment pattern dead on digest bodies",
@@ -820,7 +820,7 @@
     "scope": "Introduced. history.txt: \"fe981e86 feat(brain): add Claude Code hooks and session digest / A agent_notes/brain/digest.py\" and \"cfe3126d ... / A agent_notes/brain/redact.py\"."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "origin remote of '..' escapes the brain",
@@ -864,7 +864,7 @@
     "scope": "Introduced. history.txt: \"be9d5737 feat(brain): add project identity slug / A agent_notes/brain/project.py\" and \"9ffceef9 ... / A agent_notes/brain/fs.py\"."
    },
    "correctedWording": "`normalise_remote` is at agent_notes/brain/project.py:33-37 and the remote branch of `project_slug` is at :50-54, not :480-484 and :497-501 (diff offsets). fs.py:21 is accurate.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Index keeps serving removed note bodies",
@@ -914,7 +914,7 @@
     "scope": "Introduced. history.txt: \"9ffceef9 ... / A agent_notes/brain/index.py\", \"f367a4e6 ... / A agent_notes/brain/recall.py\". memory_backend.py was modified in 74da1087 (\"agent_notes/memory/memory_backend.py | 13 ++\"), which added `BrainBackend`."
    },
    "correctedWording": "`index_path` is at agent_notes/brain/index.py:60-63 and `_put` at :118-123, not :102-105 and :160-165 (diff offsets). memory_backend.py:49-50 and commands/brain.py:176 are accurate. Deleting a note does change the counts, so `status` flags deletions, but not edits, and the hooks inject in both cases.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "memory reset/export/import now act on the whole brain",
@@ -964,7 +964,7 @@
     "scope": "Introduced. The defect comes from the new branch in config.py, which commit 74da1087 touched (\"agent_notes/config.py | 4 +-\" in its `git show --stat`). Before it, a non-local and non-obsidian backend fell through to MEMORY_DIR. reset.py and transfer.py are not in the changed-file list, so their code is pre-existing, but its reach to the brain is introduced."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Correctness part 2 was not examined",

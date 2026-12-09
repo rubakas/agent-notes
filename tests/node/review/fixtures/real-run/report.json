@@ -9,8 +9,8 @@
       "what": "search_todos builds its SQL by concatenating the raw q parameter, so a quote in q rewrites the WHERE clause, including the owner_id condition.",
       "why": "A signed-in user can read every other user's todos, and a UNION over the users table returns their bearer tokens, which is account takeover.",
       "fix": "Bind both values: WHERE owner_id = ? AND title LIKE ? with (user[\"id\"], \"%\" + escaped_term + \"%\"), and keep ORDER BY on the SORTS whitelist.",
-      "evidence": "read /work/todo/todoapp/search.py:21",
-      "evidenceKind": "read",
+      "trace": "read /work/todo/todoapp/search.py:21",
+      "evidence": "traced",
       "sources": [0, 1, 2],
       "dimension": ["Correctness", "Security", "Standards"]
     },
@@ -23,8 +23,8 @@
       "what": "The assertion body[\"open\"] == 2 still passes if count_open_todos drops its done = 0 or owner_id = ? condition, because the fixture has one user and no completed todo.",
       "why": "A regression that counts other users' or finished todos would ship with a green test.",
       "fix": "Add a completed todo and a second user's todo to the fixture so the count must exclude them.",
-      "evidence": "read /work/todo/tests/test_search.py:14",
-      "evidenceKind": "read",
+      "trace": "read /work/todo/tests/test_search.py:14",
+      "evidence": "traced",
       "sources": [6],
       "dimension": ["Falsifiability"]
     },
@@ -37,8 +37,8 @@
       "what": "The only q value in the suite is \"milk\"; no test sends a quote or a percent sign, a sort value, a missing user, or routes through dispatch.",
       "why": "The isolation test passes while the injection in search_todos is still open.",
       "fix": "Add tests that send q containing ' and %, pass sort values and user=None, and call GET /todos/search through dispatch.",
-      "evidence": "read /work/todo/tests/test_search.py:6",
-      "evidenceKind": "read",
+      "trace": "read /work/todo/tests/test_search.py:6",
+      "evidence": "traced",
       "sources": [3, 4],
       "dimension": ["Correctness", "Falsifiability"]
     },
@@ -51,8 +51,8 @@
       "what": "A lone quote in q raises sqlite3.OperationalError at conn.execute, and dispatch catches only HttpError.",
       "why": "The user's request fails with an unhandled exception instead of a clean error response.",
       "fix": "Bind the query parameters, which removes the trigger, and catch database errors in dispatch.",
-      "evidence": "read /work/todo/todoapp/search.py:22",
-      "evidenceKind": "read",
+      "trace": "read /work/todo/todoapp/search.py:22",
+      "evidence": "traced",
       "sources": [9],
       "dimension": ["Correctness"]
     }

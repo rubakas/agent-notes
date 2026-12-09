@@ -25,14 +25,28 @@
           "what": { "type": "string" },
           "why": { "type": "string" },
           "fix": { "type": "string" },
-          "evidence": { "type": "string" },
-          "evidenceKind": { "type": "string", "enum": ["run", "read"] },
+          "trace": { "type": "string" },
+          "evidence": { "type": "string", "enum": ["run", "traced", "needs-validation"] },
+          "howToValidate": { "type": "string" },
+          "repro": { "type": "string" },
           "severityReason": { "type": "string" },
           "sources": { "type": "array", "items": { "type": "number" } },
           "dimension": { "type": "array", "items": { "type": "string" } }
         },
-        "required": ["title", "severity", "scope", "confidence", "where", "what", "why", "fix", "evidence", "evidenceKind", "sources", "dimension"],
-        "additionalProperties": false
+        "required": ["title", "severity", "scope", "confidence", "where", "what", "why", "fix", "trace", "evidence", "sources", "dimension"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "description": "Rule: evidence needs-validation requires howToValidate.",
+            "if": { "required": ["evidence"], "properties": { "evidence": { "const": "needs-validation" } } },
+            "then": { "required": ["howToValidate"], "properties": { "howToValidate": { "pattern": "\\S" } } }
+          },
+          {
+            "description": "Rule: evidence run requires repro.",
+            "if": { "required": ["evidence"], "properties": { "evidence": { "const": "run" } } },
+            "then": { "required": ["repro"], "properties": { "repro": { "pattern": "\\S" } } }
+          }
+        ]
       }
     },
     "questions": {

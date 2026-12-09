@@ -23,7 +23,7 @@
     "scope": "Both are added lines in the diff (material diff lines 16, 24, 32) of commit a121eb0."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Help text and plan docs now stale",
@@ -79,7 +79,7 @@
     "scope": "The lines themselves are unchanged. They became false through the diff's removal of remove_install_state (material 101-103) and the added raise in load_state (material 229-230)."
    },
    "correctedWording": "The --reconfigure help (cli.py:236-237) and docs/ENGINE_PLAN.md:496 and :652 still say reconfigure clears state first. ENGINE_PLAN.md:378, :579, :586 and :717 still say an unparseable or mismatched file returns None, and the change made both claims false.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Up-front state read aliased inconsistently",
@@ -117,7 +117,7 @@
     "scope": "Both are added lines in the diff (material 48-49 and 171-172) of commit a121eb0."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Memory hooks go silent on unreadable state",
@@ -142,7 +142,7 @@
     "scope": "_memory.py is unchanged. The behaviour shift comes from the added `raise StateUnreadable(file_path, e) from e` (material line 230) in a121eb0."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Reconfigure renders old pins, records none",
@@ -167,7 +167,7 @@
     "scope": "The diff removes `remove_install_state(scope, project_path, profile_label=profile_label)` under `if existing and reconfigure:` (material 101-104) in a121eb0."
    },
    "correctedWording": "The merged Standards note says the `except StateUnreadable: raise` guard appears eight times. It appears seven times: install.py:71, 107, 141, 209, 229 and 251, plus cli.py:359.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Mid-run unreadable state skips wizard hooks",
@@ -192,7 +192,7 @@
     "scope": "execute.py is unchanged. The swallow now matters because of the added raise in load_state (material line 230) in a121eb0."
    },
    "correctedWording": "Only if state.json becomes unreadable after the precheck at orchestrator.py:37, which needs a concurrent external edit, does installer.py:207 raise StateUnreadable. execute.py:255 then swallows it and skips the SessionStart and PreToolUse hooks. execute.py:282 swallows the second raise with a printed warning, and the wizard exits 0.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Broad excepts swallow mid-run StateUnreadable",
@@ -242,7 +242,7 @@
     "scope": "The handlers predate this change, since those files are not in the changed-file list. The raise they now swallow is added at material line 230 in a121eb0."
    },
    "correctedWording": "Only when state.json changes to unreadable mid-run, after the first unguarded read at orchestrator.py:37 or regenerate.py:45, do the broad handlers at orchestrator.py:125, execute.py:255/282, config_review.py:332 and regenerate.py:178 swallow StateUnreadable instead of exiting 2.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Docstring snapshot claim contradicts code",
@@ -280,7 +280,7 @@
     "scope": "The docstring and the comment are added lines (material 182-186 and 84) in a121eb0."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Symlinked or unsearchable state reads as absent",
@@ -305,7 +305,7 @@
     "scope": "The `if not file_path.exists(): return None` lines are unchanged context in the state_store.py hunk (material 218-219), so they predate a121eb0."
    },
    "correctedWording": "A dangling or looping state.json symlink makes Path.exists() return False, so load_state returns None. install then replaces the link through os.replace with a fresh state, and uninstall cleans the defaults. On Python 3.13+ an unsearchable parent directory also reads as absent, but there the write fails, so only uninstall acts on it.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Doctor test passes without the precheck",
@@ -330,7 +330,7 @@
     "scope": "The test file was added in a121eb0 (history: 'A tests/unit/commands/test_install_state_fail_closed.py')."
    },
    "correctedWording": "The doctor case (test lines 112-133) cannot detect removal of `_snapshot()` at doctor.py:193. Without it, the first raise comes from check_stale_files, through _load_scope_state at _checks.py:20, and gives the same exit 2. Likewise, the `except StateUnreadable: raise` clauses in install() and uninstall() are never exercised, because install.py:40 and install.py:154 raise first.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "TUI test exercises no changed code",
@@ -355,7 +355,7 @@
     "scope": "The test file was added in a121eb0, and services/tui/session.py is absent from the changed files."
    },
    "correctedWording": "The TUI-session test raises StateUnreadable by hand inside an unchanged TuiSession. Reverting every behavioural edit in the diff still leaves it passing. Only deleting the StateUnreadable class breaks it, at import. It never exercises _render, which swallows exceptions at orchestrator.py:125.",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Uninstall assertion cannot detect cleaning",
@@ -380,7 +380,7 @@
     "scope": "The test file was added in a121eb0. The cited 391-403 are material.md line numbers, and the file lines are 121-133."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   }
  ],
  "readsOutsideRoot": []

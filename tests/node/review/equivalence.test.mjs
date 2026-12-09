@@ -184,7 +184,11 @@ function withoutAddedVerifyFields(schema) {
   const props = copy.properties.codeReviewFindings.items.properties;
   delete props.decision;
   delete props.title;
-  delete props.evidenceKind;
+  delete props.evidence;
+  delete props.howToValidate;
+  delete props.repro;
+  copy.properties.codeReviewFindings.items.required = copy.properties.codeReviewFindings.items.required.filter((name) => name !== "evidence");
+  copy.properties.codeReviewFindings.items.allOf = copy.properties.codeReviewFindings.items.allOf.filter((rule) => !/^Rule: (evidence|a CONFIRMED or PARTIAL entry is traced)/.test(rule.description));
   props.severity.enum = props.severity.enum.filter((value) => value !== "nit");
   return copy;
 }

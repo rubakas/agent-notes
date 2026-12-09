@@ -183,7 +183,7 @@ describe("the self-report of reads outside the root", () => {
 describe("check.mjs findings: the location rule", () => {
   const run = (...args) => spawnSync(process.execPath, [CHECK, ...args], { encoding: "utf8" });
   const entry = (over) => ({
-    claim: "c", file: "src/a.py", line: 1, quote: "q", verdict: "CONFIRMED", citationAccurate: true, evidenceBasis: "file-content",
+    claim: "c", file: "src/a.py", line: 1, quote: "q", verdict: "CONFIRMED", citationAccurate: true, evidenceBasis: "file-content", evidence: "traced",
     remedyScope: "single-site", sites: [], scope: "introduced", kind: "defect", severity: "major", severityRationale: "r",
     probes: { guard: "none", reachability: "reachable", remedy: "fix", callers: "one", scope: "diff" }, correctedWording: "", ...over,
   });
@@ -293,7 +293,7 @@ describe("the capture states the root", () => {
 describe("check.mjs findings: the length limits of the verifier's output", () => {
   const run = (file) => spawnSync(process.execPath, [CHECK, "findings", file], { encoding: "utf8" });
   const base = () => ({
-    claim: "c", file: "src/a.py", line: 1, quote: "q", verdict: "CONFIRMED", citationAccurate: true, evidenceBasis: "file-content",
+    claim: "c", file: "src/a.py", line: 1, quote: "q", verdict: "CONFIRMED", citationAccurate: true, evidenceBasis: "file-content", evidence: "traced",
     remedyScope: "sites-differ", sites: [{ file: "src/a.py", line: 1, remedySafe: true, remedyNote: "One sentence." }], scope: "introduced", kind: "defect", severity: "major",
     severityRationale: "r", probes: { guard: "none", reachability: "reachable", remedy: "fix", callers: "one", scope: "diff" }, correctedWording: "",
   });

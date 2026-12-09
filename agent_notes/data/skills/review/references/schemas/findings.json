@@ -115,9 +115,17 @@
           "title": {
             "type": "string"
           },
-          "evidenceKind": {
+          "evidence": {
             "type": "string",
-            "enum": ["run", "read"]
+            "enum": ["run", "traced", "needs-validation"]
+          },
+          "howToValidate": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "repro": {
+            "type": "string",
+            "maxLength": 4000
           },
           "decision": {
             "type": "object",
@@ -161,10 +169,57 @@
           "severity",
           "severityRationale",
           "probes",
-          "correctedWording"
+          "correctedWording",
+          "evidence"
         ],
         "additionalProperties": false,
         "allOf": [
+          {
+            "description": "Rule: evidence needs-validation requires howToValidate, the exact command or experiment that would settle the finding.",
+            "if": {
+              "required": ["evidence"],
+              "properties": { "evidence": { "const": "needs-validation" } }
+            },
+            "then": {
+              "required": ["howToValidate"],
+              "properties": { "howToValidate": { "pattern": "\\S" } }
+            }
+          },
+          {
+            "description": "Rule: evidence run requires repro, the command that was run and what it printed.",
+            "if": {
+              "required": ["evidence"],
+              "properties": { "evidence": { "const": "run" } }
+            },
+            "then": {
+              "required": ["repro"],
+              "properties": { "repro": { "pattern": "\\S" } }
+            }
+          },
+          {
+            "description": "Rule: a CONFIRMED or PARTIAL entry is traced only when its quote and its guard, reachability and callers probes are filled and none is marked unverified; otherwise evidence is needs-validation.",
+            "if": {
+              "required": ["evidence", "verdict"],
+              "properties": {
+                "evidence": { "const": "traced" },
+                "verdict": { "enum": ["CONFIRMED", "PARTIAL"] }
+              }
+            },
+            "then": {
+              "required": ["quote", "probes"],
+              "properties": {
+                "quote": { "pattern": "\\S" },
+                "probes": {
+                  "required": ["guard", "reachability", "callers"],
+                  "properties": {
+                    "guard": { "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
+                    "reachability": { "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
+                    "callers": { "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } }
+                  }
+                }
+              }
+            }
+          },
           {
             "description": "Rule: verdict CONFIRMED needs evidenceBasis file-content or absence-of-file (an observation of files); otherwise use PARTIAL, DECLINED or UNVERIFIABLE.",
             "if": {

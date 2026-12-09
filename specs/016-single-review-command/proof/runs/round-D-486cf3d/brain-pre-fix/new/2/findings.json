@@ -9,7 +9,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -34,7 +34,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -72,7 +72,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -97,7 +97,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -141,7 +141,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -179,7 +179,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -217,7 +217,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -242,7 +242,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -290,7 +290,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -328,7 +328,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -353,7 +353,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "sites-differ",
    "sites": [
     {
@@ -391,7 +391,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -426,7 +426,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -464,7 +464,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -502,7 +502,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -540,7 +540,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -584,7 +584,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -634,7 +634,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -672,7 +672,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -710,7 +710,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -748,7 +748,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -773,7 +773,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -798,7 +798,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -823,7 +823,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -848,7 +848,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -873,7 +873,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -911,7 +911,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -936,7 +936,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -961,7 +961,7 @@
    "verdict": "CONFIRMED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "all-sites-verified",
    "sites": [
     {
@@ -999,7 +999,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1024,7 +1024,7 @@
    "verdict": "DECLINED",
    "citationAccurate": true,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1049,7 +1049,7 @@
    "verdict": "DECLINED",
    "citationAccurate": false,
    "evidenceBasis": "file-content",
-   "evidenceKind": "read",
+   "evidence": "traced",
    "remedyScope": "single-site",
    "sites": [],
    "scope": "introduced",
@@ -1088,7 +1088,7 @@
     "scope": "history.txt: 'A\ttests/unit/brain/test_redact.py' in commit cfe3126 'feat(brain): add note model, schema check and redaction', inside the change."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Missing-hook doctor test accepts all events",
@@ -1113,7 +1113,7 @@
     "scope": "history.txt: 'A\ttests/unit/commands/test_doctor_brain.py' in commit ae233c5 'feat(brain): add doctor checks for the brain backend', inside the change."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Hook strings checked against themselves",
@@ -1138,7 +1138,7 @@
     "scope": "history.txt: 'A\ttests/unit/memory/test_brain_install.py' in commit 74da108 'feat(brain): add Brain (preview) memory choice, hooks and install wiring', inside the change."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   },
   {
    "title": "Ranking test passes on path order alone",
@@ -1163,7 +1163,7 @@
     "scope": "history.txt: 'A\ttests/unit/scripts/test_brain_eval.py' in commit ff625c1 'docs(brain): add demo script, recall evaluation and changelog entry', inside the change."
    },
    "correctedWording": "",
-   "evidenceKind": "read"
+   "evidence": "traced"
   }
  ],
  "readsOutsideRoot": []
