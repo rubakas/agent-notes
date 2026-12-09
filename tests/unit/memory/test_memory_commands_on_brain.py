@@ -9,6 +9,7 @@ from agent_notes import config
 from agent_notes.brain import fs, index, note as notemod
 from agent_notes.commands import brain as brain_cmd
 from agent_notes.memory.commands import memory
+from agent_notes.memory.commands._common import format_size
 
 
 @pytest.fixture
@@ -73,8 +74,13 @@ def test_index_rebuilds_the_brain_index_without_index_md(populated, capsys):
 
 
 def test_size_reports_the_brain_folder(populated, capsys):
+    (populated.root / "padding.bin").write_bytes(b"x" * 3000)
+    expected = sum(p.stat().st_size for p in populated.root.rglob("*") if p.is_file())
+    assert expected > 3000
     memory("size")
-    assert "Total memory usage" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Total memory usage" in out
+    assert f"  {format_size(expected)}" in out.splitlines()
 
 
 def test_brain_add_refuses_a_credential_file_as_body(brain_env, monkeypatch, capsys, tmp_path):

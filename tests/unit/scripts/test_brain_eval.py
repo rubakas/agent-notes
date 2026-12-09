@@ -86,3 +86,18 @@ def test_shipped_question_file_parses():
     import yaml
     path = SCRIPT.parents[2] / "tests" / "eval" / "brain" / "questions.yaml"
     assert isinstance(yaml.safe_load(path.read_text()), list)
+
+
+def test_brain_and_baseline_scores_can_differ(evaluator, seeded, tmp_path, capsys):
+    path = write_questions(tmp_path, [
+        {"question": "which sqlite search did we choose", "project": "proj-a",
+         "expect": "FTS5", "keywords": ["nomatchingkeyword"]},
+        {"question": "how do we deploy", "project": "proj-a",
+         "expect": "deploy tool", "keywords": ["kamal"]},
+        {"question": "something never written down", "project": "proj-a",
+         "expect": "Nonexistent", "keywords": ["zzz"]},
+    ])
+    assert evaluator.main(["--questions", str(path), "--brain", str(seeded.root)]) == 0
+    out = capsys.readouterr().out
+    assert "brain hit@5:     0.67" in out
+    assert "baseline hit@5:  0.33" in out

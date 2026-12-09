@@ -102,7 +102,7 @@ def test_rerun_replaces_note_keeps_created_and_sets_updated(brain_env, transcrip
     assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 1
 
 
-def test_digest_uses_payload_id_not_newest_transcript(brain_env, transcript_lines):
+def test_digest_is_named_after_the_session_id_and_reads_the_given_transcript(brain_env, transcript_lines):
     t = transcript_lines
     older = t.write(brain_env.repo.parent / "proj" / "aaa-old.jsonl", [t.user("old session work"), t.assistant("x")])
     t.write(brain_env.repo.parent / "proj" / "zzz-new.jsonl", [t.user("newer other session"), t.assistant("y")])

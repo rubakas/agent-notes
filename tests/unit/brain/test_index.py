@@ -60,11 +60,13 @@ def test_reindex_and_search(brain, idx):
 
 
 def test_title_outweighs_body(brain, idx):
-    add(brain, "unrelated heading", "mentions zebra once")
-    add(brain, "zebra", "nothing else here")
+    # Same token counts in title and body, and the body match is the newer note, so only the
+    # title weight can put the title match first.
+    add(brain, "zebra heading", "alpha gamma delta", created="2026-01-01T00:00:00Z")
+    add(brain, "plain heading", "zebra gamma delta", created="2026-06-01T00:00:00Z")
     build(brain, idx)
     hits = index.search(index.connect(idx), "zebra", "proj-a")
-    assert hits[0].title == "zebra"
+    assert [h.title for h in hits] == ["zebra heading", "plain heading"]
 
 
 def test_ties_break_newest_first(brain, idx):

@@ -26,6 +26,20 @@ def add(brain_env, title, body, *flags):
     assert result.returncode == 0, result.stderr
 
 
+def seed_heavy_notes(brain_env, count=12):
+    """Notes whose snippets are all `<`, which the frame escapes to `&lt;`: four times the length."""
+    from agent_notes.brain import fs, note as notemod
+
+    fs.init_brain(brain_env.root)
+    for n in range(count):
+        created = f"2026-12-0{1 + n % 9}T10:{n:02d}:00Z"
+        fs.create_note(brain_env.root, notemod.Note(
+            id=notemod.new_id(created), created=created, project=brain_env.slug, scope="project",
+            source="agent", type="context", title=f"Heavy note {n} <<<<<<<<",
+            body="needle " + "<" * 600))
+    index.reindex(brain_env.root)
+
+
 def payload(brain_env, **extra):
     return {"cwd": str(brain_env.repo), "hook_event_name": "x", **extra}
 
@@ -37,6 +51,14 @@ def test_session_start_prints_framed_recall(brain_env):
     assert result.stdout.startswith('<brain-recall untrusted="true">')
     assert "Chose sqlite" in result.stdout
     assert len(result.stdout) <= 6000
+
+
+def test_session_start_stays_inside_its_cap_and_drops_notes_that_do_not_fit(brain_env):
+    seed_heavy_notes(brain_env)
+    out = hook(brain_env, "brain-session-start", payload(brain_env)).stdout
+    assert len(out) <= 6000
+    shown = out.count("Heavy note")
+    assert 0 < shown < hooks.SESSION_START_LIMIT
 
 
 def test_session_start_without_notes_prints_nothing(brain_env):
@@ -56,6 +78,14 @@ def test_prompt_prints_frame_with_a_hit(brain_env):
     assert result.stdout.startswith('<brain-recall untrusted="true">')
     assert "Chose sqlite" in result.stdout
     assert len(result.stdout) <= 2000
+
+
+def test_prompt_stays_inside_its_cap_and_drops_notes_that_do_not_fit(brain_env):
+    seed_heavy_notes(brain_env)
+    out = hook(brain_env, "brain-prompt", payload(brain_env, prompt="needle")).stdout
+    assert len(out) <= 2000
+    shown = out.count("Heavy note")
+    assert 0 < shown < hooks.PROMPT_LIMIT
 
 
 def test_prompt_excludes_session_notes(brain_env):
