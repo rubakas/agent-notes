@@ -131,6 +131,22 @@ function withoutAddedSteps(outcome) {
   };
 }
 
+// The verify schema gained the nit severity and the optional decision object; nothing else.
+function withoutAddedVerifyFields(schema) {
+  const copy = structuredClone(schema);
+  const props = copy.properties.codeReviewFindings.items.properties;
+  delete props.decision;
+  props.severity.enum = props.severity.enum.filter((value) => value !== "nit");
+  return copy;
+}
+
+function withoutAddedFields(schemas) {
+  return { ...schemas, verify: withoutAddedVerifyFields(schemas.verify) };
+}
+
+const optsOf = (call) =>
+  call.opts.label === "verify" && call.opts.schema ? { ...call.opts, schema: withoutAddedVerifyFields(call.opts.schema) } : call.opts;
+
 describe("the built engine is equivalent to the agent-flows engine at d746331", () => {
   for (const scenario of SCENARIOS) {
     it(scenario.name, async () => {
@@ -141,7 +157,7 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
       const inherited = renameAgentType(inheritedCalls(after.calls), NEW_AGENT_TYPE, OLD_AGENT_TYPE);
       const original = renameAgentType(before.calls, OLD_AGENT_TYPE, OLD_AGENT_TYPE);
       assert.deepEqual(
-        inherited.map((call) => call.opts),
+        inherited.map(optsOf),
         original.map((call) => call.opts)
       );
       for (const [index, call] of inherited.entries()) {
@@ -200,7 +216,7 @@ describe("the built engine is equivalent to the agent-flows engine at d746331", 
     const inheritedKeys = Object.keys(before.PROMPTS);
     for (const key of inheritedKeys) assert.equal(after.PROMPTS[key], before.PROMPTS[key], `${key}: prompt differs`);
     for (const key of Object.keys(before.MODELS)) assert.equal(after.MODELS[key], before.MODELS[key], `${key}: model differs`);
-    assert.deepEqual(after.SCHEMAS, before.SCHEMAS);
+    assert.deepEqual(withoutAddedFields(after.SCHEMAS), before.SCHEMAS);
     assert.deepEqual(Object.keys(after.SCHEMAS), Object.keys(before.SCHEMAS));
     assert.deepEqual(Object.keys(after.PROMPTS).filter((key) => !inheritedKeys.includes(key)).sort(), ADDED_STEPS.slice().sort());
     assert.deepEqual(Object.keys(after.MODELS).filter((key) => !(key in before.MODELS)).sort(), ADDED_STEPS.slice().sort());

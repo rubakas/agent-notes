@@ -54,7 +54,7 @@ Return a list of standards findings. Begin the Issue of every finding with `Stan
 - **Location** — the file path and the line or hunk.
 - **Issue** — `Standards:` then what breaks which standard. For a documented standard, cite the standard (file and the rule). For a baseline smell, name it and quote the hunk, and call it a judgement call.
 - **Evidence** — what you read in the repository that supports it.
-- **Severity** — one of: blocking, major, minor. A documented-standard breach can be major. A baseline smell is never above minor.
+- **Severity** — one of: blocking, major, minor, nit. A nit is a style or naming point that never blocks. A documented-standard breach can be major. A baseline smell is never above minor.
 
 Distinguish hard violations from judgement calls in every entry. Do not report style preferences the repository does not document, and do not report what a linter, a formatter or the type checker already enforces.
 

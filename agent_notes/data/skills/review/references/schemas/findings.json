@@ -72,7 +72,7 @@
           },
           "severity": {
             "type": "string",
-            "enum": ["blocking", "major", "minor"]
+            "enum": ["blocking", "major", "minor", "nit"]
           },
           "severityRationale": {
             "type": "string"
@@ -101,6 +101,32 @@
           },
           "correctedWording": {
             "type": "string"
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "context": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 3
+              },
+              "default": {
+                "type": "string"
+              },
+              "defaultReason": {
+                "type": "string"
+              },
+              "blocks": {
+                "type": "string"
+              }
+            },
+            "required": ["context", "options", "default", "defaultReason", "blocks"],
+            "additionalProperties": false
           }
         },
         "required": [
