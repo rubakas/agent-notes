@@ -213,6 +213,32 @@ describe("the prove step in the engine", () => {
     assert.ok(value.report);
   });
 
+  it("an agent type that cannot be launched leaves the findings as verified and puts one plain note in the coverage", async () => {
+    const missing = () => { throw new Error("agent({agentType}): agent type 'review-prove' not found. Available agents: general-purpose, reviewer"); };
+    const { value, logs } = await run({ allowRun: true }, { prove: missing });
+    assert.equal(logs.filter((line) => /agent type 'review-prove' not found/.test(line)).length, 2);
+    const notes = value.coverage.notes.filter((line) => /reproduction|prove/.test(line));
+    assert.deepEqual(notes, ["reproduction not run: agent type review-prove is not installed; reinstall agent-notes"]);
+    assert.ok(value.verify.codeReviewFindings.every((e) => e.evidence === "traced" && e.repro === undefined));
+    assert.ok(value.report, "the review goes on to its writeup");
+    const other = await run({ allowRun: true }, { prove: () => { throw new Error("boom"); } });
+    assert.ok(other.value.coverage.notes.some((line) => /ran a reproduction of 2/.test(line)), "another failure keeps the counting note");
+  });
+
+  it("does not depend on the timeout command, which macOS lacks, and gives the portable bound", async () => {
+    const prompt = proves((await run({ allowRun: true })).calls)[0].prompt;
+    assert.ok(prompt.includes("perl -e 'alarm 300; exec @ARGV'"));
+    assert.doesNotMatch(prompt, /`timeout 300`/);
+  });
+
+  it("is turned on by the skill only when the user asks for it in words", () => {
+    const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
+    assert.match(skill, /Leave `allowRun` out unless the user asked for it in words: "prove", "reproduce", "run the findings"/);
+    assert.match(skill, /Never set it on your own, not even for the session's own repository/);
+    assert.match(skill, /agent type that agent-notes installs/);
+    assert.doesNotMatch(skill, /did not ask for a read-only review/);
+  });
+
   it("runs at most five, whatever the review found", async () => {
     const many = Array.from({ length: 8 }, (_, i) => entry({ claim: `m${i}` }));
     const { calls } = await run({ allowRun: true }, { findings: many });

@@ -633,3 +633,26 @@ describe("the Needs validation section", () => {
     assert.match(proved, /\*\*Evidence:\*\* .* · run\\\n\*\*Repro:\*\* pytest -k filter -> 1 failed/);
   });
 });
+
+describe("a reproduction that could not be started", () => {
+  const NOTE = "reproduction not run: agent type review-prove is not installed; reinstall agent-notes";
+  const withNote = (dir) => {
+    const file = join(dir, "out", "coverage.json");
+    const coverage = JSON.parse(readFileSync(file, "utf8"));
+    coverage.notes = ["ran something else", NOTE];
+    writeFileSync(file, JSON.stringify(coverage));
+    return dir;
+  };
+
+  it("is said once under Findings, not once per finding, and sets no verdict", () => {
+    const text = render(withNote(fixtureRun()));
+    assert.equal(text.split(NOTE).length - 1, 1);
+    assert.match(text, /\*\*Note:\*\* reproduction not run: agent type review-prove is not installed; reinstall agent-notes\./);
+    assert.ok(!text.includes("ran something else"));
+    assert.match(text, /DO NOT MERGE/);
+  });
+
+  it("adds nothing when the coverage has no such note", () => {
+    assert.ok(!render(fixtureRun()).includes("reproduction not run"));
+  });
+});

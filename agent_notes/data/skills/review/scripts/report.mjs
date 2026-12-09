@@ -564,6 +564,10 @@ function buildData(runDir, subject, previousFile) {
     }
   }
 
+  // A reproduction the review could not start is said once, whatever the number of findings it was meant for.
+  const notRun = (coverage.notes ?? []).find((line) => String(line).startsWith("reproduction not run:"));
+  if (notRun) note = note ? `${note} ${oneLine(notRun)}.` : `${oneLine(notRun)}.`;
+
   const ready = readiness(runDir);
   let defects;
   let unproven;

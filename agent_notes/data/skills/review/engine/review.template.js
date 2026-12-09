@@ -563,6 +563,9 @@ if (indexed === null) {
 // parallel, and changes only the entry it ran: proved becomes evidence run with its repro, a failed attempt adds a line saying
 // so, anything else changes nothing. A failed agent leaves its finding as it was. It never ends the review.
 let proveSummary
+// Set when the harness cannot launch the prove agent at all (the review-prove agent type is not installed): one plain
+// note in the coverage then, not one failure per finding.
+let proveNotInstalled = false
 async function proveHeaviest() {
   if (!PROVE || !verify || !Array.isArray(verify.codeReviewFindings)) return
   const chosen = pickToProve(verify.codeReviewFindings)
@@ -576,7 +579,9 @@ async function proveHeaviest() {
         const out = await agent(render(PROMPTS.prove, { finding: finding, root: ROOT, runDir: runDir }, 'prove'), options('prove', 'Prove', { schema: SCHEMAS.prove, label: label }))
         return applyProof(verify.codeReviewFindings[index], out)
       } catch (err) {
-        log(label + ' failed (' + (err && err.message ? String(err.message) : String(err)) + ') - the finding stays as verified')
+        const why = err && err.message ? String(err.message) : String(err)
+        if (/agent type/i.test(why) && /not found/i.test(why)) proveNotInstalled = true
+        log(label + ' failed (' + why + ') - the finding stays as verified')
         return 'invalid'
       }
     })
@@ -647,7 +652,9 @@ if (dedupeSummary) {
 } else if (PARTS.length > 0) {
   coverage.notes.push('a finder gave no readable findings index: the findings were verified without deduplication')
 }
-if (proveSummary) {
+if (proveSummary && proveNotInstalled) {
+  coverage.notes = (coverage.notes || []).concat('reproduction not run: agent type review-prove is not installed; reinstall agent-notes')
+} else if (proveSummary) {
   coverage.notes = (coverage.notes || []).concat(
     'ran a reproduction of ' + proveSummary.attempted + ' blocking or major finding(s): ' + proveSummary.proved + ' proved, ' + proveSummary.notReproduced + ' not reproduced, ' + (proveSummary.couldNotRun + proveSummary.invalid) + ' could not run'
   )
