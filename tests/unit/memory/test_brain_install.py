@@ -157,6 +157,20 @@ def test_config_memory_offers_brain_and_records_the_folder(tmp_path):
     assert (state.memory.backend, state.memory.path) == ("brain", str(folder))
 
 
+@pytest.mark.parametrize("raw", ["relative/brain", "~", "/"])
+def test_config_memory_refuses_an_unsafe_brain_folder_and_writes_nothing(raw, capsys):
+    from agent_notes.commands.config import _wizard_memory
+
+    state = State()
+    with patch("agent_notes.services.ui._safe_input", return_value="3"), \
+         patch("agent_notes.services.ui._path_input", return_value=raw), \
+         patch("agent_notes.commands.config._apply_and_regenerate") as apply:
+        assert _wizard_memory(state, "") is False
+    apply.assert_not_called()
+    assert state.memory.backend != "brain" and state.memory.path == ""
+    assert "No changes made" in capsys.readouterr().out
+
+
 def test_config_memory_menu_names_brain_preview(capsys):
     from agent_notes.commands.config import _wizard_memory
 
