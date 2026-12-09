@@ -30,7 +30,7 @@ defects:
     severity: major
     paths: [agent_notes/brain/digest.py]
     # Bare "truncat" and "character cap" matched findings about redaction order, the title fallback and a cap-before-redact overflow. The found form: the Notes section is the first thing cut by the 6,000-character cap.
-    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later", "dropped at", "body cap", "last section", "section dropped", "cut first", "truncation notice", "notice is dropped", "cap cuts"]
+    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later", "dropped at", "last section", "section dropped", "cut first", "truncation notice", "notice is dropped", "cap cuts"]
     summary: One front-to-back cap drops the later digest sections.
     confirmed_by: d554b82
   - id: B5

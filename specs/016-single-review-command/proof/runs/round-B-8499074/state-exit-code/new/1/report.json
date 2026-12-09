@@ -1,0 +1,275 @@
+{
+ "findings": [
+  {
+   "title": "Dangling state.json symlink reads as absent",
+   "severity": "major",
+   "scope": "pre-existing",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "47-48",
+    "symbol": "load_state"
+   },
+   "what": "load_state tests absence with `file_path.exists()`, which follows symlinks. A dangling or looping state.json symlink returns None, so the machine looks fresh.",
+   "why": "install builds a one-scope state and save_state's os.replace replaces the link, orphaning the real state. uninstall cleans the default dirs instead of the recorded ones.",
+   "fix": "Check `is_symlink()` or lstat before returning None, and raise StateUnreadable for a dangling link.",
+   "evidence": "read agent_notes/services/state_store.py:47; grep for is_symlink|islink|lstat in state_store.py found nothing",
+   "evidenceKind": "read",
+   "severityReason": "Reachable today with a dangling symlink, and the outcome is concrete (link replaced, wrong dirs cleaned). No guard exists. The line is unchanged context, so it is pre-existing.",
+   "sources": [
+    1,
+    6
+   ],
+   "dimension": [
+    "Correctness",
+    "Security"
+   ]
+  },
+  {
+   "title": "Reconfigure renders old pins, records none",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/install.py",
+    "line": "96-111, 129-140",
+    "symbol": "install"
+   },
+   "what": "`install --reconfigure` no longer clears the scope entry before build(), so the render uses the old entry's role_models/role_efforts. build_install_state is called without pins, so state.json records none.",
+   "why": "Installed agents run on pinned models that state.json does not hold. The next refresh, regenerate or doctor --fix silently reverts them to defaults.",
+   "fix": "Render without the persisted pins in fresh mode, or pass the pins used to build_install_state so the record matches the render.",
+   "evidence": "read agent_notes/commands/install.py:96-111 and :131-139; install_state_builder.py:110-111 sets pins only from arguments",
+   "evidenceKind": "read",
+   "severityReason": "Reachable through install --local --reconfigure with a pinned entry. The record and the render disagree, and a later refresh changes the models. The clear-first lines that kept them consistent were removed in this change.",
+   "sources": [
+    0,
+    7
+   ],
+   "dimension": [
+    "Correctness",
+    "Security"
+   ]
+  },
+  {
+   "title": "StateUnreadable swallowed after up-front check",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/wizard/execute.py",
+    "line": "251-256, 267-283",
+    "symbol": "_execute_install"
+   },
+   "what": "The wizard hook install, the wizard state write, orchestrator._render and regenerate catch StateUnreadable in plain `except Exception` blocks without re-raising. If state.json becomes unreadable after the first read, installer.py:207 raises before the SessionStart, memory and credential-guard hooks are installed.",
+   "why": "Files are placed, the credential guard may be missing, no state entry is written, nothing on screen says so, and the exit code is 0. In _render the error becomes a 'Build failed' message.",
+   "fix": "Add `except StateUnreadable: raise` ahead of each `except Exception` at execute.py:255 and :282, orchestrator.py:125 and regenerate.py:178.",
+   "evidence": "read agent_notes/commands/wizard/execute.py:251-283, orchestrator.py:120-126, regenerate.py:137-179; grep found no StateUnreadable handler outside cli.py, install.py and state_store.py",
+   "evidenceKind": "read",
+   "severityReason": "A hand edit or a newer agent-notes writing an unknown InstalledItem key can make the file unreadable after the one-time check. The result is skipped security hooks with exit 0.",
+   "sources": [
+    2,
+    5
+   ],
+   "dimension": [
+    "Correctness",
+    "Security"
+   ]
+  },
+  {
+   "title": "state_store docstring claims a single read",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "3-4"
+   },
+   "what": "The module docstring says each run reads state.json once and writes the snapshot back whole. The install flow reads it several times and writes back a fresh re-read.",
+   "why": "Readers will trust a snapshot guarantee that the code does not give.",
+   "fix": "Reword to 'concurrent installs are unsupported', or pass one snapshot through the flow.",
+   "evidence": "read agent_notes/commands/install.py:40, build.py:134, rendering.py:375, install_state_builder.py:60",
+   "evidenceKind": "read",
+   "severityReason": "A false sentence in a docstring. It changes no runtime behaviour.",
+   "sources": [
+    3
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Help text and plan doc describe old behaviour",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/cli.py",
+    "line": "236-237"
+   },
+   "what": "The --reconfigure help and ENGINE_PLAN.md lines 496 and 652 say state is cleared. ENGINE_PLAN.md lines 586 and 717 say a mismatched state file returns None. The code no longer clears, and load_state now raises.",
+   "why": "Users and developers are told the wrong behaviour, and a state file with an extra key now blocks every command.",
+   "fix": "Reword the help to 'reinstall over the existing scope; the entry is replaced at the end', and update ENGINE_PLAN.md to the fail-closed rule.",
+   "evidence": "read agent_notes/cli.py:236-237, docs/ENGINE_PLAN.md:496, 586, 652, 717",
+   "evidenceKind": "read",
+   "severityReason": "User-visible and developer copy only. The fail-closed behaviour it contradicts is what the spec asks for.",
+   "sources": [
+    4
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Re-raise guard repeated at seven sites",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/install.py",
+    "line": "71, 107, 141, 209, 229, 251"
+   },
+   "what": "The `except StateUnreadable: raise` guard ahead of a broad `except Exception` is repeated by hand: six times in install.py and once at cli.py:359.",
+   "why": "Every new try block must remember it. The wizard and regenerate blocks that omit it already swallow the exception.",
+   "fix": "Stop the broad excepts from catching StateUnreadable, for example with a helper or a narrower exception tuple.",
+   "evidence": "read agent_notes/commands/install.py:71,107,141,209,229,251 and agent_notes/cli.py:359; no shared helper exists",
+   "evidenceKind": "read",
+   "severityReason": "A maintainability smell. The runtime defect it predicts is carried by the swallowed-exception finding.",
+   "sources": [
+    12
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Doctor test cannot see the _snapshot call",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/doctor.py",
+    "line": "192-193",
+    "symbol": "diagnose"
+   },
+   "what": "The ('doctor',) test row passes without the `_snapshot()` call. check_stale_files still raises StateUnreadable through load_current_state at _checks.py:20.",
+   "why": "Removing the up-front check goes unnoticed, and the summary would print before the failure.",
+   "fix": "Assert that stdout is empty, or that 'Checking AgentNotes' is absent.",
+   "evidence": "read agent_notes/commands/doctor.py:192-193 and services/diagnostics/_checks.py:20",
+   "evidenceKind": "read",
+   "severityReason": "The behaviour is still fail-closed without the call, so the test misses no wrong outcome.",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "TUI restore test bypasses changed code",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/commands/test_install_state_fail_closed.py",
+    "line": "446-469"
+   },
+   "what": "The test builds a TuiSession by hand and raises StateUnreadable inside it. It never runs _interactive_install or load_state.",
+   "why": "It only pins TuiSession.__exit__, which this change did not touch, so no edit to the changed code can fail it.",
+   "fix": "Drive _interactive_install with a fake session_factory, or delete the test.",
+   "evidence": "read tests/unit/commands/test_install_state_fail_closed.py:446-469",
+   "evidenceKind": "read",
+   "severityReason": "The defect it would catch, a terminal left in cbreak mode, is not present in the change.",
+   "sources": [
+    10
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "Info test assertion independent of state",
+   "severity": "minor",
+   "scope": "pre-existing",
+   "confidence": "high",
+   "where": {
+    "file": "tests/functional/commands/test_info_command.py",
+    "line": "60-62"
+   },
+   "what": "The test asserts only 'agent-notes' and 'installed' in the output. Both still hold when the `if st is not None:` block in info.py is removed, because 'installed' or 'not installed' always prints.",
+   "why": "The Last install block could break unnoticed.",
+   "fix": "Assert on 'Last install:' and the Storage line.",
+   "evidence": "read tests/functional/commands/test_info_command.py:60-62 and agent_notes/commands/info.py:43-53",
+   "evidenceKind": "read",
+   "severityReason": "The behaviour it would guard is unchanged and not defective.",
+   "sources": [
+    11
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "Mid-run re-raise clauses untested",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/commands/test_install_state_fail_closed.py",
+    "line": "381-403"
+   },
+   "what": "Every test row corrupts state.json before the command starts, so the first unguarded read raises before any of the six re-raise clauses in install.py is reached. Deleting the clauses leaves every test green.",
+   "why": "A regression that swallows StateUnreadable mid-run would pass the suite.",
+   "fix": "Add tests that corrupt state.json from a patched build, installer.install_all or installer.uninstall_all, then assert exit 2.",
+   "evidence": "read tests/unit/commands/test_install_state_fail_closed.py:381-403; install.py raises at :40, :154 and :187 first",
+   "evidenceKind": "read",
+   "severityReason": "The six clauses are present and correct, so no defect is missing a catch here.",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/commands/doctor.py",
+    "line": "192-193"
+   },
+   "problem": "load_current_state is aliased to `_snapshot` only to call it and discard the result, while orchestrator.py makes the same call under its real name.",
+   "fix": "Add an `ensure_state_readable()` helper and use it at both sites.",
+   "sources": [
+    14
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "19-25"
+   },
+   "problem": "StateUnreadable stores `self.cause`, which duplicates `__cause__` and has no production reader.",
+   "fix": "Drop `self.cause` and assert on `__cause__` in the test.",
+   "sources": [
+    15
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/cli.py",
+    "line": "207-213, 356"
+   },
+   "problem": "StateUnreadable is imported locally twice, in main() and _main().",
+   "fix": "Hoist the import to module level and keep the wrapper.",
+   "sources": [
+    16
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 17,
+  "refuted": 1,
+  "answered": 0
+ }
+}

@@ -1,0 +1,240 @@
+{
+ "findings": [
+  {
+   "title": "Uninstall tests supply the missing replacing()",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "55-58",
+    "symbol": "_uninstall"
+   },
+   "what": "The `_uninstall` helper wraps `_uninstall_session_hook` in `replacing()`, which no production caller does. `uninstall_all` leaves `replacing` before the hook removal.",
+   "why": "Every uninstall test passes while real uninstall removes no caps.",
+   "fix": "Drive the tests through `installer.uninstall_all('global', global_home_override=...)` so they fail until the production bug is fixed.",
+   "evidence": "read tests/unit/services/test_subagent_caps.py:55; installer.py:128-151 closes the replacing block before the hook loop at :160-169.",
+   "evidenceKind": "read",
+   "severityReason": "The test hides a blocking defect in the change, so the test rule keeps it blocking.",
+   "sources": [
+    4,
+    6
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Uninstall and cleanup read an empty env record",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "341-342",
+    "symbol": "_uninstall_session_hook"
+   },
+   "what": "`_uninstall_session_hook` calls `recorded_env()` outside any `replacing()` block, so it gets `{}`. This happens in `uninstall_all` and in `remove_dropped_hooks` (install_cleanup.py:358-365, run from `commit_install`).",
+   "why": "The caps stay in settings.json after uninstall or after a re-install that drops claude, and the state record that could repair it is then deleted.",
+   "fix": "Pass the recorded `settings_env` explicitly from the scope state (or `old`) into `_uninstall_session_hook`, or run the hook removal inside `replacing()`.",
+   "evidence": "read agent_notes/services/installer.py:341-342; install_ownership.py:185 defaults _env to {} and :208 restores it on exit; install.py:128 and wizard/execute.py:314 call commit_install after replacing closes.",
+   "evidenceKind": "read",
+   "severityReason": "Every production uninstall path reaches the removal outside replacing, so the uninstall half of the feature never works.",
+   "sources": [
+    2,
+    0
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Shared Claude home orphans the caps",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/install_state_builder.py",
+    "line": "259-269",
+    "symbol": "_owned_env"
+   },
+   "what": "When two profiles share a Claude home, the second install finds the keys already present and records nothing. Uninstalling the first skips hook removal through `home_claimed` and then drops its record.",
+   "why": "No later uninstall removes the caps, so they outlive every uninstall.",
+   "fix": "Let a profile record a cap that another recorded install owns at the same home, or move the record to the remaining profile on removal.",
+   "evidence": "read agent_notes/services/install_state_builder.py:259-269; installer.py:162-164 skips removal when home_claimed; install.py:275 clears the record.",
+   "evidenceKind": "read",
+   "severityReason": "The caps outlive every uninstall; this stays a separate defect once the empty-record bug is fixed.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "State-loaded env keys are not filtered",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "304"
+   },
+   "what": "`_backend_from_dict` loads `settings_env` keys without checking them against `SubagentCaps.ENV`, and `remove_env_entries` does not filter them either.",
+   "why": "Once the uninstall record is read, an edited state.json could make uninstall delete a user env key whose value it names exactly.",
+   "fix": "Intersect the loaded keys with `SubagentCaps.ENV` at load or in `remove_env_entries`.",
+   "evidence": "read agent_notes/services/state_store.py:304; settings_writer.py:224 does not filter.",
+   "evidenceKind": "read",
+   "severityReason": "Not reachable today and needs write access to state.json plus the exact current value.",
+   "sources": [
+    3
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Empty-env drop allowance is untested",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "276-299",
+    "symbol": "_holds_nothing"
+   },
+   "what": "No test covers the empty-\"env\" allowance in `_holds_nothing` and `drop_if_empty`.",
+   "why": "Reverting it leaves every test green, so a settings file holding only an empty env would stop being dropped unnoticed.",
+   "fix": "Add an `{\"env\": {}}` case to the dropped-file parametrize list at tests/unit/services/test_settings_writer_safety.py:238.",
+   "evidence": "read tests/unit/services/test_settings_writer_safety.py:238-241 has only {}, hooks and permissions cases.",
+   "evidenceKind": "read",
+   "severityReason": "The allowance is not defective, so no present defect would be caught.",
+   "sources": [
+    5
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Codex-caps test bypasses the installer guard",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "208-212"
+   },
+   "what": "`test_other_cli_gets_no_caps` asserts only the YAML flag through `supports`. Removing the `subagent_caps` guard at installer.py:302 leaves it green.",
+   "why": "Codex could start receiving the caps without any test failing.",
+   "fix": "Call `_install_session_hook(codex)` and assert 'env' is not in hooks.json.",
+   "evidence": "read tests/unit/services/test_subagent_caps.py:208-212; codex.yaml:22 has session_hook: true.",
+   "evidenceKind": "read",
+   "severityReason": "The guard is present and correct, so no present defect goes uncaught.",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Prior-record path is unexercised",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "183-198"
+   },
+   "what": "Two installs in one test process share the never-cleared `_env_written`, so the second install records keys from `written`. Deleting the `prior.get` branch of `_owned_env` leaves every test green.",
+   "why": "A regression in the reinstall record path, which production relies on in a fresh process, would go unnoticed.",
+   "fix": "Clear `sw._env_written` between the two `_install` calls so the second install must rely on the prior record.",
+   "evidence": "read tests/unit/services/test_subagent_caps.py:183-198; settings_writer.py:19 and :210 never reset _env_written.",
+   "evidenceKind": "read",
+   "severityReason": "The prior branch reads load_state() correctly today, so the hollow test guards future regressions only.",
+   "sources": [
+    7
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "State builder owns settings-writer logic",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/install_state_builder.py",
+    "line": "259-269",
+    "symbol": "_owned_env"
+   },
+   "what": "`_owned_env` holds settings-writer ownership logic and reaches into `settings_writer` and the private `install_plan._session_hook_paths`.",
+   "why": "The ownership rule sits away from the writer that owns it, so changes to one need matching edits in the other.",
+   "fix": "Move the owned-key computation into settings_writer (e.g. `owned_env(path, prior)`) and call it from the builder.",
+   "evidence": "read agent_notes/services/install_state_builder.py:259-269; installer.py:223 already imports _session_hook_paths.",
+   "evidenceKind": "read",
+   "severityReason": "The private import has precedent in the codebase; only the placement is off.",
+   "sources": [
+    10
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Env ownership spans six modules",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/install_ownership.py",
+    "line": "182-210"
+   },
+   "what": "Env ownership spans install_ownership, settings_writer, state, state_store, install_state_builder and installer. The module-global `_env` makes `recorded_env` correct only inside `replacing()`.",
+   "why": "That hidden coupling produced the empty-record uninstall bug.",
+   "fix": "Pass the record explicitly from scope_state to `_uninstall_session_hook`, which removes `_env` altogether.",
+   "evidence": "read agent_notes/services/install_ownership.py:182-210; recorded_env has one caller at installer.py:342.",
+   "evidenceKind": "read",
+   "severityReason": "The spread copies the existing _records/_placed/_claimed pattern, but the replacing() coupling is what caused the uninstall bug.",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "194-211"
+   },
+   "problem": "`install_env_entries` returns a key list that production discards and only tests use.",
+   "fix": "Drop the return value, or use it instead of the `_env_written` side channel.",
+   "sources": [
+    11
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "276-279"
+   },
+   "problem": "`_holds_nothing` keeps a key tuple plus a separate per-key emptiness clause, so each new container needs two edits.",
+   "fix": "Iterate one map of container key to allowed empty values.",
+   "sources": [
+    12
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 13,
+  "refuted": 0,
+  "answered": 0
+ },
+ "readsOutsideRoot": []
+}

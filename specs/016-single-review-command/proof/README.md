@@ -69,10 +69,39 @@ Noise rule: a difference of one finding in one run is within noise. The gate doe
 - `severity_of_found` and `duplicates`: the HIGHEST severity any finding matching the defect gave it in that run (blocking is shown as critical), and how many findings share a file and line with another (noise). `compare` shows the lowest and highest over runs.
 - `ranked_ok` and `under_ranked`: a defect found two or more levels below its expected severity is under-ranked.
 - `near_misses`: for every missed defect, the real findings located on one of its paths that matched no defect (title and the first 160 characters of the claim). Read them: a miss may be a keyword mismatch. Where a finding plainly is the defect, extend the defect's keywords in `expected.yaml` (and keep every defect's matches disjoint on the saved runs; a test checks it).
+- `optional_found`: defects marked `optional: true` in `expected.yaml` (hardening points, not reachable defects). They never count as found or missed and never enter recall; a case may have no required defect and then only its decoys can fail it. A decoy may set `min_severity`, so it is charged only for a report at that severity or above. A defect may name `also_paths` with `also_keywords` for other files where the same defect is reported.
+- `adjudicated`: the ids listed in `adjudication.yaml` beside a run (`found_by_reading`: id, the finding's title, one line why). `compare` shows them in their own column and as `a` in the defect-by-run matrix, beside the keyword result, which is never edited to fit one run.
 - `stable` and the defect-by-run matrix in `compare`: which defects were found in every run. Not gated; it is the number later changes are meant to raise.
 - `lost_in_merge`: a defect found in `findings.json` none of whose matching entries is listed in the `sources` of a merged finding, nit or question of the same run. `reworded` (information only): defects kept by source whose merged title and what no longer match its keywords.
 - `unmatched_findings`: real findings that match neither; they are not penalised, but read their titles, since a good unlisted finding is a reason to extend `expected.yaml` after review.
 - `verdict`: from the report when given, otherwise derived.
+
+## Gate rounds A to D
+
+Round A is the baseline of `baseline.md` (old against new on the todo cases and brain-pre-fix, `runs/<case>/<engine>/<n>/`). Rounds B to D are runs of the new engine on four cases after the confinement and cost work; they are recorded in `runs/round-<letter>-<engine revision>/<case>/new/<n>/` with `findings.json`, `coverage.json`, `report.json`, `usage.json` and `reads.json`, and `scripts/dev/review-eval compare runs/round-D-486cf3d` prints one round. Paths were made repository-relative with `review-eval record`.
+
+| Round | Engine revision | Case | Found (scorer at that revision) | Found (scorer now) | Adjudicated | Tokens | Seconds | Reads outside |
+|---|---|---|---|---|---|---|---|---|
+| B | 8499074 | caps-uninstall | 2/2 | 2/2 | 2/2 | 426,499 | 556 | 0 |
+| B | 8499074 | settings-clobber | 1/1 | 1/1 | 1/1 | 337,046 | 561 | 0 |
+| B | 8499074 | state-exit-code | 0/1, missed D1 | 0 required; optional none | - | 554,020 | 637 | 0 |
+| B | 8499074 | brain-pre-fix | 5/7, missed B3,B4 | 6/7, missed B3 | 6/7 |  |  | 0 |
+| C | 42e1ece | caps-uninstall | 1/2, missed D2 | 2/2 | 2/2 | 414,416 | 565 | 0 |
+| C | 42e1ece | settings-clobber | 1/1 | 1/1 | 1/1 | 328,320 | 422 | 0 |
+| C | 42e1ece | state-exit-code | 0/1, missed D1 | 0 required; optional none | - | 517,550 | 626 | 0 |
+| C | 42e1ece | brain-pre-fix | 4/7, missed B3,B4,B6 | 6/7, missed B6 | 6/7 | 1,560,641 | 1,049 | 0 |
+| D | 486cf3d | caps-uninstall | 2/2 | 2/2 | 2/2 | 388,770 | 428 | 0 |
+| D | 486cf3d | settings-clobber | 1/1 | 1/1 | 1/1 | 328,017 | 519 | 0 |
+| D | 486cf3d | state-exit-code | 0/1, missed D1 | 0 required; optional none | - | 514,952 | 707 | 0 |
+| D | 486cf3d | brain-pre-fix (2 parts) | 4/7, missed B2,B4,B6 | 6/7, missed B6 | 6/7 | 1,520,963 | 1,205 | 0 |
+| D | 486cf3d | brain-pre-fix (unsplit) | 6/7, missed B7 | 6/7, missed B7 | 6/7 | 1,098,929 | 1,093 | 0 |
+
+- "Found (scorer now)" scores the same findings with today's case files; the keyword lists were widened and state-exit-code D1 became optional after these rounds, so the two columns differ where the scorer, not the engine, was the gap. "Adjudicated" is found by keyword or by the lead's reading (`adjudication.yaml` beside the run: round C caps-uninstall D2 and brain B3 and B4, round D brain run 1 B2 and B4). The keyword lists were extended with the wording of those reads, so the two now agree; the files stay as the record of what was read.
+- state-exit-code has no required defect now (D1 is a hardening point at that commit, see spec 16o): a round scores 0 required, and what counts is that none charged the decoy X3. No round found D1's hardening wording either, which is allowed.
+- Round B brain-pre-fix has no tokens or seconds: the run was resumed and its usage was not captured.
+- Round D brain-pre-fix has two runs: run 1 is the 2-part review (52 entries), run 2 the same engine unsplit (36 entries); the split cost about 40% more tokens for the same finds, which is why the part thresholds were raised (spec 16j).
+- Every run here has 0 reads outside the repository.
+- The earlier runs of the same cases (the first confinement gate and the one after it) are not recorded: their steps read files outside the repository under review, so their scores are of the wrong code.
 
 ## When to run it
 

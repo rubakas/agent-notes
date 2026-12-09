@@ -1,0 +1,7 @@
+found_by_reading:
+- id: B3
+  finding: Drift advice cannot fix skipped files
+  why: Status counts every markdown file while reindex skips files without frontmatter, so the advice to reindex never clears the drift.
+- id: B4
+  finding: Notes section dropped at body cap
+  why: One front-to-back cap drops the later digest sections, and the Notes section is the one cut.

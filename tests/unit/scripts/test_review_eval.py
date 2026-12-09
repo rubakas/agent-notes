@@ -1251,3 +1251,34 @@ def test_the_widened_brain_b2_and_b4_wordings_match(tmp_path):
     for n, (defect_id, path, claim) in enumerate(cases):
         result = ev.score("brain-pre-fix", write(tmp_path, [fnd(path, claim)], name=f"b{n}.json"))
         assert defect_id in result["found"], (claim, result["found"])
+
+
+def test_the_recorded_gate_rounds_are_scorable_have_no_reads_outside_and_each_finding_matches_at_most_one_defect():
+    rounds = sorted(RUNS.glob("round-*/*/new/*/findings.json"))
+    assert len(rounds) == 13, [str(p.relative_to(RUNS)) for p in rounds]
+    for path in rounds:
+        case = path.relative_to(RUNS).parts[1]
+        reads = json.loads((path.parent / "reads.json").read_text())
+        assert reads["outside"] == 0, path
+        ev.score(case, str(path))
+        for finding in ev.load_findings(path):
+            hits = [d["id"] for d in expected(case)["defects"] if ev.is_real(finding) and ev.matches(finding, d)]
+            assert len(hits) <= 1, f"{path}: {finding.get('claim', '')[:80]!r} matches {hits}"
+
+
+def test_the_recorded_adjudications_name_defects_of_their_case():
+    paths = sorted(RUNS.glob("round-*/*/new/*/adjudication.yaml"))
+    assert len(paths) == 3
+    for path in paths:
+        case = path.relative_to(RUNS).parts[1]
+        ids = {d["id"] for d in expected(case)["defects"]}
+        entries = yaml.safe_load(path.read_text())["found_by_reading"]
+        assert entries and all(e["id"] in ids and e["finding"] and e["why"] for e in entries), path
+        ev.score(case, str(path.parent / "findings.json"))
+
+
+def test_a_finding_about_redaction_exceeding_the_cap_is_not_the_notes_section_defect(tmp_path):
+    # Found in two recorded runs: the cap-before-redact overflow is a different defect from B4, and the bare
+    # phrase "body cap" (in both titles) matched it.
+    finding = fnd("agent_notes/brain/digest.py", "Redaction can exceed 6,000-char body cap: render_body applies the cap before redaction", line=161)
+    assert "B4" not in ev.score("brain-pre-fix", write(tmp_path, [finding]))["found"]
