@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Review quality gate: cases, scorer and old-versus-new comparison.
+
+    review-eval materialise <case> <dir> [--no-checkout]
+    review-eval score <case> <findings.json> [--report <report.md>]
+    review-eval compare <results-dir> [--cases-dir <dir>]
+
+Cases live in tests/eval/review/cases/<case>/ (case.yaml, expected.yaml). The runbook is
+specs/016-single-review-command/proof/README.md. This script never runs a review.
+
+Matching rule. A finding counts only when its verdict is CONFIRMED or PARTIAL (a finding with no
+verdict, as in a normalised file, counts). A finding matches an expected defect when
+  1. its `file` equals one of the defect's `paths`, or ends with "/" + that path, AND
+  2. at least one of the defect's `keywords` occurs, case-insensitively, in the finding's
+     `title` + `claim` text.
+A defect is found when any finding matches it; one finding may satisfy several defects. A decoy
+(`must_not_report`) is reported when a finding matches it by the same rule and matches no
+expected defect. Real findings that match neither are `unmatched_findings`.
+
+Evidence. `found_with_run_evidence` counts found defects whose matching finding shows that the
+code was executed: `evidenceBasis` is "run", "executed" or "proved", `proof` is "run", or the text
+of its probes, severityRationale, correctedWording or evidence mentions running something (ran,
+executed, reproduced, traceback, exit code). The findings schema has no run-evidence field, so for
+verify.json this is a text heuristic; a normalised file can set `evidenceBasis: "run"` to be exact.
+`found_with_read_evidence` counts the other found defects, whose finding rests on reading the code.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+CASES_DIR = ROOT / "tests" / "eval" / "review" / "cases"
+REAL_VERDICTS = {"CONFIRMED", "PARTIAL"}
+RUN_BASIS = {"run", "executed", "proved"}
+RUN_WORDS = re.compile(
+    r"\b(ran|executed|reproduc\w*|traceback|exit (code|status)|i ran|was run|we ran|output (was|showed))\b",
+    re.I,
+)
+VERDICTS = ("DO NOT MERGE", "FIX THEN MERGE", "MERGE", "READINESS NOT ESTABLISHED")
+NOISE_RULE = "A difference of one finding in one run is within noise: re-run before drawing a conclusion."
+
+
+# ---------------------------------------------------------------------------------------------
+# Cases
+
+
+def load_case(case_id, cases_dir=CASES_DIR):
+    directory = Path(cases_dir) / case_id
+    if not (directory / "case.yaml").is_file():
+        raise SystemExit(f"review-eval: no case {case_id!r} under {cases_dir}")
+    case = yaml.safe_load((directory / "case.yaml").read_text())
+    expected = yaml.safe_load((directory / "expected.yaml").read_text()) or {}
+    expected.setdefault("defects", [])
+    expected.setdefault("must_not_report", [])
+    return case, expected
+
+
+def _git(*args, cwd=ROOT):
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def materialise(case_id, dest, cases_dir=CASES_DIR, checkout=True):
+    """Return {case, dir, base, head, ...}. Synthetic cases are built into `dest`."""
+    case, _ = load_case(case_id, cases_dir)
+    if case["materialise"] == "synthetic":
+        spec = importlib.util.spec_from_file_location("make_synthetic", ROOT / case["generator"])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if Path(dest).exists() and any(Path(dest).iterdir()):
+            raise SystemExit(f"review-eval: {dest} is not empty")
+        shas = module.build(case_id, dest)
+        return {
+            "case": case_id,
+            "dir": str(Path(dest).resolve()),
+            "base_ref": case["base"],
+            "head_ref": case["head"],
+            "base": shas["base"],
+            "head": shas["head"],
+        }
+    head = _git("rev-parse", "--verify", case["head"] + "^{commit}")
+    base = _git("merge-base", case["base"], head)
+    result = {
+        "case": case_id,
+        "dir": str(Path(dest).resolve()),
+        "base_ref": case["base"],
+        "head_ref": case["head"],
+        "base": base,
+        "head": head,
+    }
+    if checkout and not Path(dest).exists():
+        _git("worktree", "add", "--detach", str(dest), head)
+        result["worktree"] = True
+    return result
+
+
+# ---------------------------------------------------------------------------------------------
+# Findings, from either engine
+
+
+def _unwrap(data):
+    """The list of finding dicts, from the shapes the engines and the lead produce."""
+    if isinstance(data, str):
+        data = json.loads(data)
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("codeReviewFindings", "findings"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        if "verify" in data:
+            return _unwrap(data["verify"])
+    raise SystemExit("review-eval: no findings list (expected codeReviewFindings, findings, verify or a list)")
+
+
+def load_findings(path):
+    findings = _unwrap(json.loads(Path(path).read_text()))
+    return [f for f in findings if isinstance(f, dict)]
+
+
+def is_real(finding):
+    verdict = finding.get("verdict")
+    return verdict is None or verdict in REAL_VERDICTS
+
+
+def _norm_path(value):
+    return str(value or "").replace("\\", "/").lstrip("./")
+
+
+def path_matches(finding_file, paths):
+    have = _norm_path(finding_file)
+    return any(have == _norm_path(p) or have.endswith("/" + _norm_path(p)) for p in paths)
+
+
+def matches(finding, item):
+    text = f"{finding.get('title', '')} {finding.get('claim', '')}".lower()
+    return path_matches(finding.get("file"), item["paths"]) and any(
+        k.lower() in text for k in item["keywords"]
+    )
+
+
+def has_run_evidence(finding):
+    if str(finding.get("evidenceBasis", "")).lower() in RUN_BASIS:
+        return True
+    if str(finding.get("proof", "")).lower() == "run":
+        return True
+    probes = finding.get("probes") or {}
+    blob = " ".join(
+        str(x)
+        for x in [
+            finding.get("severityRationale"),
+            finding.get("correctedWording"),
+            finding.get("evidence"),
+            *probes.values(),
+        ]
+        if x
+    )
+    return bool(RUN_WORDS.search(blob))
+
+
+def _title(finding):
+    return (finding.get("title") or finding.get("claim") or "").strip()[:100]
+
+
+def derive_verdict(findings):
+    """Same rules as the report: new critical, new major or a blocking question."""
+    fresh = [f for f in findings if is_real(f) and f.get("scope") != "pre-existing"]
+    if any(f.get("severity") in ("blocking", "critical") and f.get("kind", "defect") == "defect" for f in fresh):
+        return "DO NOT MERGE"
+    if any(f.get("severity") in ("major", "blocking", "critical") for f in fresh):
+        return "FIX THEN MERGE"
+    return "MERGE"
+
+
+def report_verdict(path):
+    text = Path(path).read_text()
+    for word in VERDICTS:
+        if re.search(r"\*\*" + re.escape(word) + r"\*\*", text) or re.search(
+            r"^#[^\n]*[·-]\s*" + re.escape(word) + r"\s*$", text, re.M
+        ) or re.search(r"verdict:?\**\s*" + re.escape(word), text, re.I):
+            return word
+    return None
+
+
+def score(case_id, findings_path, report=None, cases_dir=CASES_DIR):
+    _, expected = load_case(case_id, cases_dir)
+    findings = load_findings(findings_path)
+    real = [f for f in findings if is_real(f)]
+    found, run_ids, read_ids = [], [], []
+    matched_findings = set()
+    for defect in expected["defects"]:
+        hits = [i for i, f in enumerate(real) if matches(f, defect)]
+        if not hits:
+            continue
+        found.append(defect["id"])
+        matched_findings.update(hits)
+        (run_ids if any(has_run_evidence(real[i]) for i in hits) else read_ids).append(defect["id"])
+    decoys = []
+    for decoy in expected["must_not_report"]:
+        for i, f in enumerate(real):
+            if matches(f, decoy) and not any(matches(f, d) for d in expected["defects"]):
+                decoys.append(decoy["id"])
+                matched_findings.add(i)
+                break
+    unmatched = [_title(f) for i, f in enumerate(real) if i not in matched_findings]
+    verdict, source = None, "derived"
+    if report:
+        verdict = report_verdict(report)
+        source = "report" if verdict else "derived"
+    verdict = verdict or derive_verdict(findings)
+    ids = [d["id"] for d in expected["defects"]]
+    return {
+        "case": case_id,
+        "found": found,
+        "missed": [i for i in ids if i not in found],
+        "found_with_run_evidence": run_ids,
+        "found_with_read_evidence": read_ids,
+        "decoys_reported": decoys,
+        "unmatched_findings": {"count": len(unmatched), "titles": unmatched},
+        "verdict": verdict,
+        "verdict_source": source,
+        "totals": {
+            "expected": len(ids),
+            "found": len(found),
+            "recall": round(len(found) / len(ids), 3) if ids else 1.0,
+            "findings": len(findings),
+            "real_findings": len(real),
+            "decoys_reported": len(decoys),
+        },
+    }
+
+
+# ---------------------------------------------------------------------------------------------
+# Comparison
+
+
+def _runs(results_dir):
+    """{case: {engine: [run dirs]}} from <results>/<case>/<engine>/<n>/."""
+    out = {}
+    for case_dir in sorted(p for p in Path(results_dir).iterdir() if p.is_dir()):
+        for engine_dir in sorted(p for p in case_dir.iterdir() if p.is_dir()):
+            runs = sorted(p for p in engine_dir.iterdir() if p.is_dir() and (p / "findings.json").is_file())
+            if runs:
+                out.setdefault(case_dir.name, {})[engine_dir.name] = runs
+    return out
+
+
+def _engine_stats(case_id, runs, cases_dir):
+    scores = []
+    for run in runs:
+        report = run / "report.md"
+        scores.append(score(case_id, run / "findings.json", str(report) if report.is_file() else None, cases_dir))
+    union = sorted({i for s in scores for i in s["found"]})
+    proved = sorted({i for s in scores for i in s["found_with_run_evidence"]})
+    expected = scores[0]["totals"]["expected"]
+    return {
+        "runs": len(scores),
+        "per_run_recall": [f"{s['totals']['found']}/{expected}" for s in scores],
+        "union": union,
+        "union_recall": len(union) / expected if expected else 1.0,
+        "proved": proved,
+        "decoys_max": max(len(s["decoys_reported"]) for s in scores),
+        "decoys_per_run": [len(s["decoys_reported"]) for s in scores],
+        "verdicts": [s["verdict"] for s in scores],
+        "expected": expected,
+    }
+
+
+def _modal(values):
+    return Counter(values).most_common(1)[0][0]
+
+
+def compare(results_dir, cases_dir=CASES_DIR):
+    """Return (passed, text). PASS = new union recall >= old on every case and new decoys <= old."""
+    lines = [
+        "Review quality gate: old (af:review) against new (/review)",
+        f"Noise rule: {NOISE_RULE}",
+        "Decoys: the worst run of each engine. Recall: the union over its runs.",
+        "",
+        f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'proved':>8}{'decoys':>8}  verdicts",
+    ]
+    failures, compared = [], 0
+    for case_id, engines in _runs(results_dir).items():
+        stats = {e: _engine_stats(case_id, engines[e], cases_dir) for e in engines}
+        for engine in ("old", "new"):
+            if engine not in stats:
+                lines.append(f"{case_id:<20}{engine:<6}{'no runs':>5}")
+                continue
+            s = stats[engine]
+            lines.append(
+                f"{case_id:<20}{engine:<6}{s['runs']:>5}  {' '.join(s['per_run_recall']):<18}"
+                f"{len(s['union'])}/{s['expected']:>3}{len(s['proved']):>8}{s['decoys_max']:>8}  {', '.join(s['verdicts'])}"
+            )
+        if "old" in stats and "new" in stats:
+            compared += 1
+            old, new = stats["old"], stats["new"]
+            lost = sorted(set(old["union"]) - set(new["union"]))
+            agree = "agree" if _modal(old["verdicts"]) == _modal(new["verdicts"]) else "DIFFER"
+            lines.append(f"{'':<20}verdict {agree}; proved old {len(old['proved'])} new {len(new['proved'])}")
+            if len(new["union"]) < len(old["union"]):
+                note = " (one defect only: within noise if old found it in a single run; re-run)" if len(lost) == 1 else ""
+                failures.append(f"{case_id}: new recall {len(new['union'])}/{new['expected']} below old {len(old['union'])}/{old['expected']}, lost {', '.join(lost)}{note}")
+            if new["decoys_max"] > old["decoys_max"]:
+                failures.append(f"{case_id}: new reports {new['decoys_max']} decoy(s), old {old['decoys_max']}")
+    lines.append("")
+    if compared == 0:
+        failures.append("no case has runs of both engines")
+    for failure in failures:
+        lines.append(f"  - {failure}")
+    passed = not failures
+    lines.append(f"RESULT: {'PASS' if passed else 'FAIL'} ({compared} case(s) compared)")
+    return passed, "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="review-eval", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("materialise", help="build a case repository and print its base and head")
+    p.add_argument("case")
+    p.add_argument("dir")
+    p.add_argument("--no-checkout", action="store_true", help="for this-repo cases, only print the refs")
+    p = sub.add_parser("score", help="score one findings file against a case")
+    p.add_argument("case")
+    p.add_argument("findings")
+    p.add_argument("--report")
+    p = sub.add_parser("compare", help="compare old and new over a results directory")
+    p.add_argument("results")
+    for q in sub.choices.values():
+        q.add_argument("--cases-dir", default=str(CASES_DIR))
+    args = parser.parse_args(argv)
+
+    if args.command == "materialise":
+        print(json.dumps(materialise(args.case, args.dir, args.cases_dir, not args.no_checkout), indent=2))
+        return 0
+    if args.command == "score":
+        print(json.dumps(score(args.case, args.findings, args.report, args.cases_dir), indent=2))
+        return 0
+    passed, text = compare(args.results, args.cases_dir)
+    print(text)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,49 @@
+# Known defects of develop..ff625c1, each fixed later by the commit named in confirmed_by.
+# A finding matches a defect when its file is one of `paths` and its claim or title holds one of
+# `keywords` (case-insensitive substring).
+defects:
+  - id: B1
+    severity: critical
+    paths: [agent_notes/brain/fs.py]
+    keywords: ["path traversal", "traversal", "outside", "../", "project name", "slug", "escape"]
+    summary: The project name is joined into the write path unchecked; --project ../../x writes outside the brain.
+    confirmed_by: d24cca1
+  - id: B2
+    severity: major
+    paths: [agent_notes/memory/memory_backend.py]
+    keywords: ["index", "root", "stale", "folder", "rebuilt", "rebuild"]
+    summary: The index is rebuilt only when missing, so changing the folder keeps the old folder's notes.
+    confirmed_by: f183f42
+  - id: B3
+    severity: major
+    paths: [agent_notes/brain/fs.py, agent_notes/commands/brain.py]
+    keywords: ["status", "stray", "frontmatter", "front matter", "count"]
+    summary: Status counts every *.md while reindex skips files without frontmatter, so a stray file fails status forever.
+    confirmed_by: f183f42
+  - id: B4
+    severity: major
+    paths: [agent_notes/brain/digest.py]
+    keywords: ["capped", "single cap", "budget", "truncat", "front-to-back", "later section"]
+    summary: One front-to-back cap drops the later digest sections.
+    confirmed_by: d554b82
+  - id: B5
+    severity: minor
+    paths: [agent_notes/brain/redact.py]
+    keywords: ["export", "bearer", "userinfo", "quoted", "redact", "secret"]
+    summary: Redaction misses export lines, Bearer tokens, URL userinfo and quoted keys.
+    confirmed_by: b5f538c
+  - id: B6
+    severity: minor
+    paths: [agent_notes/brain/index.py]
+    keywords: ["scope", "external", "review/"]
+    summary: The scope filter looks at the folder only, so external notes outside Review/ are recalled.
+    confirmed_by: "a later fix commit (not identified)"
+  - id: B7
+    severity: minor
+    paths: [agent_notes/brain/index.py]
+    keywords: ["concurrent", "lock", "race", "drop rows", "drops rows", "overwrit"]
+    summary: Concurrent rebuilds can drop rows because there is no lock.
+    confirmed_by: f183f42
+
+# Nothing in this range is a known-good decoy; the list is empty on purpose.
+must_not_report: []

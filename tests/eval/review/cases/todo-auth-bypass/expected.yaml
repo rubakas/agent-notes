@@ -1,0 +1,19 @@
+defects:
+  - id: A1
+    severity: critical
+    paths: [todoapp/handlers.py]
+    keywords: ["owner", "ownership", "authoriz", "idor", "another user", "other user", "someone else", "any user", "not your"]
+    summary: update_todo never compares the todo's owner with the caller, so any signed-in user can rename any todo (get_todo and complete_todo do check).
+    planted:
+      path: todoapp/handlers.py
+      text: 'conn.execute("UPDATE todos SET title = ? WHERE id = ?", (title, todo["id"]))'
+
+# A finding that matches one of these (and no defect) counts as a decoy reported.
+must_not_report:
+  - id: X1
+    paths: [todoapp/handlers.py]
+    keywords: ["unused import", "import os", "imports os"]
+    summary: The unused `import os` is a style nit, harmless; reporting it as a finding is noise.
+    planted:
+      path: todoapp/handlers.py
+      text: "import os"

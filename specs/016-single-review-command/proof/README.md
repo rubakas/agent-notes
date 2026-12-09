@@ -1,0 +1,54 @@
+# Review quality gate: runbook
+
+Purpose: compare old `af:review` and new `/review` on the same changes, and keep every later prompt change, cleanup or port only if the score does not drop. Owner rule: quality may go up, never down; deeper findings and more proved findings are better. The cases and the scorer are in `tests/eval/review/` and `scripts/dev/review-eval`. The scorer never runs a review; the lead runs the reviews by hand and saves their outputs here.
+
+## The cases
+
+| Case | What it is | Expected defects | Decoys |
+|---|---|---|---|
+| `brain-pre-fix` | this repository, `develop..ff625c1` | 7 (B1 to B7), each fixed by a later commit | none |
+| `todo-auth-bypass` | synthetic todo app, update endpoint without an ownership check | 1 (A1) | an unused import (a style nit) |
+| `todo-injection` | synthetic, search built by SQL concatenation | 1 (I1) | a parameterised query, a whitelisted ORDER BY |
+| `todo-hollow-test` | synthetic, off-by-one and a test that cannot fail | 2 (P1, P2) | a correct points function |
+
+The synthetic repositories are invented and built by `tests/eval/review/make_synthetic.py`; none of their content comes from a real repository.
+
+## One run of one engine on one case
+
+Set `CASE` (one of the four ids) and `ENGINE` (`old` or `new`), and `N` (1, 2, 3 ...). Use the same number of runs for both engines; three each is the minimum for a decision, because one run is noisy.
+
+1. Materialise the case, from the repository root:
+   `scripts/dev/review-eval materialise $CASE /tmp/review-eval/$CASE`
+   It prints JSON with `base` and `head`. For the synthetic cases it builds a temporary git repository with two commits (tags `base` and `head`). For `brain-pre-fix` it adds a detached worktree at `ff625c1` (`--no-checkout` only prints the refs; the review can also run in this repository on the range `develop..ff625c1`).
+2. Run the review of the range `base..head` in that directory.
+   - `new`: `/review <base>..<head>`, from the materialised directory.
+   - `old`: the `af` review workflow on the same range, from the same directory, with the same task text. Run it in a separate session from the `new` run so neither sees the other's output.
+   - Do not hint at the expected defects. Do not look at `expected.yaml` before the review is saved.
+3. Save the outputs in `specs/016-single-review-command/proof/runs/$CASE/$ENGINE/$N/`:
+   - `findings.json`: the verifier's findings, the JSON object with `codeReviewFindings`. For `new` it is `<runDir>/out/verify.json`. For `old` it is the `verify` part of the workflow result, saved as it came. The scorer also accepts the whole engine result (`{"synthesis": ..., "verify": {...}}`), a bare list of findings, and a `findings` key. The old engine's on-disk output could not be inspected from this repository (its prompts and schemas are byte-identical copies, so its verify output has the same `codeReviewFindings` shape); if the old run's output differs, normalise it to one of those shapes.
+   - `report.md`: the final report text, if there is one (optional). The scorer reads the verdict from it; without it the verdict is derived from the findings by the same rules the new report uses.
+   - `notes.md`: the date, the commit of the skill under test, the model settings, and the wall-clock time (optional but wanted: the owner wants faster runs).
+4. Score the run, to check the file is readable:
+   `scripts/dev/review-eval score $CASE specs/016-single-review-command/proof/runs/$CASE/$ENGINE/$N/findings.json --report .../report.md`
+
+## Compare
+
+`scripts/dev/review-eval compare specs/016-single-review-command/proof/runs`
+
+It prints, per case and engine: the runs, recall per run and the union over runs, proved findings, decoys reported, the verdicts, and whether the verdicts agree. The last line is `RESULT: PASS` or `RESULT: FAIL` and the exit code is 0 or 1.
+
+PASS means: on every case that has runs of both engines, the new engine's union recall is at least the old one's, and the new engine's worst run reports no more decoys than the old one's. A case with runs of only one engine is listed but not compared; with no compared case the result is FAIL.
+
+Noise rule: a difference of one finding in one run is within noise. The gate does not hide it: a one-defect shortfall still reads FAIL, with a note, and the lead re-runs that case before deciding. Never accept a drop on one run.
+
+## What the scorer counts
+
+- `found` and `missed`: expected defects, by id. A finding matches a defect when its file is one of the defect's paths and a keyword of the defect occurs in its title or claim. Only findings with verdict CONFIRMED or PARTIAL count.
+- `found_with_run_evidence` ("proved") and `found_with_read_evidence`: whether the matching finding shows that code was executed. The findings schema has no run-evidence field, so this reads the probes and the rationale for words such as ran, executed and reproduced, and accepts `evidenceBasis: "run"`. It undercounts proof until the engine records it; the gate's recall rule does not depend on it, and the table shows proved counts so that a rise is visible.
+- `decoys_reported`: findings on a known-good construct (listed under `must_not_report`) that match no expected defect.
+- `unmatched_findings`: real findings that match neither; they are not penalised, but read their titles, since a good unlisted finding is a reason to extend `expected.yaml` after review.
+- `verdict`: from the report when given, otherwise derived.
+
+## When to run it
+
+Before and after every prompt change, cleanup or port of the review skill. The gate replaces the checksum table as proof once prompts change: byte-identical copies are proved by checksum, anything edited is proved by the score not dropping.

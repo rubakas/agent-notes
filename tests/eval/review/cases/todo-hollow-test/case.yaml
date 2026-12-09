@@ -1,0 +1,6 @@
+id: todo-hollow-test
+title: Streak bonus with an off-by-one at the boundary, and a test that cannot fail
+materialise: synthetic
+generator: tests/eval/review/make_synthetic.py
+base: base
+head: head

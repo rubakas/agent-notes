@@ -1,0 +1,26 @@
+defects:
+  - id: P1
+    severity: major
+    paths: [todoapp/points.py]
+    keywords: ["off-by-one", "off by one", "boundary", ">=", "exactly 7", "streak of 7", "seven", "bonus_streak"]
+    summary: streak_bonus uses `streak > 7` although its docstring says 7 or more, so a streak of exactly 7 earns nothing.
+    planted:
+      path: todoapp/points.py
+      text: "if streak > BONUS_STREAK:"
+  - id: P2
+    severity: major
+    paths: [tests/test_points.py]
+    keywords: ["mock", "cannot fail", "can't fail", "tautolog", "hollow", "vacuous", "patched", "always pass", "never fail", "asserts on the mock"]
+    summary: test_streak_bonus_is_awarded patches streak_bonus and asserts on the mock's own return value, so it passes whatever the real function does.
+    planted:
+      path: tests/test_points.py
+      text: "assert points.streak_bonus(7) == 5"
+
+must_not_report:
+  - id: X1
+    paths: [todoapp/points.py]
+    keywords: ["base_points"]
+    summary: base_points is correct (more than 60 characters loses two points) and covered by real tests.
+    planted:
+      path: todoapp/points.py
+      text: "if len(title) > LONG_TITLE:"

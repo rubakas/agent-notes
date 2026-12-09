@@ -64,6 +64,11 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: run branch, range, PR and loop modes on fixtures. PR mode uses a private test repository and a PR the owner opens (same-repository, so the fork rule does not apply). Live precedence test (Q1, Req 10a): install a development build, type `/review`, record which entry runs. If another `/review` wins, apply the `agent-review` fallback (Req 10b) before T11. Remove `stability: wip` (Q9). Measure the cost of one full run.
   - Acceptance: SC-002, SC-003, SC-004, SC-007, SC-008, SC-009, SC-011 and SC-012 pass. The Q1 result and the run cost are recorded in the ticket note.
 
+- [x] **T14 Review quality gate** (Req 17; owner, 2026-12-09)
+  - Files: `tests/eval/review/cases/<case>/{case.yaml,expected.yaml}` (four cases), `tests/eval/review/make_synthetic.py`, `scripts/dev/review-eval`, `specs/016-single-review-command/proof/README.md`, `tests/unit/scripts/test_review_eval.py`.
+  - Changes: cases `brain-pre-fix` (`develop..ff625c1`, seven known defects) and three synthetic todo-app cases (`todo-auth-bypass`, `todo-injection`, `todo-hollow-test`) with decoys; a scorer that matches findings from either engine to the expected defects; a comparison with a PASS or FAIL line; a runbook for the lead.
+  - Acceptance: the pytest module passes. The lead runs the reviews (three runs of each engine per case) and saves them under `proof/runs/`; `review-eval compare` prints PASS before T11 starts. Nothing in this ticket runs a review.
+
 ## Phase D — Removal, docs and migration (T11–T13)
 
 - [ ] **T11 Remove the old entries in the repo** (Req 9, 13d, 13e, 14)
@@ -98,6 +103,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 | T11 | T10 |
 | T12 | T11 |
 | T13 | T12 |
+| T14 | T09 (the comparison gates T11 once the lead has run the reviews) |
 
 **Order:**
 1. Owner answers Q1 and Q2. T01, then T02.

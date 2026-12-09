@@ -424,6 +424,16 @@ Every mode writes one fixed report, rendered by `scripts/report.mjs` from the ve
 - **16f. Checks and follow-up.** The skill writes `out/checks.json` (every check that could run, with PASS, FAIL, NOT RUN or SKIPPED, and a skipped fork check carries its reason) and `out/follow-up.json` (manual actions, each with its command in backticks).
 - **16g. Test.** `tests/node/review/report.test.mjs` renders sample reports from invented todo-list content and asserts the five header rows in order, the five sections in order, `None.` for empty sections, no quote or bullet lines or alert markers, the label pattern, the dot and severity agreement, nit grouping, questions with and without options, status words on a delta review, pipe escaping, and each verdict rule.
 
+### Requirement 17 — Quality gate (owner decision, 2026-12-09)
+
+Owner rule: review quality may go up, never down; deeper findings and more proved findings are better. The gate makes that checkable.
+
+- **17a. Cases.** `tests/eval/review/cases/<case>/` holds `case.yaml` and `expected.yaml` for four cases: `brain-pre-fix` (`develop..ff625c1`, seven known defects, each fixed by a later commit) and three synthetic cases built by `tests/eval/review/make_synthetic.py` from invented todo-app content (`todo-auth-bypass`, `todo-injection`, `todo-hollow-test`), each with decoys under `must_not_report`.
+- **17b. Scorer.** `scripts/dev/review-eval` has `materialise`, `score` and `compare`. A finding matches an expected defect when its file is the defect's path and a keyword occurs in its claim or title. `score` reports found, missed, run-evidence and read-evidence counts, decoys reported, unmatched findings, the verdict and totals, from the new engine's `verify.json` or the old engine's output (same schema).
+- **17c. PASS rule.** Over the runs of each engine, `compare` prints PASS only when on every case the new engine's recall on expected defects (union over runs) is at least the old engine's, and the new engine reports no more decoys than the old one. A difference of one finding in one run is within noise and is re-run, not accepted.
+- **17d. Use.** The gate replaces the checksum table as proof once prompts change: byte-identical copies are proved by checksum, any edited prompt, cleanup or port is kept only if the score does not drop. The lead runs the reviews and saves them under `proof/runs/<case>/<engine>/<n>/` (runbook: `proof/README.md`); the harness never runs a review.
+- **17e. Test.** `tests/unit/scripts/test_review_eval.py` covers the scorer, the comparison and the materialised cases.
+
 ## Success Criteria
 
 - **SC-001 One entry.** After step 2 of Requirement 15, a new session lists exactly one review entry, `review`. `~/.claude/commands/review.md` and the five hand skill links are absent. A test of this fails if an entry is left behind.
