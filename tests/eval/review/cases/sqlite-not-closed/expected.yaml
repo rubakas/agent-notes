@@ -1,0 +1,18 @@
+# Expected findings for sqlite-not-closed. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: minor
+    paths: ["agent_notes/scripts/_opencode_backend.py"]
+    keywords: ["does not close", "doesn't close", "not closed", "never closed", "contextlib.closing", "resource leak", "connection stays open", "leaks the connection", "only commits"]
+    summary: "`with sqlite3.connect(DB) as conn:` commits or rolls back but does not close the connection, although the commit says it closes it."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/scripts/_opencode_backend.py"]
+    line: 53
+    summary: "The existence guard before connecting is correct."
+    planted:
+      path: agent_notes/scripts/_opencode_backend.py
+      text: "if not DB.exists():"
+    claim_any: ["race", "toctou", "time-of-check", "should raise", "wrong exit", "exit code 1 is wrong", "creates an empty"]
+    claim_not: ["correct", "guard is", "intended", "is fine"]

@@ -1,0 +1,10 @@
+{
+  "runId": "20261209-010852-a119e9f-0867",
+  "root": "/work/todo",
+  "baseline": "eval-base",
+  "baselineRule": "caller",
+  "head": "a119e9f5514aa2eddc5eb493a473f169b90ed3b1",
+  "hasSpecs": false,
+  "truncated": { "diff": false, "commits": false, "changedFiles": false, "history": false },
+  "withheld": []
+}

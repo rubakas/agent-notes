@@ -70,6 +70,16 @@ def check_skill_names(skill_dirs) -> None:
         )
 
 
+def _skill_is_visible(skill_dir: Path) -> bool:
+    """False for a skill declaring stability: wip unless AGENT_NOTES_ENABLE_WIP names it."""
+    from ..registries.skill_registry import _parse_skill_frontmatter
+    from ..services.stability import is_visible, normalize_stability
+
+    skill_md = skill_dir / "SKILL.md"
+    stability = normalize_stability(_parse_skill_frontmatter(skill_md)[3], skill_md)
+    return is_visible(stability, skill_dir.name)
+
+
 def copy_skills() -> list[Path]:
     """Copy skill directories to dist/skills/."""
     from ..config import find_skill_dirs
@@ -77,6 +87,7 @@ def copy_skills() -> list[Path]:
     skill_dirs = find_skill_dirs()
     # Checked before anything is touched, so a reserved name never wipes a good dist/skills/.
     check_skill_names(skill_dirs)
+    skill_dirs = [d for d in skill_dirs if _skill_is_visible(d)]
 
     dist_skills = DIST_DIR / "skills"
     # Clean and recreate

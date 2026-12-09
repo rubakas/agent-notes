@@ -1,0 +1,1086 @@
+#!/usr/bin/env python3
+"""Review quality gate: cases, scorer and old-versus-new comparison.
+
+    review-eval materialise <case> <dir> [--no-checkout]
+    review-eval score <case> <findings.json> [--report <report.md>] [--merged <report.json>]
+    review-eval record <results-dir> <dest-dir> [--root <dir>]
+    review-eval reads <transcript-dir> --root <eval-copy> [--out <reads.json>]
+    review-eval compare <results-dir> [--set <name>] [--against <runs-dir>] [--cases-dir <dir>]
+
+Cases live in tests/eval/review/cases/<case>/ (case.yaml, expected.yaml). The runbook is
+specs/016-single-review-command/proof/README.md. This script never runs a review.
+
+Matching rule. A finding counts only when its verdict is CONFIRMED or PARTIAL (a finding with no
+verdict, as in a normalised file, counts). A finding matches an expected defect when
+  1. its `file` equals one of the defect's `paths`, or ends with "/" + that path, AND
+  2. at least one of the defect's `keywords` occurs, case-insensitively, in the finding's
+     `title` + `claim` text.
+A defect is found when any finding matches it; one finding may satisfy several defects, except
+that a finding located on a decoy never counts toward a defect.
+
+Decoys (`must_not_report`) are charged only for a false alarm. A decoy is reported when a real
+finding (a) is located on it: same file as one of its `paths` AND (the cited line, list or range
+includes the decoy's `line`, or the finding's `quote` contains the decoy's planted text), AND (b)
+makes the false claim: some `claim_any` phrase occurs in title + claim, and no `claim_not` phrase
+does (`claim_not` marks a finding that acknowledges the code is correct). Every decoy needs
+`claim_any`. A true finding that merely sits on or spans the decoy's line is not charged; it is listed
+in `near_decoys`, and each charge is listed with its title and first 160 characters in
+`decoy_charges`, so a charge can be audited. Naming a decoy in a claim does not count either.
+`nits_expected` are legitimate nits (same path and keyword rule as defects): reporting them is fine
+and is not scored. Real findings that match nothing are `unmatched_findings`.
+
+Optional defects and alternate files. A defect marked `optional: true` is a hardening point, not a reachable
+defect: a finding that matches it is listed in `optional_found`, never in `found` or `missed`, and it does not
+count toward recall (a case may have none required, and then serves as a false-positive check through its
+decoys). A defect may name `also_paths`, other files where the same defect is legitimately reported, with
+`also_keywords` that match there (they also match on its own `paths`). A decoy with `min_severity` is charged
+only for a finding of that severity or above.
+
+Adjudication. A run directory may hold `adjudication.yaml`: `found_by_reading` is a list of {id, finding, why}
+for the defects the lead found by reading the run when no keyword matched (finding: its title; why: one line).
+`score` lists them as `adjudicated`, `compare` shows them in their own column and marks them `a` in the
+defect x run matrix; the keyword result stays beside it and is never edited to fit one run.
+
+Evidence. `found_with_run_evidence` counts found defects whose matching finding has
+`evidenceKind: "run"` (the verifier sets it only when it executed something and named the
+command). Every other found defect is `found_with_read_evidence`. Findings from an engine that
+does not set `evidenceKind` therefore count as read.
+
+Depth and noise. `severity_of_found` maps each found defect to the HIGHEST severity any matching
+finding gave it (blocking is critical). `ranked_ok` and `under_ranked` compare it with the defect's
+expected severity: found two or more levels below expected is under-ranked. `duplicates` counts real
+findings that share file and line with another real finding.
+
+Audit. `near_misses` lists, for every missed defect, the real findings located on one of its paths that
+matched no defect, so a miss caused by a keyword mismatch can be told from a real miss; `score` also prints
+each of them as a `near miss` line on stderr, with its title.
+
+Merged data. `--merged report.json` (or a report.json beside findings.json in `compare`) scores the
+engine's merged findings. A merged finding is traced to findings.json by its `sources` indices (an item
+without `sources` falls back to a text and location match). A defect none of whose entries is listed in
+any merged finding, nit or question is `lost_in_merge` and fails the gate. `reworded` lists defects kept by
+source whose merged title + what no longer match its keywords (information only). The merged severity of a
+defect is the highest severity of the merged findings that carry it; the under-ranked rule applies to it too.
+
+Reads. A step that reads a file outside the repository under review reviews the wrong code without any
+sign of it (the session's working directory may be another checkout). `reads` counts, from the agent-*.jsonl
+transcripts of one run, the tool calls whose `file_path` or `path` is inside and outside the eval copy
+(a relative path counts as outside: it resolves in the session's directory; a harness result file,
+`.../tool-results/toolu_*`, counts as neither), prints the outside paths and
+writes {inside, outside} as reads.json beside the run's findings.json. `compare` marks a run whose
+reads.json has outside > 0 as CONTAMINATED: it is listed, excluded from recall, union and stability, and the
+gate says so. Run `reads` after every gate run.
+
+Gate (compare). FAIL when, on a case, the new engine's union recall is below the old one's, it reports
+more decoys, it finds a defect only two or more levels below expected severity that the old engine found
+at expected level or one below, or a defect is lost in the merge. Stability (the defect x run matrix and
+the defects found in every run) and cost (usage.json: {"tokens": n, "seconds": n}, or notes.md) are
+shown, not gated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import re
+import subprocess
+import statistics
+import sys
+from collections import Counter
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+CASES_DIR = ROOT / "tests" / "eval" / "review" / "cases"
+SETS_FILE = ROOT / "tests" / "eval" / "review" / "sets.yaml"
+REAL_VERDICTS = {"CONFIRMED", "PARTIAL"}
+SEVERITY_RANK = {"blocking": 0, "critical": 0, "major": 1, "minor": 2, "nit": 3}
+VERDICTS = ("DO NOT MERGE", "FIX THEN MERGE", "MERGE", "READINESS NOT ESTABLISHED")
+NOISE_RULE = "A difference of one finding in one run is within noise: re-run before drawing a conclusion."
+
+
+# ---------------------------------------------------------------------------------------------
+# Cases
+
+
+def load_case(case_id, cases_dir=CASES_DIR):
+    directory = Path(cases_dir) / case_id
+    if not (directory / "case.yaml").is_file():
+        raise SystemExit(f"review-eval: no case {case_id!r} under {cases_dir}")
+    case = yaml.safe_load((directory / "case.yaml").read_text())
+    expected = yaml.safe_load((directory / "expected.yaml").read_text()) or {}
+    expected.setdefault("defects", [])
+    expected.setdefault("must_not_report", [])
+    for defect in expected["defects"]:
+        if defect.get("also_paths") and not defect.get("also_keywords"):
+            raise SystemExit(f"review-eval: case {case_id}: defect {defect.get('id')} lists also_paths but no also_keywords")
+    return case, expected
+
+
+def load_sets(path=SETS_FILE):
+    """{set name: [case ids]} from sets.yaml."""
+    data = yaml.safe_load(Path(path).read_text()) or {}
+    return {name: list(ids) for name, ids in (data.get("sets") or {}).items()}
+
+
+def cases_in_set(name, sets_path=SETS_FILE, cases_dir=CASES_DIR):
+    """The case ids of a named set; refuses an unknown set or a case that does not exist."""
+    sets = load_sets(sets_path)
+    if name not in sets:
+        raise SystemExit(f"review-eval: no set {name!r} in {sets_path} (have: {', '.join(sets)})")
+    for case_id in sets[name]:
+        if not (Path(cases_dir) / case_id / "case.yaml").is_file():
+            raise SystemExit(f"review-eval: set {name!r} names {case_id!r}, which is not a case under {cases_dir}")
+    return sets[name]
+
+
+def _git(*args, cwd=ROOT):
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def materialise(case_id, dest, cases_dir=CASES_DIR, checkout=True):
+    """Return {case, dir, base, head, ...}. Synthetic cases are built into `dest`."""
+    case, _ = load_case(case_id, cases_dir)
+    if case["materialise"] == "synthetic":
+        spec = importlib.util.spec_from_file_location("make_synthetic", ROOT / case["generator"])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if Path(dest).exists() and any(Path(dest).iterdir()):
+            raise SystemExit(f"review-eval: {dest} is not empty")
+        shas = module.build(case_id, dest)
+        return {
+            "case": case_id,
+            "dir": str(Path(dest).resolve()),
+            "base_ref": case["base"],
+            "head_ref": case["head"],
+            "base": shas["base"],
+            "head": shas["head"],
+        }
+    head = _git("rev-parse", "--verify", case["head"] + "^{commit}")
+    base = _git("merge-base", case["base"], head)
+    if base == head or int(_git("rev-list", "--count", f"{base}..{head}")) == 0:
+        raise SystemExit(
+            f"review-eval: case {case_id}: base {case['base']!r} resolves to {base[:10]}, which gives an empty range with head {head[:10]}: "
+            "nothing would be reviewed. Pin `base` in case.yaml to a commit (a branch name moves)."
+        )
+    result = {
+        "case": case_id,
+        "dir": str(Path(dest).resolve()),
+        "base_ref": case["base"],
+        "head_ref": case["head"],
+        "base": base,
+        "head": head,
+    }
+    if checkout and not Path(dest).exists():
+        _export(dest, base, head)
+        result["exported"] = True
+    return result
+
+
+def _export(dest, base, head):
+    """A shallow repository holding the change and its parent commits, and nothing later.
+
+    Only the ancestors of `head` are fetched, to a depth that reaches `base`, so the commit that
+    fixes the defect is not in the copy; the tags `eval-base` and `eval-head` name the range.
+    """
+    depth = int(_git("rev-list", "--count", f"{base}..{head}")) + 1
+    Path(dest).mkdir(parents=True)
+    _git("init", "-q", cwd=dest)
+    _git("fetch", "-q", "--no-tags", f"--depth={depth}", f"file://{ROOT}", head, cwd=dest)
+    _git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=dest)
+    _git("tag", "eval-base", base, cwd=dest)
+    _git("tag", "eval-head", head, cwd=dest)
+
+
+# ---------------------------------------------------------------------------------------------
+# Findings, from either engine
+
+
+def _unwrap(data):
+    """The list of finding dicts, from the shapes the engines and the lead produce."""
+    if isinstance(data, str):
+        data = json.loads(data)
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("codeReviewFindings", "findings"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        if "verify" in data:
+            return _unwrap(data["verify"])
+    raise SystemExit("review-eval: no findings list (expected codeReviewFindings, findings, verify or a list)")
+
+
+def load_findings(path):
+    findings = _unwrap(json.loads(Path(path).read_text()))
+    return [f for f in findings if isinstance(f, dict)]
+
+
+def refuse_unscorable(path, findings):
+    """A finding with a verdict but no file cannot match anything: the run would score as having found
+    nothing. That is "unscorable", not "found nothing", so it is refused with the file named."""
+    empty = [f for f in findings if f.get("verdict") in REAL_VERDICTS and not str(f.get("file") or "").strip()]
+    if empty:
+        raise SystemExit(
+            f"review-eval: {path}: {len(empty)} CONFIRMED/PARTIAL finding(s) have an empty `file`, so the run cannot be scored "
+            "(was a path rewrite applied?)"
+        )
+
+
+def is_real(finding):
+    verdict = finding.get("verdict")
+    return verdict is None or verdict in REAL_VERDICTS
+
+
+def _norm_path(value):
+    return str(value or "").replace("\\", "/").lstrip("./")
+
+
+def path_matches(finding_file, paths):
+    have = _norm_path(finding_file)
+    return any(have == _norm_path(p) or have.endswith("/" + _norm_path(p)) for p in paths)
+
+
+def matches(finding, item):
+    text = f"{finding.get('title', '')} {finding.get('claim', '')}".lower()
+    also = [k.lower() for k in item.get("also_keywords", [])]
+    if path_matches(finding.get("file"), item["paths"]) and any(k.lower() in text for k in [*item["keywords"], *also]):
+        return True
+    return bool(item.get("also_paths")) and path_matches(finding.get("file"), item["also_paths"]) and any(k in text for k in also)
+
+
+def has_run_evidence(finding):
+    return str(finding.get("evidenceKind", "")).lower() == "run"
+
+
+def _line_of(finding):
+    match = re.match(r"\s*(\d+)", str(finding.get("line", "")))
+    return int(match.group(1)) if match else None
+
+
+def _covers_line(finding, line):
+    """True when the finding's cited line, list of lines or range ("64, 78", "75-82") includes `line`."""
+    for first, last in re.findall(r"(\d+)(?:\s*[-\u2013]\s*(\d+))?", str(finding.get("line", ""))):
+        if int(first) <= line <= int(last or first):
+            return True
+    return False
+
+
+def located_on_decoy(finding, decoy):
+    """The finding's own cited location is the decoy: its file, and its line or its quote."""
+    if not path_matches(finding.get("file"), decoy["paths"]):
+        return False
+    planted = (decoy.get("planted") or {}).get("text")
+    if planted and planted in str(finding.get("quote", "")):
+        return True
+    return decoy.get("line") is not None and _covers_line(finding, decoy["line"])
+
+
+def on_decoy(finding, decoy):
+    """A decoy is charged only when the finding sits on it AND makes the false claim."""
+    if not located_on_decoy(finding, decoy):
+        return False
+    if decoy.get("min_severity") and _rank(finding.get("severity")) > _rank(decoy["min_severity"]):
+        return False
+    text = f"{finding.get('title', '')} {finding.get('claim', '')}".lower()
+    if not any(p.lower() in text for p in decoy["claim_any"]):
+        return False
+    return not any(p.lower() in text for p in decoy.get("claim_not", []))
+
+
+def _title(finding):
+    return (finding.get("title") or finding.get("claim") or "").strip()[:100]
+
+
+def derive_verdict(findings):
+    """Same rules as the report: new critical, new major or a blocking question."""
+    fresh = [f for f in findings if is_real(f) and f.get("scope") != "pre-existing"]
+    if any(f.get("severity") in ("blocking", "critical") and f.get("kind", "defect") == "defect" for f in fresh):
+        return "DO NOT MERGE"
+    if any(f.get("severity") in ("major", "blocking", "critical") for f in fresh):
+        return "FIX THEN MERGE"
+    return "MERGE"
+
+
+def report_verdict(path):
+    text = Path(path).read_text()
+    for word in VERDICTS:
+        if re.search(r"\*\*" + re.escape(word) + r"\*\*", text) or re.search(
+            r"^#[^\n]*[·-]\s*" + re.escape(word) + r"\s*$", text, re.M
+        ) or re.search(r"verdict:?\**\s*" + re.escape(word), text, re.I):
+            return word
+    return None
+
+
+LEVEL = {"blocking": "critical", "critical": "critical", "major": "major", "minor": "minor", "nit": "nit"}
+LEVEL_RANK = {"critical": 0, "major": 1, "minor": 2, "nit": 3}
+
+
+def _level(severity):
+    return LEVEL.get(str(severity), "nit")
+
+
+def _rank(severity):
+    return LEVEL_RANK[_level(severity)]
+
+
+def merged_findings(path):
+    """The engine's merged data (report.json) as finding dicts: file from where.file, text from title + what."""
+    data = json.loads(Path(path).read_text())
+    out = []
+    for item in data.get("findings", []):
+        where = item.get("where") or {}
+        out.append(
+            {
+                "file": where.get("file"),
+                "line": where.get("line"),
+                "title": item.get("title", ""),
+                "claim": item.get("what", ""),
+                "severity": item.get("severity"),
+                "evidenceKind": item.get("evidenceKind"),
+                "verdict": "CONFIRMED",
+                "sources": item.get("sources"),
+            }
+        )
+    for item in data.get("nits", []):
+        where = item.get("where") or {}
+        out.append(
+            {"file": where.get("file"), "line": where.get("line"), "title": item.get("problem", ""), "claim": item.get("problem", ""), "severity": "nit", "verdict": "CONFIRMED", "sources": item.get("sources")}
+        )
+    for item in data.get("questions", []):
+        where = item.get("where") or {}
+        out.append(
+            {"file": where.get("file") or "", "line": where.get("line"), "title": item.get("question", ""), "claim": item.get("context", ""), "severity": "minor", "verdict": "CONFIRMED", "sources": item.get("sources")}
+        )
+    return out
+
+
+def _core(expected, findings):
+    """Match the findings to the expected defects, decoys and nits."""
+    real = [f for f in findings if is_real(f)]
+    decoy_hits = {i for i, f in enumerate(real) if any(on_decoy(f, d) for d in expected["must_not_report"])}
+    raw = [i for i, f in enumerate(findings) if is_real(f)]
+    found, run_ids, read_ids, severity, hit_raw = [], [], [], {}, {}
+    matched = set()
+    for defect in expected["defects"]:
+        hits = [i for i, f in enumerate(real) if i not in decoy_hits and matches(f, defect)]
+        if not hits:
+            continue
+        found.append(defect["id"])
+        hit_raw[defect["id"]] = {raw[i] for i in hits}
+        matched.update(hits)
+        (run_ids if any(has_run_evidence(real[i]) for i in hits) else read_ids).append(defect["id"])
+        severity[defect["id"]] = _level(min((real[i].get("severity") for i in hits), key=_rank))
+    decoys = [d["id"] for d in expected["must_not_report"] if any(on_decoy(f, d) for f in real)]
+    brief = lambda f: {"line": f.get("line"), "severity": _level(f.get("severity")), "title": _title(f), "claim": str(f.get("claim", ""))[:160]}
+    charges = {d["id"]: [brief(f) for f in real if on_decoy(f, d)] for d in expected["must_not_report"] if d["id"] in decoys}
+    near_decoys = {
+        d["id"]: [brief(f) for f in real if located_on_decoy(f, d) and not on_decoy(f, d)]
+        for d in expected["must_not_report"]
+        if any(located_on_decoy(f, d) and not on_decoy(f, d) for f in real)
+    }
+    matched.update(decoy_hits)
+    nits = []
+    for nit in expected.get("nits_expected", []):
+        hits = [i for i, f in enumerate(real) if matches(f, nit)]
+        if hits:
+            nits.append(nit["id"])
+            matched.update(hits)
+    return {"real": real, "found": found, "run": run_ids, "read": read_ids, "severity": severity, "decoys": decoys, "decoy_charges": charges, "near_decoys": near_decoys, "nits": nits, "matched": matched, "hit_raw": hit_raw}
+
+
+def _ranking(expected, severity):
+    """ranked_ok and under_ranked: a defect found two or more levels below its expected severity is under-ranked."""
+    want = {d["id"]: _level(d.get("severity")) for d in expected["defects"]}
+    ok, under = [], []
+    for defect_id, got in severity.items():
+        (under if _rank(got) - _rank(want[defect_id]) >= 2 else ok).append(defect_id)
+    return ok, under
+
+
+def _merge_view(expected, core, items):
+    """Trace each defect found in verify.json to the merged items (by `sources`).
+
+    An item without `sources` is matched by text and location instead. A defect is kept when any item
+    carries one of its entries (or, for a sourceless item, matches it); `severity` is the highest severity
+    of the items that carry it, `reworded` lists kept defects whose carrying items no longer match its keywords.
+    """
+    kept, severity, reworded = [], {}, []
+    for defect in expected["defects"]:
+        did = defect["id"]
+        hits = core["hit_raw"].get(did, set())
+        carriers = [it for it in items if (it.get("sources") is not None and hits & set(it["sources"])) or (it.get("sources") is None and matches(it, defect))]
+        if not carriers:
+            continue
+        kept.append(did)
+        severity[did] = _level(min((it.get("severity") for it in carriers), key=_rank))
+        if hits and not any(matches(it, defect) for it in carriers):
+            reworded.append(did)
+    return {"found": kept, "severity": severity, "reworded": reworded}
+
+
+def load_adjudication(run_dir, expected, case_id):
+    """The ids the lead found by reading a run, from `adjudication.yaml` beside its findings.json.
+
+    `found_by_reading` is a list of {id, finding, why}: the defect's id, the title of the finding that
+    states it, and one line saying why that finding is the defect. An unknown id or an entry with no `why`
+    is refused: an adjudication is a claim a reader can check."""
+    path = Path(run_dir) / "adjudication.yaml"
+    if not path.is_file():
+        return []
+    data = yaml.safe_load(path.read_text()) or {}
+    known = {d["id"] for d in expected["defects"]}
+    out = []
+    for entry in data.get("found_by_reading") or []:
+        if not isinstance(entry, dict) or not entry.get("id") or not str(entry.get("finding") or "").strip() or not str(entry.get("why") or "").strip():
+            raise SystemExit(f"review-eval: {path}: every found_by_reading entry needs an id, the finding's title and a one-line why: {entry!r}")
+        if entry["id"] not in known:
+            raise SystemExit(f"review-eval: {path}: {entry['id']!r} is not a defect of case {case_id} (have: {', '.join(sorted(known))})")
+        out.append(entry["id"])
+    return out
+
+
+def score(case_id, findings_path, report=None, cases_dir=CASES_DIR, merged=None):
+    _, full = load_case(case_id, cases_dir)
+    full.setdefault("nits_expected", [])
+    optional_ids = [d["id"] for d in full["defects"] if d.get("optional")]
+    expected = dict(full, defects=[d for d in full["defects"] if not d.get("optional")])
+    findings = load_findings(findings_path)
+    refuse_unscorable(findings_path, findings)
+    core = _core(full, findings)
+    core["severity"] = {i: v for i, v in core["severity"].items() if i not in optional_ids}
+    core["run"] = [i for i in core["run"] if i not in optional_ids]
+    core["read"] = [i for i in core["read"] if i not in optional_ids]
+    optional_found = [i for i in core["found"] if i in optional_ids]
+    adjudicated = sorted(set(load_adjudication(Path(findings_path).parent, full, case_id)))
+    real = core["real"]
+    found = [i for i in core["found"] if i not in optional_ids]
+    unmatched = [_title(f) for i, f in enumerate(real) if i not in core["matched"]]
+    near_misses = {}
+    for defect in expected["defects"]:
+        if defect["id"] in found:
+            continue
+        near_misses[defect["id"]] = [
+            {"line": f.get("line"), "severity": _level(f.get("severity")), "title": _title(f), "claim": str(f.get("claim", ""))[:160]}
+            for i, f in enumerate(real)
+            if i not in core["matched"] and path_matches(f.get("file"), [*defect["paths"], *defect.get("also_paths", [])])
+        ]
+    places = Counter((_norm_path(f.get("file")), _line_of(f)) for f in real)
+    duplicates = sum(1 for f in real if places[(_norm_path(f.get("file")), _line_of(f))] > 1)
+    verdict, source = None, "derived"
+    if report:
+        verdict = report_verdict(report)
+        source = "report" if verdict else "derived"
+    verdict = verdict or derive_verdict(findings)
+    ids = [d["id"] for d in expected["defects"]]
+    ranked_ok, under_ranked = _ranking(expected, core["severity"])
+    result = {
+        "case": case_id,
+        "found": found,
+        "missed": [i for i in ids if i not in found],
+        "optional_found": optional_found,
+        "adjudicated": [i for i in adjudicated if i not in optional_ids],
+        "near_misses": near_misses,
+        "found_with_run_evidence": core["run"],
+        "found_with_read_evidence": core["read"],
+        "severity_of_found": core["severity"],
+        "ranked_ok": ranked_ok,
+        "under_ranked": under_ranked,
+        "decoys_reported": core["decoys"],
+        "decoy_charges": core["decoy_charges"],
+        "near_decoys": core["near_decoys"],
+        "nits_reported": core["nits"],
+        "duplicates": duplicates,
+        "unmatched_findings": {"count": len(unmatched), "titles": unmatched},
+        "verdict": verdict,
+        "verdict_source": source,
+        "totals": {
+            "expected": len(ids),
+            "found": len(found),
+            "recall": round(len(found) / len(ids), 3) if ids else 1.0,
+            "findings": len(findings),
+            "real_findings": len(real),
+            "decoys_reported": len(core["decoys"]),
+            "duplicates": duplicates,
+        },
+    }
+    if merged:
+        m = _merge_view(expected, core, merged_findings(merged))
+        m_ok, m_under = _ranking(expected, m["severity"])
+        result["merged"] = {
+            "found": m["found"],
+            "missed": [i for i in ids if i not in m["found"]],
+            "severity_of_found": m["severity"],
+            "ranked_ok": m_ok,
+            "under_ranked": m_under,
+            "reworded": m["reworded"],
+        }
+        result["lost_in_merge"] = [i for i in found if i not in m["found"]]
+    return result
+
+
+# ---------------------------------------------------------------------------------------------
+# Recording runs: the paths in a saved run are repository-relative
+
+LOCAL_PATH = re.compile(r"/(?:Users|home|private/tmp|var/folders)/")
+
+
+def case_tops(case_id, cases_dir=CASES_DIR):
+    """The top-level entries the case's known paths live in (todoapp, agent_notes ...)."""
+    _, expected = load_case(case_id, cases_dir)
+    items = list(expected["defects"]) + list(expected["must_not_report"]) + list(expected.get("nits_expected", []))
+    return sorted({_norm_path(p).split("/")[0] for item in items for p in item["paths"]})
+
+
+def _walk_strings(value, fn):
+    if isinstance(value, str):
+        return fn(value)
+    if isinstance(value, list):
+        return [_walk_strings(v, fn) for v in value]
+    if isinstance(value, dict):
+        return {k: _walk_strings(v, fn) for k, v in value.items()}
+    return value
+
+
+def _file_values(value):
+    """Every string under a `file` or `path` key, whatever the nesting."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in ("file", "path") and isinstance(v, str):
+                yield v
+            else:
+                yield from _file_values(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _file_values(v)
+
+
+def find_root(files, tops, root=None):
+    """The directories the repository was reviewed in, longest first, from the absolute `file` values.
+
+    `root` (the run's meta root) wins when given. Otherwise a root is the directory above the first
+    path segment that is one of the case's known top-level entries; a run may cite more than one (a
+    reviewer that opened the same file through another directory), and each is stripped. Raises,
+    naming the value, when there are absolute paths and none has such a segment."""
+    if root:
+        return [str(root).rstrip("/")]
+    roots = set()
+    for value in files:
+        if not value.startswith("/"):
+            continue
+        parts = value.split("/")
+        for i, part in enumerate(parts[1:], 1):
+            if part in tops and i < len(parts) - 1:
+                roots.add("/".join(parts[:i]))
+                break
+    if not roots:
+        absolute = [v for v in files if v.startswith("/")]
+        if absolute:
+            raise SystemExit(f"review-eval: cannot find the repository root in {absolute[0]!r} (no known top-level entry {tops}); pass --root")
+        return []
+    return sorted(roots, key=len, reverse=True)
+
+
+def _variants(root):
+    out = {root}
+    if root.startswith("/private/"):
+        out.add(root[len("/private"):])
+    elif root.startswith(("/tmp/", "/var/")):
+        out.add("/private" + root)
+    return sorted(out, key=len, reverse=True)
+
+
+def relativise(data, case_id, cases_dir=CASES_DIR, root=None):
+    """The run with every path made relative to the repository root.
+
+    Each `file` must end up non-empty and relative, and no local absolute path may remain anywhere in
+    the run; otherwise this raises with the offending value (it never empties a field)."""
+    files = list(_file_values(data))
+    roots = root if isinstance(root, list) else find_root(files, case_tops(case_id, cases_dir), root)
+    # This checkout too: a reviewer may open a file through it.
+    prefixes = sorted({v + "/" for r in [*roots, str(ROOT)] for v in _variants(r)}, key=len, reverse=True)
+
+    tops = case_tops(case_id, cases_dir)
+    other = re.compile(r"/(?:Users|home|private/tmp|var/folders)/[^\s\"'`]*?/(?=(?:" + "|".join(map(re.escape, [*tops, ".af-review"])) + r")/)")
+
+    def strip(text):
+        for prefix in prefixes:
+            text = text.replace(prefix, "")
+        # A sentence may cite another checkout of the case (an earlier run's directory).
+        return other.sub("", text)
+
+    out = _walk_strings(data, strip)
+    out = _generalise_text(out)
+    for before, after in zip(files, _file_values(out)):
+        if before.strip() and (not after.strip() or after.startswith("/") or LOCAL_PATH.search(after)):
+            raise SystemExit(f"review-eval: cannot make {before!r} relative to the repository root {roots!r}")
+    leftover = []
+    _walk_strings(out, lambda t: leftover.extend(LOCAL_PATH.findall(t)) or t)
+    if leftover:
+        bad = next(t for t in _strings_of(out) if LOCAL_PATH.search(t))
+        raise SystemExit(f"review-eval: a local absolute path remains after the rewrite: {bad[:160]!r}")
+    return out
+
+
+LOCAL_TOKEN = re.compile(r"/(?:Users|home|private/tmp|var/folders)/[^\s\"'`,;)\]]*")
+
+
+def _generalise_text(value, key=None):
+    """A local directory that is only mentioned in prose becomes `<repository>`; a `file` is left for the check."""
+    if isinstance(value, str):
+        return value if key in ("file", "path") else LOCAL_TOKEN.sub("<repository>", value)
+    if isinstance(value, list):
+        return [_generalise_text(v, key) for v in value]
+    if isinstance(value, dict):
+        return {k: _generalise_text(v, k) for k, v in value.items()}
+    return value
+
+
+def _strings_of(value):
+    acc = []
+    _walk_strings(value, lambda t: acc.append(t) or t)
+    return acc
+
+
+RECORDED = ("findings.json", "coverage.json", "report.json", "usage.json", "reads.json")
+
+
+def record(results_dir, dest_dir, cases_dir=CASES_DIR, root=None):
+    """Copy every run under <results>/<case>/<engine>/<n>/ into <dest>, paths made relative.
+
+    Only the files in RECORDED are copied. Returns the list of runs written."""
+    written = []
+    for case_id, engines in _runs(results_dir).items():
+        for engine, runs in engines.items():
+            for run in runs:
+                target = Path(dest_dir) / case_id / engine / run.name
+                target.mkdir(parents=True, exist_ok=True)
+                pieces = {name: json.loads((run / name).read_text()) for name in RECORDED if (run / name).is_file()}
+                # One root per run: the findings decide it, and the other files use it.
+                found = find_root(list(_file_values(pieces["findings.json"])), case_tops(case_id, cases_dir), root)
+                for name, data in pieces.items():
+                    out = data if name in ("usage.json", "reads.json") else relativise(data, case_id, cases_dir, found)
+                    existing = target / name
+                    if existing.is_file() and json.loads(existing.read_text()) == out:
+                        continue
+                    existing.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
+                if (run / "adjudication.yaml").is_file():
+                    (target / "adjudication.yaml").write_text((run / "adjudication.yaml").read_text())
+                written.append(f"{case_id}/{engine}/{run.name}")
+    return written
+
+
+# ---------------------------------------------------------------------------------------------
+# Reads: which files the steps of a run opened
+
+
+def _tool_inputs(value):
+    """Every `file_path` / `path` string in the input of every tool_use block, whatever the nesting."""
+    if isinstance(value, dict):
+        if value.get("type") == "tool_use" and isinstance(value.get("input"), dict):
+            for key in ("file_path", "path"):
+                if isinstance(value["input"].get(key), str):
+                    yield value["input"][key]
+        for v in value.values():
+            yield from _tool_inputs(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _tool_inputs(v)
+
+
+HARNESS_FILE = re.compile(r"/tool-results/toolu_[^/]*$")
+
+
+def count_reads(transcripts, root):
+    """{inside, outside, harness, outside_paths} over the agent-*.jsonl files under `transcripts`.
+
+    A path is inside when it is absolute and under `root`. A file the harness saved a long tool result to
+    (`.../tool-results/toolu_<id>...`) is `harness`: neither inside nor outside. Anything else is outside, a
+    relative path included: the step agent resolves it in the session's working directory, not in the repository."""
+    base = str(Path(root).resolve())
+    prefixes = {v for r in (str(root).rstrip("/"), base) for v in _variants(r)}
+    inside, harness, outside = 0, 0, {}
+    for file in sorted(Path(transcripts).rglob("agent-*.jsonl")):
+        for line in file.read_text(errors="replace").splitlines():
+            try:
+                record_ = json.loads(line)
+            except ValueError:
+                continue
+            for path in _tool_inputs(record_):
+                if path.startswith("/") and any(path == p or path.startswith(p + "/") for p in prefixes):
+                    inside += 1
+                elif path.startswith("/") and HARNESS_FILE.search(path):
+                    harness += 1
+                else:
+                    outside[path] = outside.get(path, 0) + 1
+    return {"inside": inside, "outside": sum(outside.values()), "harness": harness, "outside_paths": outside}
+
+
+def read_counts(run):
+    """The run's reads.json as {inside, outside}, or None when it has none."""
+    path = Path(run) / "reads.json"
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text())
+    return {"inside": int(data.get("inside", 0)), "outside": int(data.get("outside", 0))}
+
+
+def _split_contaminated(runs):
+    """(clean runs, [(run, outside count)]): a run whose reads.json shows reads outside the repository is contaminated."""
+    clean, dirty = [], []
+    for run in runs:
+        counts = read_counts(run)
+        if counts and counts["outside"] > 0:
+            dirty.append((run, counts["outside"]))
+        else:
+            clean.append(run)
+    return clean, dirty
+
+
+# ---------------------------------------------------------------------------------------------
+# Comparison
+
+
+def _runs(results_dir):
+    """{case: {engine: [run dirs]}} from <results>/<case>/<engine>/<n>/."""
+    out = {}
+    for case_dir in sorted(p for p in Path(results_dir).iterdir() if p.is_dir()):
+        for engine_dir in sorted(p for p in case_dir.iterdir() if p.is_dir()):
+            runs = sorted(p for p in engine_dir.iterdir() if p.is_dir() and (p / "findings.json").is_file())
+            if runs:
+                out.setdefault(case_dir.name, {})[engine_dir.name] = runs
+    return out
+
+
+def _usage(runs, found=None):
+    """What the lead recorded per run (usage.json: tokens, seconds, agents), and which runs have a notes.md."""
+    out = {"runs": len(runs), "counted": 0, "tokens": [], "seconds": [], "agents": [], "found_costed": 0, "notes": 0}
+    for i, run in enumerate(runs):
+        usage = run / "usage.json"
+        if usage.is_file():
+            data = json.loads(usage.read_text())
+            out["tokens"].append(int(data.get("tokens", 0)))
+            out["seconds"].append(int(data.get("seconds", 0)))
+            if "agents" in data:
+                out["agents"].append(int(data["agents"]))
+            out["counted"] += 1
+            out["found_costed"] += found[i] if found else 0
+        if (run / "notes.md").is_file():
+            out["notes"] += 1
+    return out
+
+
+def _engine_stats(case_id, runs, cases_dir):
+    scores = []
+    for run in runs:
+        report = run / "report.md"
+        merged = run / "report.json"
+        scores.append(
+            score(case_id, run / "findings.json", str(report) if report.is_file() else None, cases_dir, str(merged) if merged.is_file() else None)
+        )
+    _, full_doc = load_case(case_id, cases_dir)
+    expected_doc = dict(full_doc, defects=[d for d in full_doc["defects"] if not d.get("optional")])
+    ids = [d["id"] for d in expected_doc["defects"]]
+    has_optional = any(d.get("optional") for d in full_doc["defects"])
+    union = sorted({i for s in scores for i in s["found"]})
+    adjudicated = sorted({i for s in scores for i in [*s["found"], *s["adjudicated"]]})
+    optional_union = sorted({i for s in scores for i in s["optional_found"]})
+    proved = sorted({i for s in scores for i in s["found_with_run_evidence"]})
+    expected = scores[0]["totals"]["expected"]
+    by_defect = {i: [s["severity_of_found"][i] for s in scores if i in s["severity_of_found"]] for i in union}
+    best = {i: min(v, key=_rank) for i, v in by_defect.items()}
+    ranked_ok, under = _ranking(expected_doc, best)
+    merged_scores = [s for s in scores if "merged" in s]
+    merged_by_defect = {}
+    for s in merged_scores:
+        for i, v in s["merged"]["severity_of_found"].items():
+            merged_by_defect.setdefault(i, []).append(v)
+    merged_best = {i: min(v, key=_rank) for i, v in merged_by_defect.items()}
+    _, merged_under = _ranking(expected_doc, merged_best)
+    merged_differs = {i: (best[i], merged_best[i]) for i in merged_best if i in best and best[i] != merged_best[i]}
+    return {
+        "runs": len(scores),
+        "ids": ids,
+        "per_run_recall": [f"{s['totals']['found']}/{expected}" for s in scores],
+        "matrix": {i: [("✓" if i in s["found"] else "a" if i in s["adjudicated"] else "·") for s in scores] for i in ids},
+        "adjudicated": adjudicated,
+        "has_optional": has_optional,
+        "optional_union": optional_union,
+        "optional_per_run": [s["optional_found"] for s in scores],
+        "stable": [i for i in ids if all(i in s["found"] for s in scores)],
+        "union": union,
+        "union_recall": len(union) / expected if expected else 1.0,
+        "proved": proved,
+        "decoys_max": max(len(s["decoys_reported"]) for s in scores),
+        "decoys_per_run": [len(s["decoys_reported"]) for s in scores],
+        "duplicates_max": max(s["duplicates"] for s in scores),
+        "severity_range": {i: (max(v, key=_rank), min(v, key=_rank)) for i, v in by_defect.items()},  # (lowest, highest)
+        "best_severity": best,
+        "ranked_ok": ranked_ok,
+        "under_ranked": under,
+        "merged_runs": len(merged_scores),
+        "merged_reworded": sorted({i for s in merged_scores for i in s["merged"]["reworded"]}),
+        "merged_best_severity": merged_best,
+        "merged_under_ranked": merged_under,
+        "merged_severity_differs": merged_differs,
+        "merged_union": sorted({i for s in merged_scores for i in s["merged"]["found"]}),
+        "lost_in_merge": sorted({i for s in merged_scores for i in s["lost_in_merge"]}),
+        "usage": _usage(runs, [len(sc["found"]) for sc in scores]),
+        "verdicts": [s["verdict"] for s in scores],
+        "expected": expected,
+    }
+
+
+def _modal(values):
+    return Counter(values).most_common(1)[0][0]
+
+
+def _median(values):
+    return statistics.median(values) if values else 0
+
+
+def _cost_line(usage):
+    have = f"{usage['counted']} of {usage['runs']} runs have cost"
+    if not usage["counted"]:
+        parts = [f"not recorded ({have})"]
+    else:
+        per_defect = f"{round(sum(usage['tokens']) / usage['found_costed'])} tokens per defect found" if usage["found_costed"] else "no defect found"
+        parts = [
+            f"median {round(_median(usage['tokens']))} tokens, {round(_median(usage['seconds']))} s"
+            + (f", {round(_median(usage['agents']))} agents" if usage["agents"] else "")
+            + f" per run; {per_defect}; {have}"
+        ]
+    if usage["notes"]:
+        parts.append(f"notes.md in {usage['notes']} run(s)")
+    return "cost: " + "; ".join(parts)
+
+
+def _engine_lines(case_id, label, s):
+    pad = " " * 26
+    lines = [
+        f"{case_id:<20}{label:<6}{s['runs']:>5}  {' '.join(s['per_run_recall']):<18}"
+        f"{len(s['union'])}/{s['expected']:>3}{str(len(s['adjudicated'])) + '/' + str(s['expected']):>12}{len(s['proved']):>8}{s['decoys_max']:>8}{s['duplicates_max']:>6}  {', '.join(s['verdicts'])}",
+        f"{pad}stable ({len(s['stable'])}/{s['expected']}): {', '.join(s['stable']) or 'none'}",
+        f"{pad}ranked ok: {', '.join(s['ranked_ok']) or 'none'}; under-ranked: {', '.join(s['under_ranked']) or 'none'}",
+        f"{pad}severity (lowest..highest over runs): "
+        + (", ".join(f"{i} {lo}..{hi}" if lo != hi else f"{i} {hi}" for i, (lo, hi) in s["severity_range"].items()) or "none"),
+        f"{pad}{_cost_line(s['usage'])}",
+    ]
+    if s["runs"] > 1 or any("·" in row for row in s["matrix"].values()):
+        lines.append(f"{pad}defect x run: " + "  ".join(f"{i} {''.join(row)}" for i, row in s["matrix"].items()) + "  (✓ keyword match, a adjudicated by reading only, · neither)")
+    if any(s["adjudicated"]) and set(s["adjudicated"]) != set(s["union"]):
+        lines.append(f"{pad}adjudicated by reading, beyond the keyword match: {', '.join(sorted(set(s['adjudicated']) - set(s['union'])))}")
+    if s["has_optional"]:
+        lines.append(f"{pad}optional found (not in recall, never missed): {', '.join(s['optional_union']) or 'none'}; per run: " + "; ".join(", ".join(r) or "none" for r in s["optional_per_run"]))
+    return lines
+
+
+COST_RISE_PERCENT = 15
+
+
+def _totals(seen):
+    """Cost totals per engine, over the cases printed."""
+    lines = []
+    for engine in ("old", "new"):
+        usages = [stats[engine]["usage"] for stats in seen.values() if engine in stats]
+        if not usages:
+            continue
+        runs = sum(u["runs"] for u in usages)
+        counted = sum(u["counted"] for u in usages)
+        found = sum(u["found_costed"] for u in usages)
+        tokens, seconds = sum(sum(u["tokens"]) for u in usages), sum(sum(u["seconds"]) for u in usages)
+        per = f"; {round(tokens / found)} tokens per defect found" if counted and found else ""
+        lines.append(f"Totals {engine}: {tokens} tokens, {seconds} s over {counted} of {runs} runs with cost{per}")
+    return lines
+
+
+def _against_lines(seen, against, cases_dir, only, failures):
+    """The cost rule for a candidate new engine against the recorded previous revision of the new engine."""
+    previous = _runs(against)
+    cases = [c for c in seen if "new" in seen[c] and c in previous and "new" in previous[c] and (only is None or c in only)]
+    lines = [f"Against the previous revision of the new engine ({against}), over {len(cases)} case(s) with runs of both:"]
+    if not cases:
+        failures.append("--against: no case has runs of the new engine in both directories")
+        return lines + ["  nothing to compare"]
+    cases = [c for c in cases if _split_contaminated(previous[c]["new"])[0]]
+    old_stats = {c: _engine_stats(c, _split_contaminated(previous[c]["new"])[0], cases_dir) for c in cases}
+    cand = [seen[c]["new"] for c in cases]
+    prev = [old_stats[c] for c in cases]
+    union_c, union_p = sum(len(x["union"]) for x in cand), sum(len(x["union"]) for x in prev)
+    stable_c, stable_p = sum(len(x["stable"]) for x in cand), sum(len(x["stable"]) for x in prev)
+    lines.append(f"  union recall {union_p} -> {union_c} defects; stable defects {stable_p} -> {stable_c}")
+    tokens_c, tokens_p = [t for x in cand for t in x["usage"]["tokens"]], [t for x in prev for t in x["usage"]["tokens"]]
+    seconds_c, seconds_p = [t for x in cand for t in x["usage"]["seconds"]], [t for x in prev for t in x["usage"]["seconds"]]
+    if not tokens_c or not tokens_p:
+        lines.append("  cost not compared: one side has no usage.json")
+        return lines
+    med = lambda v: _median(v)
+    rise = lambda new, old: old > 0 and new * 100 > old * (100 + COST_RISE_PERCENT)
+    pct = lambda new, old: f"{round((new / old - 1) * 100)}%" if old else "n/a"
+    lines.append(f"  median tokens per run {round(med(tokens_p))} -> {round(med(tokens_c))} ({pct(med(tokens_c), med(tokens_p))})")
+    lines.append(f"  median seconds per run {round(med(seconds_p))} -> {round(med(seconds_c))} ({pct(med(seconds_c), med(seconds_p))})")
+    rose = [name for name, new, old in (("tokens", med(tokens_c), med(tokens_p)), ("seconds", med(seconds_c), med(seconds_p))) if rise(new, old)]
+    if rose and not (union_c > union_p or stable_c > stable_p):
+        failures.append(
+            f"--against: median {' and '.join(rose)} rose by more than {COST_RISE_PERCENT}% while union recall ({union_p} -> {union_c}) and stable defects ({stable_p} -> {stable_c}) did not rise"
+        )
+    return lines
+
+
+def compare(results_dir, cases_dir=CASES_DIR, only=None, against=None):
+    """Return (passed, text). See the gate rules printed at the top of the text.
+
+    `only` restricts it to a list of case ids; `against` is the runs of the previous revision of the new engine."""
+    lines = [
+        "Review quality gate: old (af:review) against new (/review)",
+        f"Noise rule: {NOISE_RULE}",
+        "Gate: FAIL when the new engine's union recall is below the old one's on a case, when it reports more decoys,",
+        "  when it finds a defect only two or more levels below its expected severity that the old engine found at expected",
+        "  level or one below, when a defect reaches the merged report only two or more levels below expected, or when a defect found in verify.json is lost in the merged findings (report.json).",
+        "Decoys and dups: the worst run of each engine. Recall, proved and severity: over its runs. Stability and cost are shown, not gated,",
+        "  except with --against: FAIL when the median tokens or the median seconds of the new engine rise by more than "
+        f"{COST_RISE_PERCENT}% over the previous revision's",
+        "  across the cases of both, while its union recall and its count of stable defects do not rise.",
+        "",
+        f"{'case':<20}{'engine':<6}{'runs':>5}  {'per-run recall':<18}{'union':>7}{'adjudicated':>12}{'proved':>8}{'decoys':>8}{'dups':>6}  verdicts",
+    ]
+    failures, compared = [], 0
+    all_runs = _runs(results_dir)
+    if only is not None:
+        all_runs = {c: e for c, e in all_runs.items() if c in only}
+    seen = {}
+    contaminated_runs = 0
+    for case_id, engines in all_runs.items():
+        split = {e: _split_contaminated(engines[e]) for e in engines}
+        stats = {e: _engine_stats(case_id, split[e][0], cases_dir) for e in engines if split[e][0]}
+        for engine in ("old", "new"):
+            dirty = split[engine][1] if engine in split else []
+            for run, outside in dirty:
+                contaminated_runs += 1
+                lines.append(f"{case_id:<20}{engine:<6}{'':>5}  CONTAMINATED {run.name}: {outside} read(s) outside the repository; excluded from recall, union and stability")
+            if engine in split and not split[engine][0]:
+                failures.append(f"{case_id}: every {engine} run is CONTAMINATED (reads outside the repository), so there is nothing to score: re-run")
+                continue
+            if engine not in stats:
+                lines.append(f"{case_id:<20}{engine:<6}{'no runs':>5}")
+                continue
+            lines.extend(_engine_lines(case_id, engine, stats[engine]))
+            s = stats[engine]
+            if engine == "new" and s["merged_runs"]:
+                pad = " " * 26
+                lines.append(
+                    f"{case_id:<20}{'new (merged)':<12}{s['merged_runs']:>2}  union {len(s['merged_union'])}/{s['expected']}; "
+                    f"lost_in_merge: {', '.join(s['lost_in_merge']) or 'none'}"
+                )
+                lines.append(f"{pad}reworded (kept by source, keywords gone): {', '.join(s['merged_reworded']) or 'none'}")
+                differs = ", ".join(f"{i} verify {a}, merged {b}" for i, (a, b) in s["merged_severity_differs"].items())
+                lines.append(f"{pad}merged severity differs from verify: {differs or 'none'}; merged under-ranked: {', '.join(s['merged_under_ranked']) or 'none'}")
+        seen[case_id] = stats
+        if "new" in stats and stats["new"]["lost_in_merge"]:
+            failures.append(f"{case_id}: lost_in_merge {', '.join(stats['new']['lost_in_merge'])}: found in verify.json, no merged finding lists its source entries")
+        if "old" in stats and "new" in stats:
+            compared += 1
+            old, new = stats["old"], stats["new"]
+            lost = sorted(set(old["union"]) - set(new["union"]))
+            agree = "agree" if _modal(old["verdicts"]) == _modal(new["verdicts"]) else "DIFFER"
+            lines.append(f"{'':<20}verdict {agree}; proved old {len(old['proved'])} new {len(new['proved'])}")
+            if len(new["union"]) < len(old["union"]):
+                note = " (one defect only: within noise if old found it in a single run; re-run)" if len(lost) == 1 else ""
+                failures.append(f"{case_id}: new recall {len(new['union'])}/{new['expected']} below old {len(old['union'])}/{old['expected']}, lost {', '.join(lost)}{note}")
+            if new["decoys_max"] > old["decoys_max"]:
+                failures.append(f"{case_id}: new reports {new['decoys_max']} decoy(s), old {old['decoys_max']}")
+            for defect_id in new["merged_under_ranked"]:
+                if defect_id in old["ranked_ok"]:
+                    failures.append(
+                        f"{case_id}: {defect_id} reaches the merged report only as {new['merged_best_severity'][defect_id]}, but old found it as {old['best_severity'][defect_id]}"
+                    )
+            for defect_id in new["under_ranked"]:
+                if defect_id in old["ranked_ok"]:
+                    failures.append(
+                        f"{case_id}: {defect_id} found only as {new['best_severity'][defect_id]} by new, but {old['best_severity'][defect_id]} by old"
+                    )
+    lines.append("")
+    unchecked = sum(1 for engines in all_runs.values() for runs in engines.values() for run in runs if read_counts(run) is None)
+    lines.append(
+        f"Reads: {contaminated_runs} run(s) CONTAMINATED and excluded; {unchecked} run(s) have no reads.json (run `review-eval reads` after every gate run)"
+    )
+    lines.extend(_totals(seen))
+    if against is not None:
+        lines.append("")
+        lines.extend(_against_lines(seen, against, cases_dir, only, failures))
+    if compared == 0 and against is None:
+        failures.append("no case has runs of both engines")
+    for failure in failures:
+        lines.append(f"  - {failure}")
+    passed = not failures
+    lines.append(f"RESULT: {'PASS' if passed else 'FAIL'} ({compared} case(s) compared)")
+    return passed, "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="review-eval", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("materialise", help="build a case repository and print its base and head")
+    p.add_argument("case")
+    p.add_argument("dir")
+    p.add_argument("--no-checkout", action="store_true", help="for this-repo cases, only print the refs")
+    p = sub.add_parser("score", help="score one findings file against a case")
+    p.add_argument("case")
+    p.add_argument("findings")
+    p.add_argument("--report")
+    p.add_argument("--merged", help="the engine's merged findings (report.json), scored the same way")
+    p = sub.add_parser("record", help="copy the runs of a results directory, paths made repository-relative")
+    p.add_argument("results")
+    p.add_argument("dest")
+    p.add_argument("--root", help="the directory the repository was reviewed in (default: found from the paths)")
+    p = sub.add_parser("reads", help="count the files a run's steps opened inside and outside the repository under review")
+    p.add_argument("transcripts")
+    p.add_argument("--root", required=True, help="the eval copy the run reviewed")
+    p.add_argument("--out", help="write {inside, outside} here (reads.json beside the run's findings.json)")
+    p = sub.add_parser("compare", help="compare old and new over a results directory")
+    p.add_argument("results")
+    p.add_argument("--set", dest="case_set", help="only the cases of this set (tests/eval/review/sets.yaml)")
+    p.add_argument("--against", help="the runs of the previous revision of the new engine, for the cost rule")
+    for q in sub.choices.values():
+        q.add_argument("--cases-dir", default=str(CASES_DIR))
+    args = parser.parse_args(argv)
+
+    if args.command == "materialise":
+        print(json.dumps(materialise(args.case, args.dir, args.cases_dir, not args.no_checkout), indent=2))
+        return 0
+    if args.command == "score":
+        result = score(args.case, args.findings, args.report, args.cases_dir, args.merged)
+        print(json.dumps(result, indent=2))
+        # A finding on a missed defect's file that matched none of its keywords: shown on stderr, so a
+        # wording gap is visible without reading the JSON (stdout stays the JSON).
+        for defect_id, items in result["near_misses"].items():
+            for item in items:
+                print(f"near miss {defect_id}: {item['title']!r} (line {item['line']}, {item['severity']}): on the defect's file, no keyword matched", file=sys.stderr)
+        return 0
+    if args.command == "record":
+        for name in record(args.results, args.dest, args.cases_dir, args.root):
+            print(name)
+        return 0
+    if args.command == "reads":
+        counts = count_reads(args.transcripts, args.root)
+        print(f"inside {counts['inside']}, outside {counts['outside']}, harness {counts['harness']}")
+        for path, n in sorted(counts["outside_paths"].items()):
+            print(f"  outside: {path}" + (f" (x{n})" if n > 1 else ""))
+        if args.out:
+            Path(args.out).write_text(json.dumps({"inside": counts["inside"], "outside": counts["outside"], "harness": counts["harness"]}) + "\n")
+        return 1 if counts["outside"] else 0
+    only = cases_in_set(args.case_set, cases_dir=args.cases_dir) if args.case_set else None
+    passed, text = compare(args.results, args.cases_dir, only, args.against)
+    print(text)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

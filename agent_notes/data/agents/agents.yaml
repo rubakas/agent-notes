@@ -375,3 +375,16 @@ agents:
       exclude: true
     codex:
       exclude: true
+
+  review-step:
+    description: "One read-only step of a review workflow. Started by the review skill's workflow, not by hand; follows the step instructions in its prompt."
+    role: scout
+    mode: subagent
+    color: yellow
+    claude:
+      tools: "Read, Grep, Glob"
+      omitClaudeMd: true
+    opencode:
+      exclude: true
+    codex:
+      exclude: true

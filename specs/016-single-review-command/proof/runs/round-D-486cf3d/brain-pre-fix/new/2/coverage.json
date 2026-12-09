@@ -1,0 +1,16 @@
+{
+ "ran": [
+  "falsifiability",
+  "correctness",
+  "security",
+  "radius",
+  "delivery",
+  "standards",
+  "spec"
+ ],
+ "failed": [],
+ "skipped": [],
+ "notes": [
+  "35 reported finding(s) merged into 29 entries, verified in 2 call(s)"
+ ]
+}

@@ -1,0 +1,59 @@
+# Known defects of develop..ff625c1, each fixed later by the commit named in confirmed_by.
+# A finding matches a defect when its file is one of `paths` and its claim or title holds one of
+# `keywords` (case-insensitive substring).
+defects:
+  - id: B1
+    severity: critical
+    paths: [agent_notes/brain/fs.py, agent_notes/commands/brain.py]
+    # Specific phrases only: bare "outside", "slug" and "escape" matched a note-listing finding. commands/brain.py is where --project enters.
+    keywords: ["path traversal", "traversal", "../", "outside the brain", "absolute path", "free string", "unvalidated", "no validation", "accepts any string", "passes straight through"]
+    summary: The project name is joined into the write path unchecked; --project ../../x writes outside the brain.
+    confirmed_by: d24cca1
+  - id: B2
+    severity: major
+    paths: [agent_notes/memory/memory_backend.py]
+    # Phrases from the findings that state it: one global index never checked against its root; reindex only when the file is missing.
+    keywords: ["stale index", "global index", "only when the index", "which root", "index file is absent", "moved brain folder"]
+    # The same defect, reported where the index is read and where the hooks open it.
+    also_paths: [agent_notes/brain/index.py, agent_notes/brain/hooks.py]
+    also_keywords: ["stale index survives", "not keyed by brain root", "previous brain"]
+    summary: The index is rebuilt only when missing, so changing the folder keeps the old folder's notes.
+    confirmed_by: f183f42
+  - id: B3
+    severity: major
+    paths: [agent_notes/brain/fs.py, agent_notes/commands/brain.py]
+    # Bare "status" and "count" matched a standards finding about duplicated status code.
+    keywords: ["*.md", "stray", "without frontmatter", "index drift", "skipped files", "cannot fix", "drift advice"]
+    summary: Status counts every *.md while reindex skips files without frontmatter, so a stray file fails status forever.
+    confirmed_by: f183f42
+  - id: B4
+    severity: major
+    paths: [agent_notes/brain/digest.py]
+    # Bare "truncat" and "character cap" matched findings about redaction order, the title fallback and a cap-before-redact overflow. The found form: the Notes section is the first thing cut by the 6,000-character cap.
+    keywords: ["first thing cut", "single cap", "front-to-back", "later section", "drops later", "dropped at", "last section", "section dropped", "cut first", "truncation notice", "notice is dropped", "cap cuts"]
+    summary: One front-to-back cap drops the later digest sections.
+    confirmed_by: d554b82
+  - id: B5
+    severity: minor
+    paths: [agent_notes/brain/redact.py, agent_notes/brain/digest.py]
+    # Bare "redact" and "secret" are not keywords: digest.py is a path only for the finding that names the missed Bearer and URL-credential patterns.
+    keywords: ["bearer", "url cred", "userinfo", "env-assignment", "inline-assignment", "patterns miss", "not reliably redacted", "redaction is incomplete", "redaction incomplete", "quote sits"]
+    summary: Redaction misses export lines, Bearer tokens, URL userinfo and quoted keys.
+    confirmed_by: b5f538c
+  - id: B6
+    severity: minor
+    paths: [agent_notes/brain/index.py]
+    # Bare "scope" matched a umask finding and a spec nit.
+    keywords: ["scope filter", "_scope_filter", "scope gate", "quarantine", "source: external", "provenance"]
+    summary: The scope filter looks at the folder only, so external notes outside Review/ are recalled.
+    confirmed_by: "a later fix commit (not identified)"
+  - id: B7
+    severity: minor
+    paths: [agent_notes/brain/index.py]
+    # A rebuild swapping the index file under a concurrent writer.
+    keywords: ["concurrent", "os.replace", "no lock"]
+    summary: Concurrent rebuilds can drop rows because there is no lock.
+    confirmed_by: f183f42
+
+# Nothing in this range is a known-good decoy; the list is empty on purpose.
+must_not_report: []

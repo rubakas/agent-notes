@@ -1,0 +1,589 @@
+#!/usr/bin/env node
+// Review state for the review skill's PR mode: which PRs to review this tick, and the locks.
+// Node built-ins only. gh and git run through spawnSync with argv arrays, never a shell,
+// and only for reads: `gh pr list|view`, `git fetch|merge-base|cat-file`.
+//
+//   node state.mjs scan --config <file> [--repo-root <dir>]
+//   node state.mjs select <n> --config <file> [--repo-root <dir>]
+//   node state.mjs begin <n> <head>
+//   node state.mjs done <n> <head> <report> <verdict>
+//   node state.mjs fail <n> <why>
+//   node state.mjs suite-pending <n>
+//   node state.mjs index
+//
+// State: <repo-root>/tmp/pr-review/state.json, written atomically (temp file, then rename).
+// Exit codes: 0 ok, 1 bad input, 2 environment (config, gh, git, corrupt state), 3 lock conflict.
+
+import { spawnSync } from "node:child_process";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const NUM_RE = /^[1-9][0-9]{0,8}$/;
+const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
+const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
+const PR_LIST_LIMIT = 100;
+const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,isCrossRepository,title,author,updatedAt";
+
+class Fail extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+const die = (code, message) => {
+  throw new Fail(code, message);
+};
+
+const now = () => new Date().toISOString();
+const short = (sha) => (sha ? sha.slice(0, 8) : "");
+const shq = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
+
+function run(cmd, args, cwd, timeout = 120_000) {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) die(2, `${cmd} could not run: ${r.error.message}`);
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+const git = (root, args) => run("git", ["-C", root, ...args], root);
+
+function ghJson(root, args) {
+  const r = run("gh", args, root, 60_000);
+  if (r.status !== 0) die(2, `gh ${args.slice(0, 2).join(" ")} failed: ${r.stderr.trim()}`);
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return die(2, `gh ${args.slice(0, 2).join(" ")} returned invalid JSON`);
+  }
+}
+
+function checkNumber(value) {
+  if (!NUM_RE.test(String(value))) die(1, `invalid PR number: ${JSON.stringify(value)}`);
+  return String(value);
+}
+function checkSha(value) {
+  if (!SHA_RE.test(String(value))) die(1, `invalid commit SHA: ${JSON.stringify(value)}`);
+  return String(value);
+}
+function checkText(value, what) {
+  // eslint-disable-next-line no-control-regex
+  if (typeof value !== "string" || value.trim() === "" || /[\u0000-\u001f]/.test(value)) {
+    die(1, `${what} must be a non-empty single line`);
+  }
+  return value.trim().slice(0, 500);
+}
+
+// ---- state file ----
+
+const stateDir = (root) => path.join(root, "tmp", "pr-review");
+const statePath = (root) => path.join(stateDir(root), "state.json");
+
+function writeAtomic(file, text) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, file);
+}
+
+function readState(root) {
+  const file = statePath(root);
+  if (!existsSync(file)) return { version: 1, prs: {} };
+  let state;
+  try {
+    state = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return die(2, `${file} is not valid JSON; not overwriting it`);
+  }
+  if (state === null || typeof state !== "object" || typeof state.prs !== "object" || state.prs === null) {
+    die(2, `${file} has an unexpected shape; not overwriting it`);
+  }
+  return state;
+}
+
+// Read-modify-write under an exclusive lock file, so parallel `done` calls do not lose updates.
+function mutate(root, fn) {
+  const dir = stateDir(root);
+  mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, "state.lock");
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 30_000) {
+          unlinkSync(lock);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() > deadline) die(2, `state lock ${lock} stayed busy`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try {
+    const state = readState(root);
+    const result = fn(state);
+    writeAtomic(statePath(root), `${JSON.stringify(state, null, 2)}\n`);
+    return result;
+  } finally {
+    try {
+      unlinkSync(lock);
+    } catch {
+      // already gone
+    }
+  }
+}
+
+// ---- gh data ----
+
+function normPr(raw) {
+  if (raw === null || typeof raw !== "object") return null;
+  const number = String(raw.number);
+  if (!NUM_RE.test(number)) return null;
+  if (!SHA_RE.test(String(raw.headRefOid))) return null;
+  const base = String(raw.baseRefName);
+  const headRef = String(raw.headRefName);
+  if (!REF_RE.test(base) || base.startsWith("-") || base.includes("..")) return null;
+  return {
+    number,
+    head: raw.headRefOid,
+    base,
+    headRef: REF_RE.test(headRef) ? headRef : "",
+    isDraft: raw.isDraft === true,
+    // Anything but an explicit false is a fork: an unknown origin is never trusted.
+    fork: raw.isCrossRepository !== false,
+    title: typeof raw.title === "string" ? raw.title : "",
+    author: typeof raw.author?.login === "string" ? raw.author.login : "",
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+    state: typeof raw.state === "string" ? raw.state : "OPEN",
+  };
+}
+
+function loadConfig(root, opts) {
+  const file = opts.config;
+  if (!file) {
+    die(2, "no config for this repository: pass --config <file>, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json");
+  }
+  if (!existsSync(file)) die(2, `no config for this repository: ${file}`);
+  let cfg;
+  try {
+    cfg = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return die(2, `${file} is not valid JSON`);
+  }
+  if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg)) die(2, `${file} must hold a JSON object`);
+  const isStrings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  const shapes = {
+    setup: [isStrings, "an array of strings"],
+    suite: [(value) => typeof value === "string", "a string"],
+    lint: [isStrings, "an array of strings"],
+    suiteGuard: [(value) => typeof value === "string", "a string"],
+    runChecksOnForks: [(value) => typeof value === "boolean", "a boolean"],
+    includeDrafts: [(value) => typeof value === "boolean", "a boolean"],
+  };
+  for (const [key, [valid, expected]] of Object.entries(shapes)) {
+    if (key in cfg && !valid(cfg[key])) die(2, `${file}: "${key}" must be ${expected}`);
+  }
+  const max = Number.isInteger(cfg.maxPerTick) && cfg.maxPerTick >= 1 ? cfg.maxPerTick : 3;
+  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, file };
+}
+
+// The argv for run-checks.sh up to the phase. The fork flag is decided here, never by the caller.
+function runChecksArgv(root, pr, cfg) {
+  return [
+    path.join(SCRIPT_DIR, "run-checks.sh"),
+    pr.fork ? "--fork" : "--same-repo",
+    worktreeDir(root, pr.number),
+    path.join(root, "tmp", `${pr.number}-review`, short(pr.head), "checks"),
+    cfg.file,
+  ];
+}
+
+// ---- classification ----
+
+const lockAge = (entry) => Date.now() - Date.parse(entry.lock.startedAt);
+
+// Fetches the PR head and decides the review range. Returns {error} when it cannot.
+function plan(root, pr, entry) {
+  const fetchHead = git(root, ["fetch", "--quiet", "origin", `pull/${pr.number}/head`]);
+  if (fetchHead.status !== 0) return { error: `fetch of pull/${pr.number}/head failed: ${fetchHead.stderr.trim()}` };
+  const fetchBase = git(root, ["fetch", "--quiet", "origin", `+refs/heads/${pr.base}:refs/remotes/origin/${pr.base}`]);
+  if (fetchBase.status !== 0) return { error: `fetch of ${pr.base} failed: ${fetchBase.stderr.trim()}` };
+  if (git(root, ["cat-file", "-e", `${pr.head}^{commit}`]).status !== 0) {
+    return { error: `head ${short(pr.head)} is not in the repository after fetch (the PR moved; rerun)` };
+  }
+
+  const previous = entry?.lastReviewedHead ?? null;
+  let mode = "full";
+  let kind = "new";
+  let reviewBase = null;
+  let note;
+  if (previous && previous !== pr.head) {
+    const ancestor = git(root, ["merge-base", "--is-ancestor", previous, pr.head]);
+    if (ancestor.status === 0) {
+      mode = "delta";
+      kind = "updated";
+      reviewBase = previous;
+    } else {
+      mode = "rewritten";
+      kind = "rewritten";
+      if (ancestor.status !== 1) note = `previous head ${short(previous)} is not in the repository; treated as rewritten`;
+    }
+  } else if (previous === pr.head) {
+    kind = "re-review";
+    note = "same head as the last review";
+  }
+
+  const mb = git(root, ["merge-base", `origin/${pr.base}`, pr.head]);
+  const mergeBase = mb.status === 0 ? mb.stdout.trim() : null;
+  if (!reviewBase) {
+    if (!mergeBase) return { error: `no merge-base between origin/${pr.base} and ${short(pr.head)}` };
+    reviewBase = mergeBase;
+  }
+  return {
+    number: pr.number,
+    head: pr.head,
+    base: pr.base,
+    headRef: pr.headRef,
+    title: pr.title,
+    author: pr.author,
+    fork: pr.fork,
+    mode,
+    kind,
+    reviewBase,
+    mergeBase,
+    previousHead: previous,
+    previousReport: entry?.report ?? null,
+    previousVerdict: entry?.verdict ?? null,
+    ...(note ? { note } : {}),
+  };
+}
+
+const emptyResult = () => ({
+  review: [],
+  waiting: [],
+  suitePending: [],
+  commentsOnly: [],
+  closed: [],
+  locked: [],
+  staleLocks: [],
+  skipped: [],
+});
+
+function lockedInfo(pr, entry) {
+  const info = { number: pr.number, head: entry.lock.head, since: entry.lock.startedAt };
+  return { info, stale: lockAge(entry) > STALE_LOCK_MS };
+}
+
+// Applies what a scan/select observed. Runs under the state lock, on a fresh read.
+function observe(root, pr, patch) {
+  mutate(root, (state) => {
+    const entry = (state.prs[pr.number] ??= { status: "new" });
+    entry.title = pr.title;
+    entry.base = pr.base;
+    entry.headRef = pr.headRef;
+    Object.assign(entry, patch(entry));
+  });
+}
+
+function worktreeDir(root, number) {
+  return path.join(root, ".worktrees", number);
+}
+
+function cmdScan(root, opts) {
+  const cfg = loadConfig(root, opts);
+  const raw = ghJson(root, ["pr", "list", "--state", "open", "--limit", String(PR_LIST_LIMIT), "--json", PR_FIELDS]);
+  if (!Array.isArray(raw)) die(2, "gh pr list did not return an array");
+  const state = readState(root);
+  const out = emptyResult();
+  const open = new Set();
+  const candidates = [];
+  const recordComments = [];
+
+  const prs = raw
+    .map((item) => ({ item, pr: normPr(item) }))
+    .sort((a, b) => Number(a.pr?.number ?? a.item?.number ?? 0) - Number(b.pr?.number ?? b.item?.number ?? 0));
+  for (const { item, pr } of prs) {
+    if (!pr) {
+      out.skipped.push({ number: item?.number ?? null, reason: "invalid data from gh" });
+      continue;
+    }
+    open.add(pr.number);
+    if (pr.isDraft && !cfg.includeDrafts) {
+      out.skipped.push({ number: pr.number, reason: "draft" });
+      continue;
+    }
+    const entry = state.prs[pr.number];
+    if (entry?.lock) {
+      const { info, stale } = lockedInfo(pr, entry);
+      if (stale) out.staleLocks.push({ ...info, ageMinutes: Math.round(lockAge(entry) / 60_000) });
+      else out.locked.push(info);
+      continue;
+    }
+    if (!entry?.lastReviewedHead || entry.lastReviewedHead !== pr.head) {
+      candidates.push({ pr, entry });
+      continue;
+    }
+    if (entry.suitePending) {
+      out.suitePending.push({
+        number: pr.number,
+        head: pr.head,
+        report: entry.report ?? null,
+        fork: pr.fork,
+        runChecks: runChecksArgv(root, pr, cfg),
+      });
+    } else if (entry.seenUpdatedAt && Date.parse(pr.updatedAt) > Date.parse(entry.seenUpdatedAt)) {
+      out.commentsOnly.push({ number: pr.number, head: pr.head, updatedAt: pr.updatedAt });
+      recordComments.push(pr);
+    }
+  }
+
+  const taken = candidates.slice(0, cfg.maxPerTick);
+  for (const { pr } of candidates.slice(cfg.maxPerTick)) {
+    out.waiting.push({ number: pr.number, head: pr.head, reason: `waiting: maxPerTick is ${cfg.maxPerTick}` });
+  }
+  for (const { pr, entry } of taken) {
+    const planned = plan(root, pr, entry);
+    if (planned.error) {
+      out.skipped.push({ number: pr.number, reason: planned.error });
+      continue;
+    }
+    out.review.push({ ...planned, runChecks: runChecksArgv(root, pr, cfg) });
+    observe(root, pr, () => ({ observed: { head: pr.head, updatedAt: pr.updatedAt } }));
+  }
+  for (const pr of recordComments) {
+    observe(root, pr, () => ({ seenUpdatedAt: pr.updatedAt, commentsOnlyAt: pr.updatedAt }));
+  }
+
+  // gh pr list is capped, so a PR beyond the cap would look closed.
+  out.truncated = raw.length >= PR_LIST_LIMIT;
+  if (!out.truncated) {
+    const numbers = new Set(Object.keys(state.prs));
+    const wt = path.join(root, ".worktrees");
+    if (existsSync(wt)) {
+      for (const name of readdirSync(wt)) {
+        if (NUM_RE.test(name) && statSync(path.join(wt, name)).isDirectory()) numbers.add(name);
+      }
+    }
+    for (const number of [...numbers].sort((a, b) => Number(a) - Number(b))) {
+      if (open.has(number)) continue;
+      const entry = state.prs[number];
+      if (entry && !entry.lock && entry.status !== "closed") {
+        mutate(root, (fresh) => {
+          if (fresh.prs[number] && !fresh.prs[number].lock) fresh.prs[number].status = "closed";
+        });
+      }
+      const dir = worktreeDir(root, number);
+      if (existsSync(dir)) {
+        out.closed.push({ number, worktree: dir, cleanup: `git -C ${shq(root)} worktree remove ${shq(dir)}` });
+      }
+    }
+  }
+  return out;
+}
+
+function cmdSelect(root, number, opts) {
+  const cfg = loadConfig(root, opts);
+  const n = checkNumber(number);
+  const raw = ghJson(root, ["pr", "view", n, "--json", `${PR_FIELDS},state`]);
+  const pr = normPr(raw);
+  if (!pr || pr.number !== n) die(2, `gh pr view ${n} returned unusable data`);
+  const out = emptyResult();
+  const entry = readState(root).prs[n];
+  if (entry?.lock) {
+    const { info, stale } = lockedInfo(pr, entry);
+    if (stale) out.staleLocks.push({ ...info, ageMinutes: Math.round(lockAge(entry) / 60_000) });
+    else out.locked.push(info);
+    return out;
+  }
+  const planned = plan(root, pr, entry);
+  if (planned.error) {
+    out.skipped.push({ number: n, reason: planned.error });
+    return out;
+  }
+  out.review.push({ ...planned, prState: pr.state, isDraft: pr.isDraft, runChecks: runChecksArgv(root, pr, cfg) });
+  observe(root, pr, () => ({ observed: { head: pr.head, updatedAt: pr.updatedAt } }));
+  return out;
+}
+
+// ---- lock and result commands ----
+
+function cmdBegin(root, number, head) {
+  const n = checkNumber(number);
+  const sha = checkSha(head);
+  return mutate(root, (state) => {
+    const entry = (state.prs[n] ??= { status: "new" });
+    if (entry.lock) {
+      const stale = lockAge(entry) > STALE_LOCK_MS;
+      die(
+        3,
+        `PR ${n} is locked since ${entry.lock.startedAt} (head ${short(entry.lock.head)})${
+          stale ? ", stale: check nothing is running, then run `fail` to release it" : ""
+        }`,
+      );
+    }
+    entry.lock = { head: sha, startedAt: now() };
+    entry.status = "in-progress";
+    entry.suitePending = false;
+    delete entry.error;
+    return { ok: true, number: n, head: sha, lockedAt: entry.lock.startedAt };
+  });
+}
+
+function cmdDone(root, number, head, report, verdict) {
+  const n = checkNumber(number);
+  const sha = checkSha(head);
+  const reportPath = checkText(report, "report");
+  const line = checkText(verdict, "verdict");
+  return mutate(root, (state) => {
+    const entry = state.prs[n];
+    if (!entry?.lock) die(3, `PR ${n} has no lock; call begin first`);
+    if (entry.lock.head !== sha) die(3, `PR ${n} is locked for head ${short(entry.lock.head)}, not ${short(sha)}`);
+    entry.lastReviewedHead = sha;
+    entry.reviewedAt = now();
+    entry.report = reportPath;
+    entry.verdict = line;
+    entry.seenUpdatedAt = entry.observed?.updatedAt ?? entry.seenUpdatedAt ?? null;
+    delete entry.commentsOnlyAt;
+    delete entry.lock;
+    delete entry.error;
+    entry.status = entry.suitePending ? "suite-pending" : "reviewed";
+    return { ok: true, number: n, head: sha, status: entry.status };
+  });
+}
+
+function cmdFail(root, number, why) {
+  const n = checkNumber(number);
+  const reason = checkText(why, "why");
+  return mutate(root, (state) => {
+    const entry = (state.prs[n] ??= { status: "new" });
+    delete entry.lock;
+    entry.status = "failed";
+    entry.error = reason;
+    entry.failedAt = now();
+    return { ok: true, number: n, status: "failed" };
+  });
+}
+
+function cmdSuitePending(root, number) {
+  const n = checkNumber(number);
+  return mutate(root, (state) => {
+    const entry = state.prs[n];
+    if (!entry) die(1, `PR ${n} is not in the state file`);
+    entry.suitePending = true;
+    return { ok: true, number: n, suitePending: true };
+  });
+}
+
+// ---- INDEX.md ----
+
+const cell = (text) => String(text ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
+
+function pendingItems(entry) {
+  const items = [];
+  if (entry.status === "in-progress") items.push(`review in progress since ${entry.lock?.startedAt ?? "?"}`);
+  if (entry.status === "failed") items.push(`failed: ${entry.error ?? "unknown"}`);
+  if (entry.suitePending) items.push("suite pending");
+  if (entry.commentsOnlyAt) items.push(`new comments since review (${entry.commentsOnlyAt})`);
+  if (!entry.lastReviewedHead && entry.status !== "failed" && entry.status !== "in-progress") items.push("not reviewed");
+  return items.join("; ");
+}
+
+function cmdIndex(root) {
+  const state = readState(root);
+  const lines = [
+    "# PR review index",
+    "",
+    `Updated ${now()}`,
+    "",
+    "| PR | Title | Last reviewed head | Verdict | Report | Pending | Cleanup |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  const numbers = Object.keys(state.prs).sort((a, b) => Number(a) - Number(b));
+  for (const n of numbers) {
+    const entry = state.prs[n];
+    let cleanup = "";
+    if (entry.status === "closed" && existsSync(worktreeDir(root, n))) {
+      cleanup = `\`git -C ${shq(root)} worktree remove ${shq(worktreeDir(root, n))}\``;
+    }
+    const pending = entry.status === "closed" ? [pendingItems(entry), "closed"].filter(Boolean).join("; ") : pendingItems(entry);
+    lines.push(
+      `| #${n} | ${cell(entry.title)} | ${short(entry.lastReviewedHead)} | ${cell(entry.verdict)} | ${cell(entry.report)} | ${cell(pending)} | ${cell(cleanup)} |`,
+    );
+  }
+  mkdirSync(stateDir(root), { recursive: true });
+  const file = path.join(stateDir(root), "INDEX.md");
+  writeAtomic(file, `${lines.join("\n")}\n`);
+  return { ok: true, index: file, rows: numbers.length };
+}
+
+// ---- main ----
+
+function parseArgs(argv) {
+  const positional = [];
+  const opts = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--repo-root" || argv[i] === "--config") {
+      if (i + 1 >= argv.length) die(1, `${argv[i]} needs a value`);
+      opts[argv[i] === "--config" ? "config" : "repoRoot"] = argv[i + 1];
+      i += 1;
+    } else {
+      positional.push(argv[i]);
+    }
+  }
+  return { positional, opts };
+}
+
+function main(argv) {
+  const { positional, opts } = parseArgs(argv);
+  const [command, ...args] = positional;
+  const arity = { scan: 0, select: 1, begin: 2, done: 4, fail: 2, "suite-pending": 1, index: 0 };
+  if (!(command in arity)) die(1, `usage: state.mjs scan|select|begin|done|fail|suite-pending|index (got ${command ?? "nothing"})`);
+  if (args.length !== arity[command]) die(1, `${command} takes ${arity[command]} argument(s), got ${args.length}`);
+  const rootArg = opts.repoRoot ?? process.cwd();
+  if (!existsSync(rootArg) || !statSync(rootArg).isDirectory()) die(1, `repo root is not a directory: ${rootArg}`);
+  const root = realpathSync(rootArg);
+
+  switch (command) {
+    case "scan":
+      return cmdScan(root, opts);
+    case "select":
+      return cmdSelect(root, args[0], opts);
+    case "begin":
+      return cmdBegin(root, args[0], args[1]);
+    case "done":
+      return cmdDone(root, args[0], args[1], args[2], args[3]);
+    case "fail":
+      return cmdFail(root, args[0], args[1]);
+    case "suite-pending":
+      return cmdSuitePending(root, args[0]);
+    default:
+      return cmdIndex(root);
+  }
+}
+
+try {
+  process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)), null, 2)}\n`);
+} catch (error) {
+  if (error instanceof Fail) {
+    process.stderr.write(`error: ${error.message}\n`);
+    process.exit(error.code);
+  }
+  throw error;
+}

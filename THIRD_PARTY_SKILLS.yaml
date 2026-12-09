@@ -242,6 +242,17 @@ skills:
       - "standards-file search and foreground sub-agent wording hand-applied from upstream 3da8c01 (spec 011)"
       - "SKILL.md: the diff is written to a mktemp -d file and its path passed to both sub-agents; the tracker doc is read only when a spec is fetched; argument-hint takes an optional spec path; tool names for both backends; smell list moved to the new SMELLS.md and pasted into the Standards brief; emphasis lowercased; committed-work-only note (spec 011 Req 7: CR-1 to CR-7)"
 
+  - name: review
+    upstream_path: skills/engineering/code-review
+    upstream_applied:
+      - "3da8c01 (search for every standards file, CODING_STANDARDS.md and CONTRIBUTING.md mandatory; sub-agents in the foreground; the tracker-doc wording hunks not applied)"
+    local_modifications:
+      - "replaces the code-review skill and the /review command; SMELLS.md carried over unedited and the Standards and Spec procedure moved into references/standards-spec.md"
+      - "the review engine (brief, correctness, security, blast radius, test falsifiability, delivery, verify, synthesis, the capture and check scripts, the PR state scripts and their tests) comes from the owner's agent-flows port (commit d746331, plugin 0.2.3), not from the upstream skill; the engine text moved here, renamed review, with the output path engine/review.js"
+      - "Standards and Spec are two further workflow steps run by the reviewer and analyst agents and verified like the other dimensions"
+      - "per-repository PR config read from ~/.config/agent-notes/review/repos/; fork PRs skip the repository's suite and lint commands unless the config sets runChecksOnForks"
+      - "group: and argument-hint: frontmatter fields added; disable-model-invocation: true"
+
   - name: setup-agent-tracker
     upstream_path: skills/engineering/setup-matt-pocock-skills
     upstream_applied:

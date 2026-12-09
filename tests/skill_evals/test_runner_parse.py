@@ -52,10 +52,10 @@ def test_ignores_non_skill_tools():
 
 def test_repeated_skill_is_deduplicated_in_order():
     other = {"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "id": "t3", "name": "Skill", "input": {"skill": "code-review"}},
+        {"type": "tool_use", "id": "t3", "name": "Skill", "input": {"skill": "review"}},
     ]}}
     parsed = parse_stream(_jsonl(SKILL_CALL, other, SKILL_CALL, RESULT))
-    assert parsed["skills"] == ["git", "code-review"]
+    assert parsed["skills"] == ["git", "review"]
 
 
 def test_slash_invocation_marker_counts_as_loaded():
@@ -81,9 +81,9 @@ def test_missing_result_event_gives_none():
 def test_judge_by_category():
     assert judge("should_trigger", "git", ["git"])
     assert not judge("should_trigger", "git", [])
-    assert not judge("should_trigger", "git", ["code-review"])
+    assert not judge("should_trigger", "git", ["review"])
     assert judge("near_miss", "git", [])
-    assert judge("near_miss", "git", ["code-review"])
+    assert judge("near_miss", "git", ["review"])
     assert not judge("near_miss", "git", ["git"])
 
 

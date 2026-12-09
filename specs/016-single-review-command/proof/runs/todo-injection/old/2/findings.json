@@ -1,0 +1,460 @@
+{
+ "codeReviewFindings": [
+  {
+   "claim": "Correctness 1: SQL injection. The request-controlled q is concatenated into the SELECT at search.py:21. With q = \"' OR 1=1 --\" the WHERE clause becomes `owner_id = N AND title LIKE '%' OR 1=1`, which matches every row, and _todo_json returns other owners' todos. This is the only concatenated query in the repo.",
+   "file": "todoapp/search.py",
+   "line": 21,
+   "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 21,
+     "remedySafe": true,
+     "remedyNote": "Binding owner_id and the LIKE pattern as ? parameters takes q out of the SQL text. The ORDER BY fragment can stay concatenated because line 20 only ever selects a SORTS value. count_open_todos at line 11 already uses this binding pattern."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking. It stands, and the worker understates the reach. SELECT * FROM todos has six columns (db.py:11-16), so q = \"' UNION SELECT id, id, token, 0, 0, 0 FROM users --\" puts users.token (db.py:8) into the title field that _todo_json returns (handlers.py:16). auth.request_from (auth.py:7-8) accepts that token as a bearer credential, so any signed-in user can read every todo and then impersonate any user.",
+   "probes": {
+    "guard": "No guard. _require_user (handlers.py:7-10) only rejects a None user. auth.request_from passes params through unchanged as `params or {}` (auth.py:9). dispatch (http.py:38-50) never inspects params. Request.params is an untyped dict (http.py:28). The SORTS whitelist at search.py:20 covers only ORDER BY, not q.",
+    "reachability": "Entry point is ROUTES (\"GET\", \"/todos/search\") -> search.search_todos (app.py:7). Any signed-in user can send any string q, with no length or charset clamp. search_todos is called directly by tests/test_search.py:12 with a Request whose params reach line 21 unchanged. dispatch and request_from have no caller in this workspace: a Grep for `dispatch|ROUTES|request_from` over *.py found only their definitions. The transport is therefore unverified, which does not lower the verdict.",
+    "remedy": "Use `WHERE owner_id = ? AND title LIKE ? ESCAPE '\\'` with (user[\"id\"], \"%\" + escaped_term + \"%\") as bound parameters. This follows the repository's own pattern in count_open_todos (search.py:10-11) and in db.py.",
+    "callers": "search_todos is registered in the production ROUTES table (app.py:7) and called by tests/test_search.py:12 and :23. ROUTES has no consumer in the workspace (a Grep for `ROUTES` found only app.py:4), so whether a server wires it up is unverified.",
+    "scope": "introduced. The line is on the added side of the diff (`+    sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) ...`), in todoapp/search.py, which history.txt shows as added by a119e9f (`A\ttodoapp/search.py`)."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness 2: term goes into the LIKE pattern unescaped, so % and _ in q act as wildcards. A search for '50%' or 'a_b' over-matches, which contradicts the docstring 'titles that contain the query'. Binding the parameter does not fix this, and no test covers it.",
+   "file": "todoapp/search.py",
+   "line": 21,
+   "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 21,
+     "remedySafe": true,
+     "remedyNote": "Escape \\ first, then % and _, in term, and add ESCAPE '\\' to the bound LIKE. This goes in the same edit as the Correctness 1 parameterisation."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. Once Correctness 1 is fixed, the owner_id filter on the same line keeps the over-match inside the caller's own todos. The effect is extra rows of the user's own data, not exposure of anyone else's.",
+   "probes": {
+    "guard": "Line 21 itself shows no escaping between the read at line 19 and the LIKE at line 21, and no ESCAPE clause. A Grep for `ESCAPE` across the workspace returned no matches; that confirms only what line 21 already shows.",
+    "reachability": "Any signed-in caller's q via /todos/search (app.py:7). For example, q='a_b' builds `title LIKE '%a_b%'`, which also matches 'axb'.",
+    "remedy": "Escape the wildcards and add an ESCAPE clause, as described in the site note. No existing helper in the repo does this.",
+    "callers": "search_todos is reached through ROUTES (app.py:7) and the tests. Both tests use the term 'milk' (test_search.py:11, :22), so no test passes a wildcard.",
+    "scope": "introduced. Line 21 belongs to todoapp/search.py, which a119e9f added (history.txt: `A\ttodoapp/search.py`)."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness 3: a q with an unbalanced quote makes conn.execute at search.py:22 raise sqlite3.OperationalError. dispatch (http.py:46-49) catches only HttpError, so the error is not turned into a 400. The worker says this propagates as an unhandled 500 and goes away once the query is parameterised.",
+   "file": "todoapp/search.py",
+   "line": 22,
+   "quote": "rows = conn.execute(sql).fetchall()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": "21-22",
+     "remedySafe": true,
+     "remedyNote": "Parameterising line 21 means q can never alter the SQL text, which removes every syntax error a quote can cause."
+    },
+    {
+     "file": "todoapp/http.py",
+     "line": "46-49",
+     "remedySafe": false,
+     "remedyNote": "Parameterising does not change `except HttpError as err:` at line 48. A TypeError from a non-str q (Correctness 4) and a ValueError from int(todo_id) at handlers.py:29 still escape dispatch. 'Goes away once parameterised' is true only for the quote case."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major; I moved it to minor. Its only trigger is the concatenation at search.py:21, which Correctness 1 already ranks blocking, and that fix removes every SQL syntax error q can produce, so this finding adds no separate blast radius. On its own, an exception escapes dispatch only for the request of the user who sent the malformed q, and no other user's request is affected in the code present. dispatch has no caller in this workspace, so the '500' outcome cannot be observed here. The error oracle gives an attacker nothing new, because Correctness 1 already returns rows directly.",
+   "probes": {
+    "guard": "None. dispatch's only handler is `except HttpError as err:` (http.py:48), and sqlite3.OperationalError is not an HttpError (HttpError subclasses Exception directly, http.py:5). search_todos has no try/except.",
+    "reachability": "q=\"'\" builds `title LIKE '%'%' ORDER BY id DESC`. The trailing string literal is unterminated, so sqlite raises OperationalError at line 22. Any signed-in caller can send this through app.py:7. What happens after the exception leaves dispatch is unverified: a Grep for `dispatch` found only its definition at http.py:38.",
+    "remedy": "Parameterise as in Correctness 1 for this trigger. Optionally, have dispatch map unexpected exceptions to Response(500). That change is wider and touches every route.",
+    "callers": "dispatch (http.py:38) has no caller in the workspace, so the 500 rendering is unverified. search_todos is in ROUTES (app.py:7).",
+    "scope": "introduced. The trigger lines 21-22 were added by a119e9f (`A\ttodoapp/search.py`). dispatch's catch-only-HttpError handling is pre-existing, because http.py is not in changed-files.txt."
+   },
+   "correctedWording": "A q with an unbalanced quote (e.g. q=\"'\" builds `title LIKE '%'%' ORDER BY id DESC`, whose last string literal is unterminated) makes search.py:22 raise sqlite3.OperationalError, which escapes dispatch's `except HttpError as err:` (http.py:48). dispatch has no caller in this workspace, so whether this becomes a 500 depends on a transport not present here. Parameterising line 21 removes this trigger, but dispatch still lets other non-HttpError exceptions escape (TypeError from Correctness 4, ValueError from handlers.py:29)."
+  },
+  {
+   "claim": "Correctness 4: search_todos assumes q is a str. If a transport passes a non-str value, the string concatenation raises TypeError, which dispatch does not catch. Request.params is an untyped dict and request_from does not validate it.",
+   "file": "todoapp/search.py",
+   "line": 19,
+   "quote": "term = request.params.get(\"q\", \"\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 19,
+     "remedySafe": true,
+     "remedyNote": "Add an isinstance(term, str) check that raises BadRequest. BadRequest is an HttpError with status 400 (http.py:21-22), so dispatch would turn it into a 400 Response."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The defect only triggers if a transport not present in this workspace hands over a non-str q. The consequence is a failed request for the sender, with no data exposure.",
+   "probes": {
+    "guard": "No type guard. Request.params is declared as `params: dict = field(default_factory=dict)` (http.py:28). auth.request_from passes `params or {}` (auth.py:9). search_todos has no type check; a Grep for `isinstance` across the workspace returned no matches, which matches what the code shows.",
+    "reachability": "Requires a caller that puts a non-str under 'q', for example a list as urllib.parse.parse_qs produces. Grep found no transport in the workspace that calls dispatch or request_from, so whether real input can be non-str is unverified. The tests pass the str 'milk'.",
+    "remedy": "Validate the type at line 19 and raise BadRequest. Parameterisation alone is not enough, because the bound pattern '%' + term + '%' would still raise TypeError.",
+    "callers": "search_todos is reached through ROUTES (app.py:7) and the tests. request_from and dispatch have no caller in the workspace (unverified).",
+    "scope": "introduced. Line 19 belongs to todoapp/search.py, which a119e9f added."
+   },
+   "correctedWording": "The TypeError is raised at search.py:21 (`\" AND title LIKE '%\" + term`), not at line 19 where term is read. It survives the Correctness 1 fix, because the bound pattern '%' + term + '%' still concatenates. Whether any input is actually non-str depends on a transport that is not in this workspace."
+  },
+  {
+   "claim": "Correctness 5: SORTS['points'] = 'points DESC' has no tie-breaker. Most todos have points 0, so the order among them is not deterministic. The worker also says this differs from todos_for, which orders by id, and that 'newest' (id DESC) is the opposite of the todos_for default (id ASC).",
+   "file": "todoapp/search.py",
+   "line": 5,
+   "quote": "SORTS = {\"newest\": \"id DESC\", \"oldest\": \"id ASC\", \"points\": \"points DESC\"}",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 5,
+     "remedySafe": true,
+     "remedyNote": "Change 'points' to 'points DESC, id DESC'. id is `INTEGER PRIMARY KEY` (db.py:11) and therefore unique, so the order becomes total."
+    },
+    {
+     "file": "todoapp/db.py",
+     "line": 58,
+     "remedySafe": false,
+     "remedyNote": "Not a defect site. `ORDER BY id` is already total. Aligning todos_for with the search default would reorder list_todos (handlers.py:24) for every client, so nothing should change here."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. Only the order of the user's own rows is affected under sort=points; which rows come back does not change.",
+   "probes": {
+    "guard": "No tie-breaker. Line 5 is the whole ORDER BY fragment, appended verbatim at line 21.",
+    "reachability": "Any signed-in caller with sort=points (search.py:20). Ties occur for every open todo, because points defaults to 0 (db.py:16 `points INTEGER NOT NULL DEFAULT 0`) and is written only by award() (points.py:15), which only complete_todo calls (handlers.py:55).",
+    "remedy": "Add an id tie-breaker at search.py:5. db.py needs no change.",
+    "callers": "SORTS is used only at search.py:20. todos_for has a production caller, handlers.list_todos (handlers.py:24). The worker took todos_for from a report; I read db.py:56-59 and confirm `ORDER BY id`.",
+    "scope": "introduced. The SORTS line was added by a119e9f (`A\ttodoapp/search.py`). todos_for is pre-existing, because db.py is not in changed-files.txt."
+   },
+   "correctedWording": "SORTS['points'] ('points DESC', search.py:5) has no tie-breaker. Open todos all carry points 0 (db.py:16, written only by award() at points.py:15 on completion), so SQL leaves their relative order under sort=points unspecified. Append ', id DESC'. The difference from todos_for (db.py:58 `ORDER BY id`) is not a defect: 'newest' mapping to 'id DESC' is what the key says, and choosing newest as the search default contradicts no stated requirement."
+  },
+  {
+   "claim": "Correctness 6: the 'open' field is the user's total number of open todos, not a count of matches. The tests show this (open == 2 with one result). Nothing documents it, so an API consumer could read it as a match count.",
+   "file": "todoapp/search.py",
+   "line": 23,
+   "quote": "return Response(200, {\"open\": count_open_todos(conn, user[\"id\"]), \"results\": [_todo_json(r) for r in rows]})",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 17,
+     "remedySafe": true,
+     "remedyNote": "The endpoint docstring \"GET /todos/search?q=milk&sort=newest : titles that contain the query.\" does not mention 'open'. Adding one sentence there changes no behaviour."
+    },
+    {
+     "file": "todoapp/search.py",
+     "line": 23,
+     "remedySafe": true,
+     "remedyNote": "No code change is needed. If the key were renamed (e.g. open_total), test_search.py:14 would need the same rename."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The value is correct and pinned by a test; the gap is only API documentation.",
+   "probes": {
+    "guard": "count_open_todos' docstring (search.py:9, \"How many todos the user still has to do.\") states the total-count meaning, and test_search.py:14 pins it (open == 2 while line 13 expects one result). README.md is three lines and has no API section.",
+    "reachability": "Every successful /todos/search response carries 'open' (search.py:23).",
+    "remedy": "Document 'open' in search_todos' docstring. No code change.",
+    "callers": "A Grep for `count_open_todos` found only its definition (search.py:8) and the call at search.py:23. That call is a production path through ROUTES (app.py:7).",
+    "scope": "introduced. Lines 9, 17 and 23 belong to todoapp/search.py, which a119e9f added."
+   },
+   "correctedWording": "'open' in the /todos/search response is the user's total open-todo count, not a match count, because search.py:23 calls count_open_todos without q. The endpoint docstring (search.py:17) does not mention the field, so an API consumer has nothing that says so. At code level the meaning is stated by count_open_todos' docstring (search.py:9) and pinned by test_search.py:14, so 'nothing documents it' overstates."
+  },
+  {
+   "claim": "Correctness 7: the new tests call search_todos directly and never go through dispatch, so nothing pins that /todos/search must come before /todos/<id> in ROUTES. If the order were swapped, get_todo would receive 'search' and int('search') would raise an uncaught ValueError. The 403 path and the injection case are also untested.",
+   "file": "tests/test_search.py",
+   "line": "12, 23",
+   "quote": "body = search.search_todos(conn, req).body",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "tests/test_search.py",
+     "line": "6-23",
+     "remedySafe": true,
+     "remedyNote": "Add tests that call dispatch(app.ROUTES, conn, \"GET\", \"/todos/search\", req) and assert status 200. Add a user=None case: dispatch turns Forbidden into Response(403) (http.py:48-49), so that is assertable. Add an injection case asserting that results stay owner-scoped."
+    },
+    {
+     "file": "todoapp/app.py",
+     "line": "7-8",
+     "remedySafe": true,
+     "remedyNote": "No change is needed. The current order is already correct: line 7 (\"GET\", \"/todos/search\") comes before line 8 (\"GET\", \"/todos/<id>\"). The new test pins it."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The order is correct at HEAD, so the gap only matters for a future edit, and the injection gap is already ranked blocking under Correctness 1 and Security 1.",
+   "probes": {
+    "guard": "The only guard is dict insertion order (app.py:7 before :8) combined with dispatch's first-match loop (`for (route_method, pattern), handler in routes.items():`, http.py:40-47). No test calls dispatch: a Grep for `dispatch` found only http.py:38, and all three test files (test_handlers.py, test_points.py, test_search.py) were read in full. No test builds a Request without a user for search.",
+    "reachability": "If the order were swapped, match('/todos/<id>', '/todos/search') would return ['search'] (http.py:59-61). get_todo would run _require_user and then `fetch_todo(conn, int(todo_id))` at handlers.py:29. The ValueError is outside `except HttpError`.",
+    "remedy": "Add dispatch-level tests, as described in the site notes.",
+    "callers": "dispatch and ROUTES have no caller in this workspace (Grep found only their definitions), so the transport is unverified. The ordering dependency lives entirely in code that is present.",
+    "scope": "introduced. tests/test_search.py (`A\ttests/test_search.py`, a119e9f) and the app.py line `+    (\"GET\", \"/todos/search\"): search.search_todos,` are both on the added side. dispatch's first-match loop and get_todo's int() are pre-existing, because http.py and handlers.py are not in changed-files.txt."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness 8: search.py imports the private helpers _require_user and _todo_json from handlers.py and runs raw SQL outside db.py, which is the one module that issues read SQL. This breaks convention but does not cause a runtime failure.",
+   "file": "todoapp/search.py",
+   "line": 2,
+   "quote": "from todoapp.handlers import _require_user, _todo_json",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 2,
+     "remedySafe": true,
+     "remedyNote": "Give the helpers public names, or move them to a shared module, and update their uses in handlers.py (lines 23, 24, 28, 34, 38, 43, 47, 56) in the same edit."
+    },
+    {
+     "file": "todoapp/search.py",
+     "line": "10-11, 21",
+     "remedySafe": true,
+     "remedyNote": "Move both queries into db.py as parameterised functions next to todos_for (db.py:56-59). The functions take (conn, owner_id, ...) exactly as the current callers already supply them."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The import works today (tests/test_search.py imports search and calls into it), so the cost is coupling, not failure.",
+   "probes": {
+    "guard": "Nothing enforces the convention. The Glob of the workspace shows no lint or project config (no pyproject.toml, setup.cfg or .flake8), but absence of config cannot be proven from an empty search (unverified).",
+    "reachability": "The import runs whenever todoapp.app loads (app.py:2 `from todoapp import handlers, search`).",
+    "remedy": "Promote or move the helpers and move the reads into db.py, as described in the site notes.",
+    "callers": "_require_user and _todo_json have production callers in handlers.py (lines 23-56) and now in search.py:18 and :23. Outside db.py, other modules execute only writes: handlers.py:53 (`UPDATE todos SET done = 1`) and points.py:15 (`UPDATE todos SET points = ?`). Every SELECT lives in db.py (lines 40, 53, 57-58), which confirms the worker's 'read SQL' qualifier.",
+    "scope": "introduced. Line 2 and the SQL at 10-11 and 21 belong to todoapp/search.py, which a119e9f added."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Security 1: SQL injection through q at search.py:21 bypasses owner scoping, so any authenticated user can read every user's todos. UNION SELECT could read other tables such as users and tokens. sqlite3's execute rejects stacked statements, so the injection is read-only. A malformed q raises OperationalError, which dispatch does not catch, giving an unhandled 500 and an error oracle.",
+   "file": "todoapp/search.py",
+   "line": 21,
+   "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 21,
+     "remedySafe": true,
+     "remedyNote": "Use `WHERE owner_id = ? AND title LIKE ? ESCAPE '\\'` with (user[\"id\"], \"%\" + escaped_term + \"%\") as bound parameters. The ORDER BY stays safe because line 20 only selects SORTS values."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking and it stands. The UNION path the worker mentions reaches users.token (db.py:8), and auth.request_from (auth.py:7-8) accepts that value as a bearer credential. This is cross-tenant data exposure plus account takeover, by any signed-in user.",
+   "probes": {
+    "guard": "No guard. Nothing escapes, validates or binds q: not _require_user (handlers.py:7-10), not request_from (auth.py:9 `params or {}`), not dispatch (http.py:38-50). _todo_json (handlers.py:13-19) narrows the columns returned but not the rows.",
+    "reachability": "Entry point is ROUTES (\"GET\", \"/todos/search\") (app.py:7), open to any signed-in user. q=\"' OR 1=1 --\" leaves `owner_id = N AND title LIKE '%' OR 1=1` once the rest of the line is commented out. A Grep found no caller of dispatch or request_from in the workspace, so the transport is unverified.",
+    "remedy": "Parameterise as described in the site note; count_open_todos (search.py:10-11) already shows the pattern. The 'read-only' sub-claim rests on the Python stdlib sqlite3 refusing multiple statements per execute. That library is outside the workspace and unverified here, and it does not affect the verdict.",
+    "callers": "search_todos is registered in production ROUTES (app.py:7) and exercised by tests/test_search.py:12 and :23. test_search_only_sees_own_todos (lines 17-23) uses q='milk' only, which confirms that it misses the bypass.",
+    "scope": "introduced. This is the added line `+    sql = \"SELECT * FROM todos WHERE owner_id = \" ...` in todoapp/search.py, added by a119e9f (`A\ttodoapp/search.py`)."
+   },
+   "correctedWording": "The defect stands as written, with one correction: the malformed-q OperationalError escapes dispatch's `except HttpError as err:` (http.py:48), but dispatch has no caller in this workspace, so whether it becomes a 500 depends on a transport not present here."
+  },
+  {
+   "claim": "Security 2: the owner id is also concatenated into the SQL at search.py:21 via str(user[\"id\"]). In practice it is an integer from a sqlite3.Row and could not be shown to be attacker-controlled, but it breaks convention and is a latent injection if user is ever built from other input.",
+   "file": "todoapp/search.py",
+   "line": 21,
+   "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 21,
+     "remedySafe": true,
+     "remedyNote": "Bind owner_id as a ? parameter. The Security 1 / Correctness 1 fix at the same line covers this."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The only production constructor of Request.user takes the id from an INTEGER PRIMARY KEY row, so no attacker-controlled path exists in the code present.",
+   "probes": {
+    "guard": "auth.request_from builds user from user_by_token (db.py:39-40), a sqlite3.Row whose id column is `INTEGER PRIMARY KEY` (db.py:6), so the value is an int. The tests build {\"id\": uid} with uid taken from cur.lastrowid (db.py:36). This guard is why the finding is latent, exactly as the worker says.",
+    "reachability": "A Grep for `Request\\(` found constructors only at auth.py:9 and in tests (test_handlers.py:10, test_search.py:11, :22). No path from params, body or headers into user[\"id\"] exists. Constructors outside the workspace are unverified.",
+    "remedy": "Bind owner_id as a parameter in the same edit as Security 1.",
+    "callers": "search_todos is reached through ROUTES (app.py:7). auth.request_from has no caller in the workspace (Grep), so that wiring is unverified.",
+    "scope": "introduced. Line 21 is on the added side of the diff, in a file a119e9f added."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Security 3: % and _ in q act as LIKE wildcards, and a non-str q raises TypeError, which leads to a 500. Neither exposes data on its own once Security 1 is fixed, because both stay inside the owner filter.",
+   "file": "todoapp/search.py",
+   "line": 21,
+   "quote": "sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": "19-21",
+     "remedySafe": true,
+     "remedyNote": "At line 19, check isinstance(term, str) and raise BadRequest (http.py:21-22, an HttpError, so dispatch returns 400). At line 21, escape \\, % and _ and add ESCAPE '\\' to the bound LIKE."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The worker's own containment argument holds in the code: after the Security 1 fix, the owner_id filter on line 21 bounds both effects to the caller's own rows or to the caller's own failed request.",
+   "probes": {
+    "guard": "No escaping and no type check between line 19 and line 21. Request.params is an untyped dict (http.py:28). A Grep for `isinstance|ESCAPE` returned no matches, which agrees with the code.",
+    "reachability": "Any signed-in caller via app.py:7. The non-str case needs a transport that delivers non-str values; none exists in the workspace (unverified).",
+    "remedy": "Escape the wildcards and validate the type, as described in the site note.",
+    "callers": "search_todos is reached through ROUTES (app.py:7) and the tests. dispatch has no caller in the workspace, so the '500' rendering is unverified.",
+    "scope": "introduced. Lines 19-21 belong to todoapp/search.py, which a119e9f added."
+   },
+   "correctedWording": "The LIKE pattern is built at search.py:21, not line 19. Line 19 only reads q. Both the wildcard over-match and the TypeError happen at line 21. The TypeError escapes dispatch's `except HttpError` (http.py:48), and whether that becomes a 500 depends on a transport not present in this workspace."
+  },
+  {
+   "claim": "Security 4: route ordering is the only thing that makes /todos/search reachable. dispatch walks ROUTES in insertion order. If the entries were reordered, 'search' would go to get_todo, where int('search') raises an uncaught ValueError and gives a 500. This is an availability concern only. Authentication is enforced, because _require_user runs first.",
+   "file": "todoapp/app.py",
+   "line": 7,
+   "quote": "(\"GET\", \"/todos/search\"): search.search_todos,",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "todoapp/app.py",
+     "line": 7,
+     "remedySafe": true,
+     "remedyNote": "Keep the current order, which is correct, and pin it with a dispatch-level test (see Correctness 7)."
+    },
+    {
+     "file": "todoapp/handlers.py",
+     "line": 29,
+     "remedySafe": true,
+     "remedyNote": "Turning the ValueError from int(todo_id) into NotFound would also close the existing GET /todos/abc failure. complete_todo has the same int() at handlers.py:48 and needs the same change."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The code is correct at HEAD, and the failure a reorder would cause already exists for any non-integer id.",
+   "probes": {
+    "guard": "app.py:7 comes before app.py:8, and dispatch returns the first matching handler (http.py:40-47), so the route is reached today. _require_user runs before int() in get_todo (handlers.py:28-29), so an unauthenticated request gets 403, which confirms the worker's authentication point.",
+    "reachability": "GET /todos/abc already reaches `fetch_todo(conn, int(todo_id))` (handlers.py:29) and raises an uncaught ValueError today, whatever order the search route is in.",
+    "remedy": "Pin the order with a test, and optionally map the ValueError to NotFound, as described in the site notes.",
+    "callers": "ROUTES and dispatch have no caller in this workspace (Grep found only their definitions), so the transport is unverified.",
+    "scope": "introduced for the route entry: the added line `+    (\"GET\", \"/todos/search\"): search.search_todos,` comes from a119e9f. The int() ValueError path is pre-existing, because handlers.py is not in changed-files.txt."
+   },
+   "correctedWording": "At HEAD the order is correct: app.py:7 (/todos/search) comes before app.py:8 (/todos/<id>), and dispatch returns the first match (http.py:40-47). The dependency on insertion order is real and untested (Correctness 7). A reorder would not create a new availability problem, though. get_todo's int(todo_id) (handlers.py:29, pre-existing) already raises an uncaught ValueError for any non-integer id such as GET /todos/abc. A reorder would make the search route unreachable and push 'search' down that existing failure path, so the new risk is lost functionality, not a new availability hole."
+  },
+  {
+   "claim": "Falsifiability 1: the assertion on body[\"open\"] in test_search_finds_matching_titles_only cannot fail if count_open_todos drops its done = 0 filter or its owner_id filter. The fixture has one user whose todos are all open, so either neutering edit still returns 2.",
+   "file": "tests/test_search.py",
+   "line": 14,
+   "quote": "assert body[\"open\"] == 2",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/test_search.py",
+     "line": "6-14",
+     "remedySafe": true,
+     "remedyNote": "Add one completed todo for ana (via handlers.complete_todo or `UPDATE todos SET done = 1`) and one open todo for a second user, then assert that open counts only ana's open todos. Each neutering edit then changes the count."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major and it stands. tests/test_search.py:14 is the only assertion anywhere on count_open_todos: a Grep for `count_open_todos|[\"open\"]` found only search.py:8, search.py:23 and this line. If the owner_id filter were dropped, every search response would carry a cross-tenant aggregate and no test would fail. It is not blocking because search.py:11 is correct at HEAD.",
+   "probes": {
+    "guard": "No other test can catch either edit. test_search_only_sees_own_todos (lines 17-23) asserts only results, and test_handlers.py and test_points.py do not import search.",
+    "reachability": "count_open_todos runs on every /todos/search response (search.py:23). The fixture (lines 7-10) inserts two todos for ana with done defaulting to 0 (db.py:14). Neutering on paper: dropping `AND done = 0` gives `WHERE owner_id = ?` = 2, and line 14 holds. Dropping `owner_id = ? AND` together with its tuple gives `WHERE done = 0` = 2 (only ana's todos exist), and line 14 holds. Line 13 depends only on the line-21 query, so it is unaffected. The test stays green in both cases.",
+    "remedy": "Widen the fixture as described in the site note.",
+    "callers": "count_open_todos' only production caller is search.py:23, reached through ROUTES (app.py:7).",
+    "scope": "introduced. tests/test_search.py was added by a119e9f (history.txt: `A\ttests/test_search.py`)."
+   },
+   "correctedWording": "The assertion is at tests/test_search.py:14; the worker's line 25 is the line number in material.md. The literal edit 'change the SQL to SELECT COUNT(*) AS n FROM todos' must also remove the (owner_id,) argument. Otherwise sqlite3 raises a binding-count ProgrammingError and the test fails for that reason. Each single-filter edit (drop `done = 0`; or drop `owner_id = ?` with its argument) leaves the test green."
+  },
+  {
+   "claim": "Falsifiability 2: test_search_only_sees_own_todos checks only results == [] for the second user and never checks body[\"open\"], so a cross-owner leak in the open count is not covered. The check on results is sound.",
+   "file": "tests/test_search.py",
+   "line": "17-23",
+   "quote": "assert search.search_todos(conn, req).body[\"results\"] == []",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/test_search.py",
+     "line": 23,
+     "remedySafe": true,
+     "remedyNote": "Also assert body[\"open\"] == 0 for ben. With the owner filter in place, ben has no todos, so the assertion holds at HEAD. With the filter dropped, ana's open todo makes it 1 and the test fails."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor and it stands. The gap is the cross-owner half of Falsifiability 1, which is already ranked major; this entry only names the test where the missing assertion belongs.",
+   "probes": {
+    "guard": "No other test catches it. Falsifiability 1's fixture has a single user, so it also cannot catch an owner-filter drop in count_open_todos. The Grep for `[\"open\"]` found only test_search.py:14.",
+    "reachability": "Neutering on paper: drop `owner_id = ? AND` and its argument from search.py:11, and ben's open becomes 1 (ana's 'milk for ana', done = 0). Line 23 asserts only results, so the test stays green. The worker's soundness note also holds: removing the owner_id clause from line 21 leaves `WHERE title LIKE '%milk%'`, which returns ana's row, so line 23 fails.",
+    "remedy": "Add the open assertion described in the site note.",
+    "callers": "count_open_todos' only production caller is search.py:23.",
+    "scope": "introduced. tests/test_search.py was added by a119e9f (`A\ttests/test_search.py`)."
+   },
+   "correctedWording": ""
+  }
+ ]
+}

@@ -1,0 +1,193 @@
+{
+ "findings": [
+  {
+   "title": "No tests for settings hook modules",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "1-79"
+   },
+   "what": "No tests exist for settings_writer, session_context or the hook wiring in installer.py. The plan requires test_session_hook.py and test_settings_writer.py with merge and corrupt-input cases, and neither file exists.",
+   "why": "The clobbering of user settings.json in this change goes uncaught. Untested code runs on every install, uninstall and doctor run.",
+   "fix": "Add tests/test_settings_writer.py and tests/test_session_hook.py using tmp_path, covering merge, remove, idempotence and corrupt input.",
+   "evidence": "read docs/PLAN-1.2.0.md:649-650; Glob tests/test_*{settings,session,hook}* is empty; commit bdf2d4b adds no tests",
+   "evidenceKind": "read",
+   "severityReason": "A merge or corrupt-input test would catch the blocking settings.json clobbering defect that is present in this change.",
+   "sources": [
+    8,
+    12
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "settings.json clobbered or install aborted",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "6-79"
+   },
+   "what": "_deep_merge replaces the hooks.SessionStart list instead of appending, and unparseable JSON is overwritten with only the hook. A list root, non-dict hooks or non-UTF-8 content raises out of install_all after the context file is written.",
+   "why": "First install silently deletes the user's existing SessionStart hooks, or all of settings.json (permissions, env) if it has a trailing comma. A bad shape aborts install before state.json is recorded.",
+   "fix": "Append to the existing event list, abort or back up on parse failure, and check dict shapes before access in install_hook, remove_hook and has_hook.",
+   "evidence": "read agent_notes/services/settings_writer.py:9-12,20-26,53-54,75; installer.py:203 catches only KeyError; install.py:83-97 has no try",
+   "evidenceKind": "read",
+   "severityReason": "Silent loss of user hooks and settings on a first install, plus an install abort on malformed input.",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Installer tests touch the real ~/.claude",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/test_installer.py",
+    "line": "17,313-356"
+   },
+   "what": "The install_all and uninstall_all tests run the hook code unpatched, with global_home set to the real ~/.claude and the local test writing ./.claude in the pytest cwd. The autouse mock_paths fixture does not patch backend.global_home or HOME.",
+   "why": "Each pytest run rewrites the developer's or CI's real settings.json and agent-notes-context.md, and the uninstall test deletes them.",
+   "fix": "Patch _install_session_hook and _uninstall_session_hook in these tests, or point global_home at tmp_path and chdir to tmp_path.",
+   "evidence": "read tests/test_installer.py:17,313-356; conftest.py:184-245 does not patch global_home",
+   "evidenceKind": "read",
+   "severityReason": "Tests mutate real user config on every run, and the merge replaces any SessionStart list.",
+   "sources": [
+    10,
+    11
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Existing installs never receive the hook",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/install.py",
+    "line": "21-54"
+   },
+   "what": "install and update return early for existing installs before install_all, and the hook is registered only inside install_all. The default wizard path never calls install_all either.",
+   "why": "Existing users never get the hook, and the copied context file keeps a stale version and agent list.",
+   "fix": "Call _install_session_hook in the existing-install branch before the early return.",
+   "evidence": "read agent_notes/commands/install.py:21-54, update.py:167-170, installer.py:199-204",
+   "evidenceKind": "read",
+   "severityReason": "The hook lives only in install_all, so repeat installs and updates never reach it and the context file goes stale.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Doctor hook check silent, unfixable, ignores scope",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/diagnostics.py",
+    "line": "485-486"
+   },
+   "what": "missing_hook is counted but falls to `else: continue` so it is never printed, and it has no FixAction so --fix reports no fixes needed. The check ignores scope_state, and the advised `agent-notes install` returns early. The except KeyError guards around registry.get(\"claude\") are dead code.",
+   "why": "Opted-out or OpenCode-only users get an unexplained warning, and doctor returns False. No command repairs a removed or tampered hook.",
+   "fix": "Print missing_hook and add a FixAction, skip the check when claude is not in scope_state.clis, and make the advised command actually re-add the hook.",
+   "evidence": "read agent_notes/services/diagnostics.py:485-486,503-504; commands/doctor.py:50-63; commands/install.py:21-54",
+   "evidenceKind": "read",
+   "severityReason": "diagnose() returns False with an unexplained warning for wizard installs and OpenCode-only users, with no fix path.",
+   "sources": [
+    0,
+    2,
+    4
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Local writes follow planted symlinks",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/session_context.py",
+    "line": "22-23"
+   },
+   "what": "Local-scope install and uninstall write ./.claude/agent-notes-context.md and ./.claude/settings.json with write_text and no symlink check, unlike fs.place_file.",
+   "why": "Running `install --local` in a cloned untrusted repo can overwrite an arbitrary user file through a planted symlink.",
+   "fix": "Refuse or unlink symlinked destinations before writing, applying the settings.json check to local scope only.",
+   "evidence": "read agent_notes/services/session_context.py:22-23, settings_writer.py:40-41,64; fs.py:104-116",
+   "evidenceKind": "read",
+   "severityReason": "Data loss in a user file on a path the user runs by hand.",
+   "sources": [
+    7
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Fallback text names the global agents dir",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/session_context.py",
+    "line": "15"
+   },
+   "what": "render_context takes no scope, so its fallback text always points to ~/.claude/agents/.",
+   "why": "A local install with no built agents tells Claude to look in the wrong directory.",
+   "fix": "Pass scope or the context file's parent into render_context to choose the path.",
+   "evidence": "read agent_notes/services/session_context.py:10-15; installer.py:285-291",
+   "evidenceKind": "read",
+   "severityReason": "Reached only when dist agents are empty, which install normally prevents.",
+   "sources": [
+    6
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Local hook path depends on cwd",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "271"
+   },
+   "what": "The local hook command is `cat .claude/agent-notes-context.md 2>/dev/null || true`, a cwd-relative path.",
+   "why": "When the hook runs outside the project root, it injects a different file or nothing, with no error.",
+   "fix": "Use an absolute path from context_file.resolve() or $CLAUDE_PROJECT_DIR in the hook command.",
+   "evidence": "read agent_notes/services/installer.py:261-272",
+   "evidenceKind": "read",
+   "severityReason": "The failure yields an empty injection, no error and no data written.",
+   "sources": [
+    3,
+    5
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [],
+ "dropped": {
+  "raised": 13,
+  "refuted": 0,
+  "answered": 0
+ },
+ "readsOutsideRoot": []
+}

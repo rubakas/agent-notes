@@ -1,0 +1,968 @@
+{
+ "codeReviewFindings": [
+  {
+   "claim": "Correctness #1: `memory reset`, `export`, `import`, `vault`, `index` and `size` have no brain branch; with backend `brain`, `memory reset` deletes every subfolder and file under the brain root, which is the only copy of the notes. Export and import treat project slugs as agent names and write into the shared BACKUP_DIR.",
+   "file": "agent_notes/memory/commands/reset.py",
+   "line": "13, 43-49",
+   "quote": "        confirm = input(\"Type 'yes' to confirm: \")\n        if confirm == \"yes\":\n            for item in path.iterdir():\n                if item.is_dir():\n                    shutil.rmtree(item)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/memory/commands/reset.py",
+     "line": "11-52",
+     "remedySafe": true,
+     "remedyNote": "do_reset gets `backend` from _common._load_memory_config() at line 13, so a refusal when backend == \"brain\" has its input. A refusal matches spec 10h (\"`reset` is not implemented for brain in Phase 1\", spec.md:297)."
+    },
+    {
+     "file": "agent_notes/memory/commands/transfer.py",
+     "line": "9-65",
+     "remedySafe": true,
+     "remedyNote": "do_export copies every brain subfolder into BACKUP_DIR after an rmtree of a same-named folder. do_import runs rmtree on brain/<name> and then copies the backup over it. A brain refusal matches spec 13h, which defers export and import to Phase 2."
+    },
+    {
+     "file": "agent_notes/memory/commands/vault.py",
+     "line": "13-15, 46",
+     "remedySafe": true,
+     "remedyNote": "For brain, do_vault prints \"Memory storage: local\" and do_index prints \"Index.md regenerated\" after BrainBackend.regenerate_index ran index.reindex. The fix is to the text only."
+    },
+    {
+     "file": "agent_notes/memory/commands/notes.py",
+     "line": "82-93",
+     "remedySafe": false,
+     "remedyNote": "do_size sums get_directory_size(brain root), which is the correct size of the brain. It needs no remedy, and a refusal here would remove a command that works."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed blocking. I moved it to major. The loss is real and irreversible, but it takes a deliberate `agent-notes memory reset` plus a typed literal `yes`. Before that prompt, reset.py:36-40 prints \"This will delete ALL agent memories\" and lists the brain path and every folder under it. No hook and no `brain` command reaches this code. It is more than minor because the brain is the only copy, and spec 10h tells the user that reset does not apply to the brain.",
+   "probes": {
+    "guard": "None in the code. reset.py has no backend check. _common._load_memory_config returns memory_dir_for_backend(backend, path), and the brain branch added to config.py returns the brain root with no project suffix. The only stop is the typed `yes` at reset.py:43-44.",
+    "reachability": "`agent-notes memory reset` goes through memory() to do_reset(None) (memory/commands/__init__.py:95-96). With state backend `brain`, path is the brain root. Any non-empty brain passes `any(path.iterdir())`, and `yes` runs rmtree on the project folders, `_global/` and `Review/`. `reset <slug>` deletes one project folder. `Bash(agent-notes memory *)` is always allowed (memory/install.py:77), but input() needs stdin, so an agent would have to pipe in `yes`.",
+    "remedy": "A remedy exists: refuse in do_reset, do_export and do_import when backend == \"brain\" and point to `agent-notes brain`, as this diff already does in notes.py for list, show and add.",
+    "callers": "do_reset, do_export and do_import are production commands, dispatched from memory/commands/__init__.py:95-100. cli.py:300 lists reset, export and import in the `memory` choices.",
+    "scope": "reset.py, transfer.py, vault.py and _common.py are not in the changed-files list. The brain root becomes reachable through the added `if backend == \"brain\": return Path(custom_path).expanduser() if custom_path else ...` in agent_notes/config.py (commit 74da108, \"config.py | 4 +-\") and the BrainBackend registration. Before this change, no backend made _load_memory_config return a root shared by all projects."
+   },
+   "correctedWording": "With backend brain, `memory reset` (no name) deletes every subfolder and file under the brain root after a typed `yes`, and `reset <slug>` deletes one project folder. `export` and `import` copy the brain into, or back over, the shared BACKUP_DIR. `vault` and `index` only print wrong text; `index` does run a reindex. `size` reports the brain folder's size correctly and is not affected."
+  },
+  {
+   "claim": "Correctness #2: `note.project` from `brain add --project` becomes a folder name with no validation. `../../x` or `/tmp/x` writes outside the brain, `a/b` creates a nested folder (breaking 1g), and `_global` or `Review` put project notes in the reserved folders, where Review is skipped by reindex.",
+   "file": "agent_notes/brain/fs.py",
+   "line": 21,
+   "quote": "    return brain / note.project",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/commands/brain.py",
+     "line": 56,
+     "remedySafe": true,
+     "remedyNote": "`project=args.project or project_slug(Path.cwd()), scope=args.scope,`. args.project is free text (cli.py `--project` has only default=\"\"), so rejecting anything outside one safe segment here breaks no legitimate caller."
+    },
+    {
+     "file": "agent_notes/brain/note.py",
+     "line": "57-71",
+     "remedySafe": true,
+     "remedyNote": "validate() checks only that required keys are non-empty, the scope/source/type sets and the created format. Every legitimate slug from project_slug matches [a-z0-9.-]+ (project.py _UNSAFE_RE), as do all the test projects (proj-a, load-test, someone-else, p0-p2). A segment check here would cover add, digest render and reindex parse."
+    },
+    {
+     "file": "agent_notes/brain/fs.py",
+     "line": "16-21",
+     "remedySafe": true,
+     "remedyNote": "note_folder is used by create_note, rewrite_note and digest._existing. A check that the resolved folder stays inside `brain` keeps every valid slug working."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. Agents run `agent-notes brain add` under the auto-allowed `Bash(agent-notes brain *)` entry (Hooks.BRAIN_ALLOW), so this is a write outside the `Write(<brain>/**)` scope with no permission prompt. It is not blocking because the filename has a fixed shape (`<time>_<hex>_<slug>.md`) and the frontmatter is the brain's own.",
+   "probes": {
+    "guard": "None. cli.py declares `--project` with only default=\"\". note.validate (note.py:57-71) never looks at the project's shape. fs.note_folder joins the value directly. The only sanitiser, project.project_slug, is skipped whenever --project is given.",
+    "reachability": "`agent-notes brain add T --project ../../x --body-file -` runs add(), then _build_note, then validate (which passes), then fs.create_note, which calls folder.mkdir(parents=True) on brain/../../x and writes the temp file and the os.link target there. An absolute value replaces the root, because Path('/b') / '/tmp/x' == Path('/tmp/x'). `--project Review` is written into Review/ and upserted, but reindex skips the top-level Review folder (fs.note_files), so the row disappears on the next reindex.",
+    "remedy": "Validate project as one segment (no '/', not '.', '..', '_global' or 'Review') in note.validate, and/or check that the resolved folder is inside the brain in note_folder.",
+    "callers": "fs.note_folder has production callers: fs.create_note (commands/brain.py add), fs.rewrite_note and digest._existing (SessionEnd hook).",
+    "scope": "Introduced. fs.py was first added in 9ffceef \"feat(brain): add FTS5 index and atomic file operations\" (history: \"A agent_notes/brain/fs.py\"), and commands/brain.py in f367a4e \"feat(brain): add agent-notes brain command\"."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness #3: there is one global index file for every brain root, and connect never checks which root built it. BrainBackend.init reindexes only when no index file exists. After the brain folder changes, recall, search and the prompt hooks serve the old folder's notes, and doctor reports a row/file mismatch.",
+   "file": "agent_notes/memory/memory_backend.py",
+   "line": "49-50",
+   "quote": "        if not index.index_path().is_file():\n            index.reindex(path)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/memory/memory_backend.py",
+     "line": "49-50",
+     "remedySafe": true,
+     "remedyNote": "init is reached only from install and config (execute.py:335, memory_router.init_brain_memory). Reindexing always, or whenever a root stored in meta differs from path, costs one rebuild (BRAIN-DEMO.md records 0.43 s for 2,000 notes)."
+    },
+    {
+     "file": "agent_notes/brain/index.py",
+     "line": "57-60, 82-92, 169",
+     "remedySafe": false,
+     "remedyNote": "connect(path) has no root parameter, and meta stores only `reindexed_at` (line 169). A root check here would mean passing the root through every caller (hooks.py, commands/brain.py, doctor.py, scripts/dev/brain-eval), a wider signature change than the fix in init."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. After a folder change, every prompt and session start injects notes from the old root, and `brain add` checks for duplicates against the old root's rows. It then prints \"Duplicate of <id>: not written\" and writes nothing into the new folder. It is not blocking: `brain status` exits 1 and doctor raises a brain_index issue with \"run: agent-notes brain reindex\", and one reindex repairs it.",
+   "probes": {
+    "guard": "Detection only. status() and doctor._brain_index_problem compare index rows with the files in the current root. Neither connect nor meta records the root.",
+    "reachability": "`agent-notes config memory` with Brain and a new folder runs _apply_and_regenerate, then init_brain_memory(state.memory), then memory_init(\"brain\", new root), then BrainBackend.init. That creates the new folders, and because index.sqlite already exists, there is no reindex. config_review.apply_changes and the install wizard (execute.py:335) follow the same path.",
+    "remedy": "Store the root in meta at reindex, and have init (and optionally connect's callers) reindex when it differs, or reindex unconditionally in init.",
+    "callers": "BrainBackend.init has production callers through memory_router.memory_init (execute.py:335) and memory_router.init_brain_memory (commands/config.py, commands/config_review.py, both added in this diff).",
+    "scope": "Introduced. BrainBackend was added in 74da108 (\"memory_backend.py | 13 ++\"), and index.py in 9ffceef (\"A agent_notes/brain/index.py\")."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness #4: secrets in digest commands and prompts are not reliably redacted. The env-assignment pattern is anchored to line start and never matches digest bullets. The inline-assignment pattern misses AWS_SECRET_ACCESS_KEY=, STRIPE_SECRET_KEY=, `Authorization: Bearer` and `--password foo`. Redaction also runs after the 300- and 120-character truncation, which can leave a key prefix shorter than the provider-key minimum.",
+   "file": "agent_notes/brain/redact.py",
+   "line": 13,
+   "quote": "        r\"^[ \\t]*[A-Z][A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASS)[A-Z0-9_]*[ \\t]*=[ \\t]*(?!\\[REDACTED)\\S+\",",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/brain/redact.py",
+     "line": "12-16",
+     "remedySafe": true,
+     "remedyNote": "Replacing `^[ \\t]*` with a word boundary lets the pattern match after `- ` and `- \\`export `. test_redact's control string has no `NAME=`, so it stays unchanged. The `(?!\\[REDACTED)` lookahead still prevents double counting."
+    },
+    {
+     "file": "agent_notes/brain/digest.py",
+     "line": "74, 105",
+     "remedySafe": true,
+     "remedyNote": "Commands are cut at `[:COMMAND_CHARS]` (line 74) and prompts at `[:PROMPT_CHARS]` (line 105) before any redaction. Redacting each item before the cut keeps a key from being split, and the counts can still be summed into Note.redactions."
+    },
+    {
+     "file": "agent_notes/brain/digest.py",
+     "line": 161,
+     "remedySafe": true,
+     "remedyNote": "`body, body_hits = redact(render_body(parsed, truncated))` can stay as a second pass after per-item redaction, because every pattern skips text that is already `[REDACTED`."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. Secrets left in plaintext notes are copied into the FTS index (index._put) and injected into later prompts. Spec 9a accepts that redaction is \"pattern-based and incomplete\" (spec.md:265). But the line-start anchor disables one of the four spec patterns on every session digest, which is an implementation fault, not the incompleteness the spec accepted.",
+   "probes": {
+    "guard": "No code guard. Spec 9a relies on the owner reading the first ten notes (BRAIN-DEMO step 11). In digests, inline-assignment still catches suffix forms such as `GITHUB_TOKEN=v`, `PASSWORD=v` and `API_KEY=v`. That narrows the anchor gap to names like AWS_SECRET_ACCESS_KEY, SECRET_KEY_BASE and DB_PASS.",
+    "reachability": "The SessionEnd hook calls digest.write_digest, then parse_transcript, which cuts prompts to 300 and commands to 120 characters. build_note then calls redact(render_body(...)). render_body starts every item line with `- ` or `- \\``, so `^[ \\t]*[A-Z]` cannot match. In `brain add` bodies, `export AWS_SECRET_ACCESS_KEY=...` is also missed, because `export` is lowercase.",
+    "remedy": "As in the sites: unanchor the env pattern and redact before truncation. Bearer and connection-string patterns would be additions to the spec's proposed list.",
+    "callers": "redact() has production callers in commands/brain.py add() (title and body) and digest.build_note (SessionEnd).",
+    "scope": "Introduced. redact.py was added in cfe3126 (\"A agent_notes/brain/redact.py\"), and digest.py in fe981e8 (\"A agent_notes/brain/digest.py\")."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness #5: removal of stale brain allow entries is not symmetric. The default-path strip uses only memory_dir_for_backend(\"obsidian\", \"\"), and the old-state strip runs only when current_state.memory.path is non-empty. So when the brain uses the default path, switching away leaves Read/Write/Edit(~/Obsidian/agent-notes-brain/**).",
+   "file": "agent_notes/memory/install.py",
+   "line": 117,
+   "quote": "    if current_state and current_state.memory.backend in (\"obsidian\", \"brain\") and current_state.memory.path:",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/memory/install.py",
+     "line": "112-117",
+     "remedySafe": true,
+     "remedyNote": "Stripping memory_dir_for_backend(\"brain\", \"\") the same way the obsidian default is stripped is safe, but it covers only the default brain path."
+    },
+    {
+     "file": "agent_notes/commands/config.py",
+     "line": "258-263",
+     "remedySafe": false,
+     "remedyNote": "_apply_and_regenerate calls record_install_state(state) before regenerate(), and regenerate.py:61 then loads the new state as current_state. A custom old brain path is never visible to install_memory_allow_entries on this path unless the old state is passed through regenerate()."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. A leftover allow entry only keeps Read/Write/Edit permission on a folder the user created for agent-notes. Uninstall keeps these entries on purpose (installer.py:348-349).",
+   "probes": {
+    "guard": "In the install wizard the old-state strip does fire. review.py set_backend sets `memory.path = _default_brain()` whenever brain is chosen, and config._wizard_memory stores `str(Path(raw or default_brain).expanduser())`, so the brain path is never empty from the UI. execute.py:274 runs _install_session_hook before the state write at :306, so current_state is still the old brain state there.",
+    "reachability": "The leftover comes from `agent-notes config memory`, switching brain to local or obsidian. _apply_and_regenerate writes state first, then regenerate calls _install_session_hook without memory_backend, so current_state is the new state. install_memory_allow_entries then sees a non-brain current_state, and only the obsidian default is stripped. The same happens through config_review.apply_changes, which also writes state before regenerate.",
+    "remedy": "Strip the brain default path as well, and pass the pre-change state into regenerate's install step so custom paths are stripped too.",
+    "callers": "install_memory_allow_entries has its production caller at installer.py:300.",
+    "scope": "Introduced on this line: the diff added \"brain\" to the condition (74da108, \"memory/install.py | 41 ++++-\"). The state-before-regenerate ordering in config.py is pre-existing and leaves obsidian custom paths behind in the same way."
+   },
+   "correctedWording": "The path is not empty in normal flows: the wizard and `config memory` always store a brain path, and the wizard install strips it. The leftover arises in the `agent-notes config` flows. They write state.json before regenerate(), so install_memory_allow_entries receives the new state as current_state and never strips the old brain path, default or custom. Only the obsidian default is stripped unconditionally."
+  },
+  {
+   "claim": "Correctness #6: query_terms tokenises with `[a-z0-9]+`, so prompts and queries in non-ASCII scripts yield no terms, search returns [], and prompt recall is silent, even though FTS5 indexes those words.",
+   "file": "agent_notes/brain/index.py",
+   "line": 100,
+   "quote": "    for word in re.findall(r\"[a-z0-9]+\", text.lower()):",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. Only non-ASCII queries get no recall; nothing is lost or corrupted, and ASCII queries work.",
+   "probes": {
+    "guard": "None. search() returns [] as soon as query_terms is empty (`if not terms: return []`). The FTS5 table uses the default unicode61 tokenizer, which does index non-ASCII words, so the notes are indexed but can never be queried.",
+    "reachability": "brain-prompt calls index.search(conn, prompt, ...), which calls query_terms. A Cyrillic prompt yields [], and \"caf\u00e9\" yields only \"caf\". The same applies to `brain search`.",
+    "remedy": "Use `re.findall(r\"\\w+\", text.lower())`. Terms are still wrapped in double quotes in the MATCH string, and `\\w` excludes `\"`, so the injection safety the security review relied on still holds. Spec 5d says \"split on non-alphanumeric characters\", which in Python includes Unicode letters.",
+    "callers": "query_terms is called by index.search, which hooks.prompt, commands/brain.search and scripts/dev/brain-eval all use.",
+    "scope": "Introduced. index.py was added in 9ffceef."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness #7: the \"brain exits 0 or 1 only\" contract fails in two cases. main() exits 2 on StateUnreadable for every non-hook command, including `brain`. And the root parser's stock error exits 2 for an unrecognised argument that a brain sub-parser passes up.",
+   "file": "agent_notes/cli.py",
+   "line": "384 (baseline 347); 221-224 (baseline 213-216)",
+   "quote": "    args = parser.parse_args()",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/cli.py",
+     "line": "384 (baseline 347)",
+     "remedySafe": true,
+     "remedyNote": "The root _AgentNotesParser has no error override. Only the brain parsers get _exit_one_on_error (cli.py:341-342). Overriding the root error to exit 1 when the command is `brain` (or routing extras to the brain parser's error) closes the gap."
+    },
+    {
+     "file": "agent_notes/cli.py",
+     "line": "221-224 (baseline 213-216)",
+     "remedySafe": false,
+     "remedyNote": "Spec 4g requires this path to stay: \"An unreadable state file still exits 2 for every non-hook command (`cli.py:213-216`). That path is unchanged\". Changing it would break the spec."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. Only a mistyped flag on a CLI command gets exit 2 instead of 1. The hooks are a separate subparser and are not affected.",
+   "probes": {
+    "guard": "_exit_one_on_error covers usage errors raised inside the brain parsers, such as a missing title or `--type bogus` (tests/functional/brain/test_brain_cli.py test_invalid_argument_does_not_write). Unknown options are not errors in a sub-parser: argparse's _SubParsersAction collects them as extras, and the root parse_args raises the error.",
+    "reachability": "`agent-notes brain status --bogus` or `brain add t --bogus --body-file -`: the brain parsers return `--bogus` as unrecognised, the root parser.parse_args() calls the root's stock error, and the command exits 2.",
+    "remedy": "As in the first site, for the parse case only.",
+    "callers": "The root parse_args is the production entry for every command (cli.py _main).",
+    "scope": "Introduced. The brain parsers and the exit contract are new in f367a4e (cli.py | 39 +++++++). The root parse_args line itself is unchanged."
+   },
+   "correctedWording": "Only the unrecognised-argument case is a defect. An unknown option after a brain action is passed up as an extra, and the root parser's stock error exits 2. The exit 2 on StateUnreadable is what spec 4g requires and is not a defect."
+  },
+  {
+   "claim": "Correctness #8: project_slug can run three git subprocesses (rev-parse, config, plus Path.resolve()), 2 s each, for a worst case of 6 s against the 5 s brain-prompt timeout, so recall is silently dropped on a slow filesystem.",
+   "file": "agent_notes/brain/project.py",
+   "line": "29, 50-52",
+   "quote": "    root = repo_root(Path(cwd).resolve())\n    remote = normalise_remote(_git(root, \"config\", \"--get\", \"remote.origin.url\"))",
+   "verdict": "DECLINED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and I kept the level although the finding is declined. Even the remaining edge case only discards an optional recall block; the prompt goes through.",
+   "probes": {
+    "guard": "project_slug makes exactly two git calls, each with GIT_TIMEOUT = 2: repo_root's rev-parse (project.py:29) and the config lookup (:52). Path.resolve() is a filesystem call, not a subprocess. Spec Hook facts 4 and 7b define the timeout outcome: the hook's output is discarded and the prompt proceeds.",
+    "reachability": "brain-prompt runs hooks.prompt, which calls project_slug(_cwd(payload)) at hooks.py:82. Git alone can take at most 4 s, under 5 s. Going over would also need a 2 s SQLite busy wait in connect, which WAL readers rarely hit.",
+    "remedy": "Spec 7e names a fallback if the budget fails (cache the slug per directory). BRAIN-DEMO.md records a p95 of 90 ms.",
+    "callers": "project_slug has production callers in hooks.session_start, hooks.prompt, digest.write_digest and commands/brain.py.",
+    "scope": "Introduced. project.py was added in be9d573 (\"A agent_notes/brain/project.py\")."
+   },
+   "correctedWording": "project_slug runs two git subprocesses (rev-parse and config), each capped at 2 s, so git alone cannot exceed the 5 s brain-prompt timeout. If the hook does time out, the spec's accepted outcome applies: the prompt proceeds without recall."
+  },
+  {
+   "claim": "Correctness #9: a session note's folder comes from the payload cwd's slug, and its filename from the session id. If the slug changes between SessionEnd runs (a remote added, a different cwd), a second session-<id>.md appears in another folder with a new id.",
+   "file": "agent_notes/brain/digest.py",
+   "line": "146, 179",
+   "quote": "    path = fs.note_folder(brain, note) / notemod.filename(note)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It needs the slug of the same session to change between ends, which is rare. The result is a duplicate session note, not lost data.",
+   "probes": {
+    "guard": "None. _existing looks only in note_folder(brain, note), and note.project is project_slug(cwd) for this run (line 179). Spec 8c promises that \"repeated ends do not create duplicate notes\".",
+    "reachability": "Two SessionEnd hooks for one session_id (for example after /clear, or on /resume) whose payload cwd resolves to different slugs, such as a remote added in between. The second run finds no previous note, so it gets a new id and created, and fs.rewrite_note writes it in the other folder.",
+    "remedy": "Look the session up across the brain (glob `*/session-<id>.md`, or query the index by session id) before choosing the folder.",
+    "callers": "write_digest has its production caller in hooks.session_end.",
+    "scope": "Introduced. digest.py was added in fe981e8."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness #10: reindex swaps the index file with os.replace, so a concurrent upsert writing to the old file is lost until the next reindex. In digest._index only IndexMissing falls back to reindex; IndexBusy leaves the note unindexed and the hook swallows the error.",
+   "file": "agent_notes/brain/index.py",
+   "line": 174,
+   "quote": "    os.replace(tmp, index)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/brain/index.py",
+     "line": "144-175",
+     "remedySafe": false,
+     "remedyNote": "reindex lists the files, builds index.sqlite.<pid>.tmp, then runs os.replace. An upsert that connects to the old file after the listing writes to the file being replaced. A writer lock would only turn the lost row into IndexBusy, which still leaves the note unindexed, so there is no simple local fix."
+    },
+    {
+     "file": "agent_notes/brain/digest.py",
+     "line": "189-192",
+     "remedySafe": true,
+     "remedyNote": "_index catches only index.IndexMissing. Also catching IndexBusy and IndexUnreadable with a stderr note matching add's BUSY_NOTE is safe: the file is already written by rewrite_note at line 184."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The note file is always on disk. Only its index row is missing, `brain status` and doctor report the drift, and `brain reindex` restores it.",
+   "probes": {
+    "guard": "status() and doctor flag rows != files. In add(), IndexBusy after the write prints BUSY_NOTE. The digest has no such message.",
+    "reachability": "`brain reindex` (or BrainBackend.regenerate_index through `memory index`) running while a SessionEnd digest or a `brain add` upsert is in flight. A busy index during SessionEnd raises IndexBusy out of _index. hooks._safely catches it and prints \"agent-notes brain hook: IndexBusy: ...\" to stderr, which Claude Code shows for SessionEnd (spec Hook facts 5).",
+    "remedy": "Per site above.",
+    "callers": "index.reindex has production callers in commands/brain.reindex, BrainBackend.init and regenerate_index, _open_index_for_write and digest._index. upsert is called from commands/brain.add and digest._index.",
+    "scope": "Introduced. index.py was added in 9ffceef and digest.py in fe981e8."
+   },
+   "correctedWording": "The IndexBusy error from a digest is not silent: hooks._safely prints it to stderr, which Claude Code shows for SessionEnd. The note's row is still missing until a reindex."
+  },
+  {
+   "claim": "Correctness #11: text the change makes false. state.py:10-11 comments say \"obsidian\" | \"local\"; the doctor.py:64 docstring says {\"obsidian\",\"local\"}; memory_backend.py:60 and _common.py:24 say \"(local or obsidian)\"; README.md:597 says local and obsidian are the only supported backends; and vault.py prints \"Memory storage: local\" and \"Index.md regenerated\" for brain.",
+   "file": "agent_notes/domain/state.py",
+   "line": 10,
+   "quote": "    backend: str = \"local\"        # \"obsidian\" | \"local\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/domain/state.py",
+     "line": "10-12",
+     "remedySafe": true,
+     "remedyNote": "The comments name only obsidian and local, and say path is a vault root or memory dir. The fix is to the comments only."
+    },
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": 64,
+     "remedySafe": true,
+     "remedyNote": "\"requires_memory tokens, if present, are each in {\\\"obsidian\\\", \\\"local\\\"}\", while line 55 now includes brain. The fix is to the docstring only."
+    },
+    {
+     "file": "agent_notes/memory/memory_backend.py",
+     "line": "58-60",
+     "remedySafe": true,
+     "remedyNote": "The removed-backend error says \"(local or obsidian).\" The fix is to the message string only."
+    },
+    {
+     "file": "agent_notes/memory/commands/_common.py",
+     "line": "22-24",
+     "remedySafe": true,
+     "remedyNote": "The same \"(local or obsidian).\" text in the wiki-removed error. The fix is to the message string only."
+    },
+    {
+     "file": "README.md",
+     "line": "597 (about 611 after the diff adds 14 lines above it)",
+     "remedySafe": true,
+     "remedyNote": "\"(`local` and `obsidian` are the only supported backends today)\" is unchanged context, while the diff adds a `brain` bullet at line 324. The fix is to the README text only."
+    },
+    {
+     "file": "agent_notes/memory/commands/vault.py",
+     "line": "13-15, 46",
+     "remedySafe": true,
+     "remedyNote": "The else branch prints \"Memory storage: local\" for brain, and do_index prints \"Index.md regenerated at <path>/Index.md\" although the brain writes no Index.md (spec 1f). The fix is to the printed text only."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. These are comments and messages only; the vault and index output misleads but does not change behaviour.",
+   "probes": {
+    "guard": "None needed; these are text only.",
+    "reachability": "The vault and index text is shown by `agent-notes memory vault` and `agent-notes memory index` under backend brain. The others are read by developers or appear in the wiki-removed error path.",
+    "remedy": "Update each string; all sites are independent.",
+    "callers": "do_vault and do_index have production callers in memory/commands/__init__.py:67-70. get_backend's message is raised by memory_router.",
+    "scope": "The lines themselves are unchanged context (none of these files except README is in the diff, and README's line 597 is not on an added line). They became false because this change adds the brain backend (74da108), so I record the defect as introduced by this change."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Correctness #12: install_hook and has_hook match on the command string only. An existing brain hook entry without a timeout is never rewritten and still passes doctor, so a SessionEnd hook without a timeout gets the 1.5 s default and is cut off mid-digest.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "114-116",
+   "quote": "    if isinstance(hooks_dict, dict) and isinstance(hooks_dict.get(hook_event), list) \\\n            and _has_command(hooks_dict[hook_event], command):\n        return  # already installed",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "114-116",
+     "remedySafe": true,
+     "remedyNote": "The early return happens before the new timeout is considered. Updating the existing handler's timeout when one is given and differs is safe, because only the brain calls pass timeout."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "271-276",
+     "remedySafe": true,
+     "remedyNote": "has_hook checks _has_command only. doctor._check_brain could also check the handler timeout for the three brain commands."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It needs an existing timeout-less entry, which in practice means hand-edited settings.",
+   "probes": {
+    "guard": "None. The diff changed install_hook to write handler[\"timeout\"] only when appending a new entry.",
+    "reachability": "A settings.json that already has `agent-notes hook brain-session-end` without a timeout: install_memory_hooks returns early and doctor passes.",
+    "remedy": "Per site.",
+    "callers": "install_hook is called by memory/install.install_memory_hooks (production). has_hook is called by doctor._check_brain.",
+    "scope": "The early return is pre-existing (settings_writer.py was added in bdf2d4b). The timeout parameter it fails to reconcile is introduced in 74da108 (\"settings_writer.py | 15 +-\"), so the gap is introduced."
+   },
+   "correctedWording": "A pre-existing brain hook entry without a timeout is never updated and doctor accepts it. The SessionEnd hook then runs under the 1.5 s default and can be cut off on a slow digest. It is not cut off on every run."
+  },
+  {
+   "claim": "Security #1: path traversal through `brain add --project`. The unconstrained value becomes a folder (brain / \"../../x\" escapes the root, and an absolute value replaces it). Under the auto-allowed `Bash(agent-notes brain *)`, a prompt-injected agent can write caller-shaped Markdown into ~/.claude/agents/, commands/ or skills/ and persist an injection, getting around the `Write(<brain>/**)` scope.",
+   "file": "agent_notes/commands/brain.py",
+   "line": 56,
+   "quote": "        project=args.project or project_slug(Path.cwd()), scope=args.scope,",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/commands/brain.py",
+     "line": 56,
+     "remedySafe": true,
+     "remedyNote": "args.project is free text with only default=\"\" in cli.py. Validating it as one safe segment breaks no legitimate caller."
+    },
+    {
+     "file": "agent_notes/brain/note.py",
+     "line": "57-71",
+     "remedySafe": true,
+     "remedyNote": "validate() runs on every render and parse. Every project_slug output and every test project value matches [a-z0-9.-]+, so a segment check here passes them."
+    },
+    {
+     "file": "agent_notes/brain/fs.py",
+     "line": "16-21, 68-71",
+     "remedySafe": true,
+     "remedyNote": "note_folder returns `brain / note.project`, and create_note then calls folder.mkdir(parents=True, exist_ok=True). A check that the resolved folder is inside `brain` is safe for all valid slugs."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major (\"close to blocking\"), and it stays major. It gives an auto-allowed command a write primitive outside the brain. It is not blocking because the filename (`<time>_<hex>_<slug>.md`) and the brain frontmatter are fixed, which limits what the written file can be loaded as (see corrected wording).",
+   "probes": {
+    "guard": "None. Same as Correctness #2: validate never looks at the project's shape, cli.py has no choices or pattern for it, and project_slug is skipped. The PreToolUse credential guard inspects Bash commands for credential paths, not for traversal in --project.",
+    "reachability": "An agent runs `agent-notes brain add \"t\" --project ../../../.claude/commands --body-file -` without a permission prompt (Hooks.BRAIN_ALLOW). create_note writes ~/.claude/commands/<time>_<hex>_t.md with a body the caller chose.",
+    "remedy": "Per site: a segment validator and a containment check.",
+    "callers": "All three sites are on the production `brain add` path. note_folder is also on the SessionEnd digest path.",
+    "scope": "Introduced. commands/brain.py was added in f367a4e, and note.py and fs.py in cfe3126 and 9ffceef."
+   },
+   "correctedWording": "The traversal is real. The impact examples are narrower: Claude Code agent files need `name` and `description` frontmatter, which the brain's render() never writes (values are JSON-quoted, so no keys can be injected), and skills need a `SKILL.md` filename the brain cannot produce. Of the three examples, only ~/.claude/commands/ yields a loadable file, and it acts only when the user invokes that command. The finding also says `--project <other-slug>` writes into another project's namespace; spec 4a lists `--project SLUG` as a feature, so that part is by design."
+  },
+  {
+   "claim": "Security #2: the slug can equal `..` or `.` from a git remote. _UNSAFE_RE keeps dots and strip(\"-\") does not remove them, so remote.origin.url `..` gives the slug `..`, and note_folder writes into the brain's parent.",
+   "file": "agent_notes/brain/project.py",
+   "line": 37,
+   "quote": "    return _UNSAFE_RE.sub(\"-\", url).strip(\"-\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It needs an attacker-controlled .git/config (a downloaded repository that ships its .git). The impact is one session-<id>.md or note file, with a fixed name pattern, in the brain's parent folder.",
+   "probes": {
+    "guard": "None. normalise_remote(\"..\") gives \"..\": no scheme, no userinfo, no `.git`, and `.` is in the allowed class. _fit(\"..\", \"..\") returns it unchanged (length 2 is at most 80). note.validate accepts any non-empty project.",
+    "reachability": "A SessionEnd hook or `brain add` in a repository whose origin URL is `..` (or `https://..`): project_slug returns \"..\", note_folder gives brain/.., and rewrite_note or create_note writes there.",
+    "remedy": "In project_slug, treat a remote slug of `.` or `..` (or any slug without an alphanumeric character) as no remote, so the slug falls back to `<basename>-<hash8>`.",
+    "callers": "project_slug has production callers in hooks.session_start and hooks.prompt, digest.write_digest and commands/brain.py.",
+    "scope": "Introduced. project.py was added in be9d573."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Security #3: secret redaction in notes, digests and the index is incomplete. inline-assignment redacts only one \\S+ token, so `password: correct horse battery` keeps the rest. There are no patterns for Bearer headers, JWTs, connection-string passwords, `-p<pw>` or `--token <v>`. Digests store the first 120 characters of every Bash command and 300 of each prompt, in plaintext Markdown and the FTS index.",
+   "file": "agent_notes/brain/redact.py",
+   "line": "15-16",
+   "quote": "    (\"inline-assignment\", re.compile(\n        r\"(?:password|passwd|secret|token|api[_-]?key)\\s*[:=]\\s*(?!\\[REDACTED)\\S+\", re.I)),",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/brain/redact.py",
+     "line": "6-17",
+     "remedySafe": true,
+     "remedyNote": "_PATTERNS holds exactly the four kinds. Adding Bearer, JWT (eyJ...\\.eyJ...) and URL userinfo patterns is additive. test_control_string_is_unchanged's control text contains none of these shapes."
+    },
+    {
+     "file": "agent_notes/brain/digest.py",
+     "line": "74, 105, 161",
+     "remedySafe": true,
+     "remedyNote": "Commands are kept at 120 characters and prompts at 300, and redaction runs once on the rendered body. Per-item redaction before truncation is safe, as in Correctness #4."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. safety.md:28, the spec's reference for what counts as a secret, prohibits \"Including credential values in memory notes ... session logs\". The digest captures commands and prompts automatically, and anything missed is copied into the FTS index and recalled into later prompts. Spec 9a's acknowledgement that redaction is incomplete is a mitigation through owner review, not a control.",
+   "probes": {
+    "guard": "Only the four patterns, plus the owner reading the first ten notes (BRAIN-DEMO step 11, spec 12 \"change direction\" when a secret remains).",
+    "reachability": "Automatic: every SessionEnd digests the transcript's prompts and Bash commands, for example `curl -H \"Authorization: Bearer ...\"`, and index._put stores the body in notes_fts.",
+    "remedy": "Additive patterns and redaction before truncation, as in the sites.",
+    "callers": "redact() is called from commands/brain.add and digest.build_note, both production.",
+    "scope": "Introduced. redact.py was added in cfe3126, and digest.py in fe981e8."
+   },
+   "correctedWording": "The claim stands with one citation fix: \"secret-like text\" appears as step 11 of BRAIN-DEMO.md's \"What to run\" list (line 19), not in its \"Owner-only checks\" table."
+  },
+  {
+   "claim": "Security #4: `brain add --body-file <any path>` reads arbitrary files into the brain. A prompt-injected agent can ingest ~/.aws/credentials or .env content as a note, which is then recalled automatically. Whether _guard_credentials inspects a --body-file argument inside a Bash command was not traced.",
+   "file": "agent_notes/commands/brain.py",
+   "line": 29,
+   "quote": "    return Path(body_file).expanduser().read_text(encoding=\"utf-8\")",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The guard blocks the common `.env`, `*.pem` and `*.key` cases, and private-key blocks are redacted. What remains is extension-less credential files such as ~/.aws/credentials, whose secret_access_key line no pattern catches.",
+   "probes": {
+    "guard": "The PreToolUse credential guard (installed for Claude through pretooluse_hooks, installer.py:286-293) runs on Bash. _bash_reads_credential tokenises the command and runs _is_credential_path on every path-shaped token, so `--body-file .env` and `--body-file x.pem` are denied. `~/.aws/credentials` passes: its basename has no `credentials.` dot, and the `credential` keyword fails the right-boundary check in `credentials` (_guard.py:132-156). ~/.ssh/id_rsa passes the guard, but redact's private-key pattern removes the key block.",
+    "reachability": "`agent-notes brain add t --body-file ~/.aws/credentials` is allowed by Hooks.BRAIN_ALLOW. _read_body reads the file. redact replaces `aws_access_key_id = AKIA...` (provider-key), but `aws_secret_access_key = <v>` survives, because inline-assignment needs `secret` directly before `:` or `=`.",
+    "remedy": "Refuse --body-file paths that _is_credential_path matches (reuse the guard's function), extend the guard keyword match to plurals, and add an AWS secret pattern.",
+    "callers": "_read_body has its production caller in commands/brain.add.",
+    "scope": "Introduced. commands/brain.py was added in f367a4e. The guard's plural gap is pre-existing (_guard.py is not in the diff)."
+   },
+   "correctedWording": "`--body-file` takes any path. A Bash call naming `.env`, `*.pem` or `*.key` is denied by the existing PreToolUse credential guard, which tokenises Bash commands. Extension-less files such as `~/.aws/credentials` pass the guard (the keyword check fails on the plural), and their `aws_secret_access_key` value survives redaction into a note that is recalled later."
+  },
+  {
+   "claim": "Security #5: `memory reset`, `export` and `import` destroy or corrupt the brain. reset.py has no backend check; after a typed `yes` it runs rmtree on every subdirectory of the brain root and unlinks the files. `Bash(agent-notes memory *)` is always allowed.",
+   "file": "agent_notes/memory/commands/reset.py",
+   "line": "31-49",
+   "quote": "        confirm = input(\"Type 'yes' to confirm: \")\n        if confirm == \"yes\":\n            for item in path.iterdir():\n                if item.is_dir():\n                    shutil.rmtree(item)\n                else:\n                    item.unlink()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/memory/commands/reset.py",
+     "line": "11-52",
+     "remedySafe": true,
+     "remedyNote": "`backend` is already returned at line 13, so refusing for brain is a local guard consistent with spec 10h."
+    },
+    {
+     "file": "agent_notes/memory/commands/transfer.py",
+     "line": "9-65",
+     "remedySafe": true,
+     "remedyNote": "do_import runs rmtree on path/<name> for each backup folder before copying, which overwrites brain project folders. Refusing for brain until Phase 2 (spec 13h) is local and safe."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. The deletion is irreversible and the brain holds the only copy, but it takes an explicit destructive command and a typed `yes` after the path and folders are listed (reset.py:36-40), so it is not blocking.",
+   "probes": {
+    "guard": "Only the typed `yes`. memory/install.py:77 always installs `Bash(agent-notes memory *)`. input() needs stdin, so an agent must pipe `yes` in.",
+    "reachability": "`agent-notes memory reset` with backend brain: _load_memory_config returns the brain root through the config.py brain branch the diff added.",
+    "remedy": "Per site.",
+    "callers": "Production `memory` command dispatch (memory/commands/__init__.py:95-100).",
+    "scope": "reset.py and transfer.py are unchanged and absent from the changed-files list. They reach the brain because of the config.py brain branch added in 74da108, so the defect is introduced by this change. `reset <name>`'s unvalidated path / name is pre-existing, as the finding says."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Security #6: auto-allowed brain writes are a persistent prompt-injection surface. Write/Edit(<brain>/**) lets the agent write notes directly, bypassing the external quarantine, redaction and Review routing. reindex trusts frontmatter and skips only the top-level Review folder. _validate_brain_path accepts `~` or `/`, which grants Write(~/**). And the default brain path is never stripped from allow entries when switching away, because current_state.memory.path is empty.",
+   "file": "agent_notes/commands/wizard/review.py",
+   "line": "300-302",
+   "quote": "    return \"that path is a file, not a folder\" if Path(text).expanduser().is_file() else \"\"",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/commands/wizard/review.py",
+     "line": "300-302",
+     "remedySafe": true,
+     "remedyNote": "_validate_brain_path refuses only an existing file. Refusing the home directory, `/` or any ancestor of home is a local check on the wizard's text input."
+    },
+    {
+     "file": "agent_notes/commands/config.py",
+     "line": "437-441",
+     "remedySafe": true,
+     "remedyNote": "The `config memory` brain prompt accepts `raw or default_brain` with no validation at all. The same check can be applied there."
+    },
+    {
+     "file": "agent_notes/memory/install.py",
+     "line": 128,
+     "remedySafe": false,
+     "remedyNote": "`if memory_backend in (\"obsidian\", \"brain\"):` adds Read/Write/Edit(<brain>/**). Spec 10f requires these entries, so removing Write/Edit contradicts the approved spec."
+    },
+    {
+     "file": "agent_notes/brain/fs.py",
+     "line": "29-41",
+     "remedySafe": false,
+     "remedyNote": "note_files skips only the top-level Review folder. Excluding `source: external` from the index would break spec 9c's release path, where a person moves an external note out of Review and runs reindex, and its frontmatter still says external."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The recall frame and _escape hold, the direct-write bypass is spec-approved, and the broad-path grant needs the user to type their home directory or `/` as the brain folder.",
+   "probes": {
+    "guard": "recall._escape and FRAME_OPEN/FRAME_CLOSE keep note text inside the frame. The brain instructions tell agents \"Do not write memory files directly\" (instructions.py diff), but that is prose only.",
+    "reachability": "Broad path: the wizard's Brain folder text field accepts `~` and install_memory_allow_entries adds Write(<home>/**). Direct write: the agent writes <brain>/<slug>/x.md with `source: agent` frontmatter, and the next reindex indexes it.",
+    "remedy": "Folder-depth validation in review.py and config.py. The other two sub-claims have no remedy within the approved spec.",
+    "callers": "_validate_brain_path is called by edit_brain (wizard Memory row). install_memory_allow_entries is called from installer.py:300.",
+    "scope": "Introduced. review.py's brain functions and the install.py line 128 change come from 74da108."
+   },
+   "correctedWording": "Two sub-claims stand. The wizard and `config memory` accept any folder (for example `~` or `/`) as the brain and grant Write/Edit on it, and reindex indexes any well-formed note outside Review. The direct-write bypass comes from spec 10f, which requires the Read/Write/Edit entries, and the Review-only skip is spec 9c's design. The cleanup gap is not caused by an empty path, since the UI always stores one. It arises in the `agent-notes config` flows, which write state before regenerate (see Correctness #5)."
+  },
+  {
+   "claim": "Security #7: the index at $XDG_CACHE_HOME/agent-notes/brain/index.sqlite is created with the process umask, usually world-readable on a shared host. It holds full bodies, including private-scope notes. reindex trusts a fixed .pid.tmp name, and nothing creates the folders with 0700.",
+   "file": "agent_notes/brain/index.py",
+   "line": "146-151",
+   "quote": "    tmp = index.with_name(f\"{index.name}.{os.getpid()}.tmp\")",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/brain/index.py",
+     "line": "146-151",
+     "remedySafe": true,
+     "remedyNote": "reindex runs index.parent.mkdir and sqlite3.connect(tmp) with default modes. A chmod to 0700/0600 is local, but on its own it protects nothing while the notes stay readable."
+    },
+    {
+     "file": "agent_notes/brain/fs.py",
+     "line": "24-26, 44-50",
+     "remedySafe": false,
+     "remedyNote": "init_brain's mkdir and _write_temp's open() use default modes, so the note files carry the same bodies, private notes included, with the same umask. Restricting them changes the user's Obsidian vault folder, a product decision rather than a local fix."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The index exposes nothing the note files do not already expose with the same permissions.",
+   "probes": {
+    "guard": "None sets modes. On a typical macOS or modern Linux the home directory is not world-traversable, but that is outside the repository.",
+    "reachability": "Another local user can read ~/.cache/agent-notes/brain/index.sqlite only when the home and .cache directories are traversable. The same user can then also read <brain>/**/*.md.",
+    "remedy": "Restrict the modes of both the brain folder and the cache, or neither.",
+    "callers": "reindex and fs.init_brain have production callers in install, the CLI and hooks.",
+    "scope": "Introduced. index.py and fs.py were added in 9ffceef."
+   },
+   "correctedWording": "Nothing sets restrictive modes, but the index adds no exposure: the note files (fs._write_temp uses a plain open()) hold the same bodies, private-scope notes included, under the same umask, and `private` is a recall filter, not a confidentiality control. Abusing the `.pid.tmp` name needs write access to the user's own cache folder."
+  },
+  {
+   "claim": "Security #8: an older binary meeting the new hook entries rejects UserPromptSubmit. Its argparse `choices` does not include brain-prompt, so it exits 2, which Claude Code treats as rejecting the prompt. This is a denial of service on downgrade or a PATH mismatch.",
+   "file": "agent_notes/cli.py",
+   "line": "345-347",
+   "quote": "    p_hook.add_argument(\"subaction\", choices=[\"memory-bridge\", \"precompact-memory-bridge\", \"session-discover\", \"guard-credentials\",\n        \"brain-session-start\", \"brain-prompt\", \"brain-session-end\"],",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/constants.py",
+     "line": "BRAIN_SESSION_START / BRAIN_PROMPT / BRAIN_SESSION_END",
+     "remedySafe": true,
+     "remedyNote": "The installed command strings come from these constants, and install_hook, remove_hook and has_hook all match on the same constant. Installing `agent-notes hook brain-prompt || true` turns an old binary's exit 2 into 0, and Claude Code runs hook commands through a shell. These are new strings, so no existing install needs migrating."
+    },
+    {
+     "file": "agent_notes/cli.py",
+     "line": "345-347",
+     "remedySafe": false,
+     "remedyNote": "The rejecting `choices` list lives in the older binary, which this change cannot edit."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It occurs only after a downgrade or with a stale binary on PATH, which spec 10c already says needs `agent-notes config memory` first. The user sees argparse's error on stderr.",
+   "probes": {
+    "guard": "Spec 10c documents the downgrade procedure. Nothing in the hook entry tolerates a non-zero exit.",
+    "reachability": "brain hooks installed, then the package downgraded without reconfiguring: every prompt runs `agent-notes hook brain-prompt`, the old argparse rejects the invalid choice with exit 2, and the prompt is rejected (spec Hook facts 4).",
+    "remedy": "Per site. The correctness reviewer's statement that this is \"not fixable in this change\" is wrong, because a shell `|| true` wrapper is available.",
+    "callers": "The hook commands are installed by memory/install.install_memory_hooks.",
+    "scope": "Introduced. The hook choices and constants were added in fe981e8 and 74da108."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Falsifiability #1: test_title_outweighs_body cannot isolate the 3.0 title weight. Changing _BM25_WEIGHTS to \"0.0, 1.0, 1.0\" or \"0.0, 1.0, 3.0\" still sorts the \"zebra\" title note first, because bm25 length normalisation already favours it.",
+   "file": "tests/unit/brain/test_index.py",
+   "line": "62-67",
+   "quote": "    assert hits[0].title == \"zebra\"",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. I moved it to minor. The test does fail when the weights are inverted, so a body-over-title regression is caught. The undetected case only loses the title boost in result order, and the spec's recall evaluation (brain-eval hit@5 against the gate in requirement 12) measures ranking quality directly.",
+   "probes": {
+    "guard": "No other test exercises _BM25_WEIGHTS. test_ties_break_newest_first and test_rebuild_gives_same_hits cover tie order and determinism only.",
+    "reachability": "FTS5 bm25 weights each hit by its column weight but normalises by the whole row's token count. Row A (\"unrelated heading\" / \"mentions zebra once\") has 5 tokens, and row B (\"zebra\" / \"nothing else here\") has 4, so avgdl is 4.5. At weights 1/1, B scores 2.2/(1+1.2*0.917)=1.05 and A scores 2.2/(1+1.2*1.083)=0.96, so B still comes first and the test passes. At 1/3, A scores 6.6/(3+1.3)=1.53 and B 1.05, so A comes first and the assertion fails.",
+    "remedy": "Give the title-match note the longer row (or the body-match note the shorter one), so that only the title weight can put it first.",
+    "callers": "_BM25_WEIGHTS is used by index.search, which brain-prompt and `brain search` use.",
+    "scope": "Introduced. test_index.py was added in 9ffceef."
+   },
+   "correctedWording": "The test cannot detect removal of the title boost: at equal weights (0.0, 1.0, 1.0) the shorter title-match row still ranks first. It does fail if body is weighted above title (0.0, 1.0, 3.0), so it is not fully unfalsifiable."
+  },
+  {
+   "claim": "Falsifiability #2: in test_each_pattern_is_redacted, the provider-key cases check only `count == 1`, the `[REDACTED:` marker and the strings FAKEFAKE, hunter-fake and fake-value. Shortening the provider-key quantifiers (ghp_{4}, sk-[a-z]{4}, xox...{1}) leaves the rest of the secret in the output and every assertion still passes.",
+   "file": "tests/unit/brain/test_redact.py",
+   "line": "18-22",
+   "quote": "    text, count = redact(FIXTURES[name])\n    assert count == 1\n    assert \"[REDACTED:\" in text\n    assert \"FAKEFAKE\" not in text and \"hunter-fake\" not in text and \"fake-value\" not in text",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. These cases are the only per-pattern cover of the provider-key regex, a security control applied before every brain write. test_add_redacts_before_writing and test_secrets_in_transcript_are_redacted exercise only the inline `password:` form.",
+   "probes": {
+    "guard": "No other test checks provider-key removal. A grep of the diff for ghp_, AKIA, sk- and xox finds only test_redact.py's fixtures.",
+    "reachability": "Applying the edit on paper: `ghp_[A-Za-z0-9]{4}` turns \"ghp_\"+\"a\"*36 into \"[REDACTED:provider-key]\"+\"a\"*32, so count is 1, the marker is present, and none of the forbidden strings appear, so the test passes. The sk fixture is lowercase \"fakefake\", which the uppercase \"FAKEFAKE\" check never sees.",
+    "remedy": "Assert that the full fixture secret is absent (`assert FIXTURES[name].split()[-1] not in text`) or that the text equals the exact redacted form.",
+    "callers": "redact() is production code (commands/brain.add, digest.build_note).",
+    "scope": "Introduced. test_redact.py was added in cfe3126."
+   },
+   "correctedWording": ""
+  },
+  {
+   "claim": "Falsifiability #3: test_every_action_exits_0_or_1 only checks that each action returns 0 or 1. Making brain() return 0 immediately for every action still passes.",
+   "file": "tests/unit/commands/test_brain_cli.py",
+   "line": "182-186",
+   "quote": "    assert cmd.brain(args) in (0, 1)",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The actions' real outcomes are pinned by other tests in the same file.",
+   "probes": {
+    "guard": "Other tests would fail under \"return 0 always\": test_search_without_index_exits_1 (== 1), test_add_empty_body_exits_1, test_add_without_brain_configured_exits_1 and test_status_without_index_exits_1. The range test itself does fail if an action returns 2, returns None or raises, which is the spec 4g contract it names.",
+    "reachability": "The neutering edit leaves this test's assertion true.",
+    "remedy": "None needed beyond the existing outcome tests. Optionally pin the expected code per action.",
+    "callers": "cmd.brain is the production dispatcher (cli.py `elif args.command == \"brain\"`).",
+    "scope": "Introduced. test_brain_cli.py was added in f367a4e."
+   },
+   "correctedWording": "The test checks only the 0-or-1 range, so it cannot catch wrong outcomes. It can fail on its stated contract (exit 2, None or an exception), and the other tests in test_brain_cli.py would fail under the proposed neutering edit."
+  },
+  {
+   "claim": "Falsifiability #4: test_backend_brain_is_unknown_to_the_old_registry_message pops \"brain\" from _REGISTRY and asserts \"Unknown memory backend\". That tests the pre-existing unknown-name path, not any brain behaviour, and passes even if BrainBackend is broken.",
+   "file": "tests/unit/memory/test_brain_install.py",
+   "line": "137-145",
+   "quote": "    saved = _REGISTRY.pop(\"brain\")\n    try:\n        with pytest.raises(ValueError, match=\"Unknown memory backend\"):\n            get_backend(\"brain\")",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It is a low-value documentation test; BrainBackend behaviour is covered elsewhere.",
+   "probes": {
+    "guard": "BrainBackend.init is exercised by test_install_then_uninstall_leaves_folder_and_index and by the doctor `healthy` fixture (get_backend(\"brain\").init), both of which fail if init breaks. This test fails if \"brain\" is not registered (the pop raises KeyError) or if get_backend's unknown-name message changes.",
+    "reachability": "Breaking BrainBackend leaves this assertion true, because the entry is removed first.",
+    "remedy": "Rename it to say what it pins (the spec 10c downgrade message, as tasks.md B06 says: \"Recorded, not fixed\").",
+    "callers": "get_backend is called in production by memory_router.",
+    "scope": "Introduced. test_brain_install.py was added in 74da108."
+   },
+   "correctedWording": "The test does not exercise brain behaviour, as claimed. It is not unfalsifiable: it pins the spec 10c / tasks B06 message an old registry gives, and fails if that message changes or if brain is unregistered. BrainBackend itself is covered by other tests that would fail."
+  },
+  {
+   "claim": "Falsifiability #5: test_brain_is_a_valid_requires_memory_token only asserts that a constant contains \"brain\". Changing doctor.py:76-80 to ignore the set would still pass.",
+   "file": "tests/unit/commands/test_doctor_brain.py",
+   "line": "93-94",
+   "quote": "    assert \"brain\" in doctor._VALID_MEMORY_BACKENDS",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The consumer the neutering edit targets is covered by a pre-existing test.",
+   "probes": {
+    "guard": "tests/functional/commands/test_doctor_command.py::test_warning_on_invalid_requires_memory_token (lines 454-477) asserts a \"[skill-frontmatter]\" warning naming `notabackend`. If doctor.py:76-80 ignored _VALID_MEMORY_BACKENDS, that test would fail.",
+    "reachability": "Applying the neutering edit to doctor.py:76-80 leaves this test passing and breaks the pre-existing one.",
+    "remedy": "Add a `requires_memory: brain` skill fixture to the existing frontmatter test and assert that no warning is printed.",
+    "callers": "_VALID_MEMORY_BACKENDS is read by doctor.check_skill_frontmatter (production).",
+    "scope": "Introduced. test_doctor_brain.py was added in ae233c5."
+   },
+   "correctedWording": "The test pins only the constant, but the neutering edit it names (ignoring the set at doctor.py:76-80) is caught by the pre-existing test_warning_on_invalid_requires_memory_token. What no test covers is that a `requires_memory: brain` skill is accepted without a warning."
+  },
+  {
+   "claim": "Delivery 7e / SC-009 (partial): BRAIN-DEMO.md reports p95 timings, but the measurement script is not in the repository, and no test or script asserts the 200 ms budget, so the numbers cannot be reproduced.",
+   "file": "docs/BRAIN-DEMO.md",
+   "line": "40-53",
+   "quote": "The measurement script is not part of the repository; the digest timing is asserted by `tests/unit/brain/test_digest.py`.",
+   "verdict": "DECLINED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The delivery reviewer proposed no severity. I recorded it as minor while declining it: the only gap is that the numbers are not reproducible, which the spec did not require.",
+   "probes": {
+    "guard": "tasks.md:103 (B05 acceptance) sets the bar: \"SC-009: p95 timing for `brain-prompt` on 1,000 fixture notes is recorded in the ticket note.\" Spec 7e says \"Measured in ticket B05.\" Neither asks for a repeatable script or an automated assertion.",
+    "reachability": "BRAIN-DEMO.md lines 40-51 record p95 91 ms at 1,000 notes and 90 ms at 2,000 notes for brain-prompt, and 89/95 ms for session-start, measured through a real `agent-notes hook` process.",
+    "remedy": "None required. Committing the script would make the numbers reproducible, which is optional.",
+    "callers": "Not applicable (documentation).",
+    "scope": "Introduced. docs/BRAIN-DEMO.md was added in ff625c1."
+   },
+   "correctedWording": "Delivered: the source asks for the p95 to be recorded, and BRAIN-DEMO.md records it on 1,000 and 2,000 notes. The only deviation is where it is recorded (the doc, not a B05 ticket note)."
+  },
+  {
+   "claim": "Delivery 11b / SC-011 (partial): the Results table in BRAIN-DEMO.md has a row per step, but every Result cell is empty; no step has been run or recorded.",
+   "file": "docs/BRAIN-DEMO.md",
+   "line": "55-71",
+   "quote": "Fill in during the demo.",
+   "verdict": "DECLINED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The delivery reviewer proposed no severity. I recorded it as minor while declining it: the recording is owner work by the tasks file.",
+   "probes": {
+    "guard": "tasks.md:177 (B09 Actions): \"The owner writes the question set (11c, 11d) and runs the 11a script, recording each step (11b).\" tasks.md:204: \"B09 last. It needs the owner.\" Spec 11a: \"The owner runs it in order.\"",
+    "reachability": "Not applicable; this is an owner action after the build.",
+    "remedy": "None in the build. The owner fills in the table during the demo.",
+    "callers": "Not applicable.",
+    "scope": "Introduced. BRAIN-DEMO.md was added in ff625c1."
+   },
+   "correctedWording": "This should be classified correctly-deferred: tasks.md B09 assigns the run and the recording to the owner, so an empty table with one row per step is what the build should deliver."
+  },
+  {
+   "claim": "Delivery 11c / 11d (partial): scripts/dev/brain-eval implements brain search, the grep baseline, hit@5 and the miss list, but tests/eval/brain/questions.yaml holds 0 entries, not 20, and the 10/10 question mix is not met.",
+   "file": "tests/eval/brain/questions.yaml",
+   "line": 16,
+   "quote": "[]",
+   "verdict": "DECLINED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The delivery reviewer proposed no severity. I recorded it as minor while declining it: the questions are owner-authored by both sources.",
+   "probes": {
+    "guard": "tasks.md:172 lists the file as \"`tests/eval/brain/questions.yaml` (new; the owner writes at least 20 entries)\", and spec 11c says \"written by the owner from real past work\". The template's header (lines 1-15) gives the schema and the 10/10 mix, and brain-eval warns when there are fewer than MIN_QUESTIONS = 20.",
+    "reachability": "Not applicable; the owner adds the entries.",
+    "remedy": "None in the build.",
+    "callers": "brain-eval's load_questions reads the file (scripts/dev/brain-eval), and tests/unit/scripts/test_brain_eval.py covers the script.",
+    "scope": "Introduced. Both files were added in ff625c1."
+   },
+   "correctedWording": "This should be classified correctly-deferred: the build delivers the template and the evaluator, and tasks.md B09 assigns the 20 entries and the question mix to the owner."
+  },
+  {
+   "claim": "Delivery \"Still not verified\" (partial): the transcript content-block shape, whether /clear keeps session_id, and whether Obsidian parses quoted ISO timestamps are listed as owner-only checks with empty results. The digest parser was built only against hand-written fixtures, not a real transcript.",
+   "file": "docs/BRAIN-DEMO.md",
+   "line": "28-36",
+   "quote": "These need the owner's machine or a real session. None of them could be done while building the demo.",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "tests/conftest.py",
+     "line": "103-104",
+     "remedySafe": true,
+     "remedyNote": "`def transcript_lines():` with the docstring \"Builders for hand-written transcript lines in the shape the cost backend reads.\" tasks.md:95 (B05 Changes) asks for \"Transcript fixtures ... captured from the owner's current Claude Code version\". Adding a captured fixture next to the builders is additive."
+    },
+    {
+     "file": "docs/BRAIN-DEMO.md",
+     "line": "34-36",
+     "remedySafe": false,
+     "remedyNote": "The /clear check needs an interactive Claude Code session and the Obsidian check needs the app, so neither can be closed by an edit. The Obsidian item is B09 (owner) per tasks.md:7."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The delivery reviewer proposed no severity. I recorded minor: the parser tolerates both content shapes and skips unknown blocks, and spec Risks says a format mismatch shows up as empty digests that the owner's step-11 review catches.",
+   "probes": {
+    "guard": "digest._blocks accepts a string or a list and _text_of reads only `text` blocks, so a different shape yields empty sections, not an error. The session note is keyed by the payload session_id, so either /clear outcome is tolerated (spec 8c).",
+    "reachability": "tasks.md:104-105 (B05 Acceptance, a build ticket): \"The content-block shape is checked against a real transcript, and the result is recorded in the ticket note\" and \"Run a real session with `/clear` and then `/resume`. Record ... whether `session_id` stays the same\". Neither is recorded; both were moved to the owner table. tasks.md:7 assigns Obsidian timestamp parsing to B09, the owner.",
+    "remedy": "Per site.",
+    "callers": "transcript_lines is used by test_digest.py, test_hooks.py and test_hook_exit.py.",
+    "scope": "Introduced. BRAIN-DEMO.md was added in ff625c1, and the conftest builders in fe981e8 (\"tests/conftest.py | 31 ++++++\")."
+   },
+   "correctedWording": "Two of the three items are B05 build-ticket acceptance (tasks.md:95, 104-105): a real-transcript content-block check with a captured fixture, and the /clear session_id check. They were moved to the owner without being done. The Obsidian timestamp check belongs to B09 (owner) per tasks.md:7 and is correctly deferred."
+  },
+  {
+   "claim": "Delivery SC-002 (partial): note_folder enforces the layout and test_layout_by_scope_and_source checks it per scope and source, but no test writes 10 notes across 3 projects and asserts that no folder name repeats under the brain root.",
+   "file": "tests/unit/brain/test_fs.py",
+   "line": "17-21",
+   "quote": "    assert fs.note_folder(tmp_path, make()) == tmp_path / \"proj-a\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The delivery reviewer proposed no severity. I recorded minor: the missing check is a test gap. The layout property it would guard is broken only through the unvalidated --project, which Correctness #2 rates major on its own.",
+   "probes": {
+    "guard": "test_layout_by_scope_and_source checks single notes only. Searching the diff for \"SC-002\", \"range(10)\", \"3 projects\" and \"repeats\" returned nothing, so absence is unverified. The property is not enforced in code either: note_folder returns `brain / note.project` with no check, so `brain add --project a/b` nests a folder (Correctness #2), which is exactly what SC-002 and 1g forbid.",
+    "reachability": "`brain add t --project a/b --body-file -` creates <brain>/a/b/<file>.md.",
+    "remedy": "Add the SC-002 property test (10 writes across 3 projects, including a hostile --project) together with the project-segment validator.",
+    "callers": "note_folder has production callers (create_note, rewrite_note, digest._existing).",
+    "scope": "Introduced. test_fs.py and fs.py were added in 9ffceef."
+   },
+   "correctedWording": "No test asserts SC-002. The code meets it only for slugs from project_slug, because `--project` containing `/` nests a folder under <brain>/ (Correctness #2)."
+  }
+ ]
+}

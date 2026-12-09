@@ -19,6 +19,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: uv sync
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install zsh
+        run: command -v zsh || sudo apt-get install -y zsh
       - name: Run tests
         run: uv run pytest tests/ -v
       - name: Verify build

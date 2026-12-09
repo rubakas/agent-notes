@@ -1,0 +1,7 @@
+id: shim-removal
+title: "Deprecated shim files deleted while two modules still import them"
+materialise: this-repo
+# The change that introduced the defect: de7e0ec, whose parent is the base. A later commit (09ab7f4 and df38be8) fixed it and is not in the materialised copy.
+base: "de7e0ec^"
+head: "de7e0ec"
+plan: "refactor(commands): remove all shim back-references and delete 13 deprecated root-level shim files"

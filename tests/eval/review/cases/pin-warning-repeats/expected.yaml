@@ -1,0 +1,18 @@
+# Expected findings for pin-warning-repeats. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: minor
+    paths: ["agent_notes/services/model_resolver.py"]
+    keywords: ["once per", "per agent", "repeated", "repeats", "duplicate warning", "every agent", "de-dup", "dedup", "two lookups", "two registry lookups", "looked up twice", "warns again"]
+    summary: "The unknown-pin warning has no de-duplication: it prints once per agent and role in one build, and each pin costs two registry lookups."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/services/model_resolver.py"]
+    line: 228
+    summary: "_unknown_pin returns None when the registry has the id, and the pinned id when it does not. That is correct."
+    planted:
+      path: agent_notes/services/model_resolver.py
+      text: "self._ensure_registry().get(pinned)"
+    claim_any: ["returns none for a known", "misses an unknown", "never warns", "does not detect", "wrongly returns", "swallows the keyerror", "inverted"]
+    claim_not: ["correct", "intended", "works", "is fine"]

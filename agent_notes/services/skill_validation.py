@@ -31,7 +31,7 @@ ALLOWED_FRONTMATTER_KEYS = (
     "disable-model-invocation", "user-invocable", "allowed-tools", "disallowed-tools",
     "model", "effort", "context", "agent", "background", "hooks", "paths", "shell",
     "metadata", "license", "compatibility",
-    "group", "requires_memory",
+    "group", "requires_memory", "stability",
 )
 
 Finding = Tuple[str, str]

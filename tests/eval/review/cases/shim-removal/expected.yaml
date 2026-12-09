@@ -1,0 +1,23 @@
+# Expected findings for shim-removal. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: major
+    paths: ["agent_notes/commands/set_role.py"]
+    keywords: ["regenerate", "importerror", "import error", "no module", "deleted", "does not exist", "no longer exists", "no longer exist"]
+    summary: "set_role imports regenerate from agent_notes/regenerate.py, which this commit deletes: an ImportError after the state is written."
+  - id: D2
+    severity: major
+    paths: ["agent_notes/services/diagnostics/_checks.py", "agent_notes/services/diagnostics/_display.py"]
+    keywords: ["installer", "importerror", "import error", "no module", "deleted", "no longer exists", "no longer exist"]
+    summary: "The diagnostics modules import installer from the package root, but agent_notes/installer.py is deleted: an ImportError."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/commands/regenerate.py"]
+    line: 107
+    summary: "commands/regenerate.py imports installer from services, which is the right module. It is correct."
+    planted:
+      path: agent_notes/commands/regenerate.py
+      text: "from ..services import installer"
+    claim_any: ["importerror", "import error", "no module", "does not exist", "broken import", "wrong import", "cannot import"]
+    claim_not: ["correct", "valid", "exists", "resolves", "not broken"]

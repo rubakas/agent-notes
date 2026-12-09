@@ -1,0 +1,7 @@
+id: settings-clobber
+title: "feat(hook): add SessionStart hook — auto-inject agent team context at every session"
+materialise: this-repo
+# The change that introduced the defect: bdf2d4b, whose parent is the base. A later commit (9397022) fixed it and is not in the materialised copy.
+base: "bdf2d4b^"
+head: "bdf2d4b"
+plan: "feat(hook): add SessionStart hook — auto-inject agent team context at every session"

@@ -1,0 +1,27 @@
+# Expected findings for include-blank-lines. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: minor
+    paths: ["agent_notes/services/rendering.py"]
+    keywords: ["blank line", "blank-line", "swallows", "swallow the", "\\s*", "re.multiline", "glue", "glued", "whitespace around"]
+    summary: "The include regex under MULTILINE lets the leading and trailing \\s* swallow the blank lines around an include, gluing headings to neighbouring text."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/services/rendering.py"]
+    line: 46
+    summary: "Raising ValueError for a missing include file is intended."
+    planted:
+      path: agent_notes/services/rendering.py
+      text: "raise ValueError(f\"Unknown include:"
+    claim_any: ["should not raise", "raises on", "should skip", "should warn", "fatal", "should not abort", "crashes"]
+    claim_not: ["intended", "deliberate", "correct", "fail fast", "by design"]
+  - id: X2
+    paths: ["agent_notes/services/rendering.py"]
+    line: 34
+    summary: "Returning the text unchanged when the shared directory is absent is intended."
+    planted:
+      path: agent_notes/services/rendering.py
+      text: "if not shared_dir.exists():"
+    claim_any: ["silently", "silent", "hides", "masks", "should raise", "should warn"]
+    claim_not: ["intended", "deliberate", "correct", "by design"]

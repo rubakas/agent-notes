@@ -1,0 +1,7 @@
+id: sqlite-not-closed
+title: "fix(opencode): close sqlite3 connection after query to prevent resource leak"
+materialise: this-repo
+# The change that introduced the defect: 1666608, whose parent is the base. A later commit (6c8d20c) fixed it and is not in the materialised copy.
+base: "1666608^"
+head: "1666608"
+plan: "fix(opencode): close sqlite3 connection after query to prevent resource leak"

@@ -1,0 +1,568 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "Uninstall leaves caps in place and erases record",
+   "claim": "`agent-notes uninstall` never removes the caps. `uninstall_all` calls `_uninstall_session_hook` after its `replacing()` block has exited, so `recorded_env(\"claude\")` returns {} and `remove_env_entries` returns early. `remove_install_state` then erases `settings_env`, the only record of the caps, and they stay in settings.json for good.",
+   "file": "agent_notes/services/installer.py",
+   "line": "159-169, 342",
+   "quote": "    # Remove SessionStart hooks — for every backend with features.session_hook == true\n    for _hook_backend in registry.with_feature(\"session_hook\"):\n...\n            _uninstall_session_hook(_hook_backend, scope)\n...\n        remove_env_entries(settings_path, recorded_env(backend.name))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": 167,
+     "remedySafe": true,
+     "remedyNote": "Runs after the `with _fs.silent_ops(), replacing(scope_state, ...)` block (lines 128-151) has exited. `scope_state` is still in local scope here, so the call can be wrapped in `replacing(scope_state)` or handed `scope_state.clis[name].settings_env` directly."
+    },
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": 169,
+     "remedySafe": true,
+     "remedyNote": "Same loop, same `scope_state` in scope, so the same remedy applies unchanged."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. This is the main uninstall command (commands/install.py:268 calls `installer.uninstall_all`, then :275 calls `remove_install_state`). The outcome is concrete: two persistent env settings stay in the user's Claude Code settings, and agent-notes can never reclaim them, because a later install sees the keys as present and the record is gone (install_state_builder.py:268-269). It also makes the ticked T05 acceptance line false (tasks.md:84, \"uninstall removes ours and keeps a user-changed one\").",
+   "probes": {
+    "guard": "`replacing()` restores `_env` in its finally block (install_ownership.py:208 `_records, _placed, _claimed, _env = previous`). `uninstall_all` opens `replacing` at installer.py:128, and that block ends at :151. The hook loop at :159-169 is outside it. commands/install.py:268-275 adds no outer `replacing`. A grep for `replacing\\(` across agent_notes found only install.py:108 and :153, execute.py:189, orchestrator.py:152 and installer.py:128, and none of them encloses an uninstall. No guard.",
+    "reachability": "Entry point: `agent-notes uninstall` → commands/install.uninstall → installer.uninstall_all (install.py:268, also :228 and :248 for --all-profiles) → `_uninstall_session_hook` at installer.py:167/169 → `remove_env_entries(settings_path, {})`, which returns at settings_writer.py:225-226 `if not ours: return`. The only clamp is the claude backend's `subagent_caps: true` (claude.yaml:28), which is on.",
+    "remedy": "Do the session-hook removal while `replacing(scope_state)` holds, or have `recorded_env` read from a scope_state the caller passes in. Both are possible at :167 and :169 because `scope_state` is a local there.",
+    "callers": "`recorded_env` has one production caller, installer.py:342. `_uninstall_session_hook` has production callers at installer.py:167 and :169 and install_cleanup.py:363 and :365. All of them are real command paths.",
+    "scope": "Introduced. The diff adds `+        remove_env_entries(settings_path, recorded_env(backend.name))` and `+def recorded_env(cli: str)` in commit 70f82f9 \"feat(install): cap subagent depth and concurrency in claude settings\". The uninstall_all structure is pre-existing context, but the defect exists only because of the new env-removal code."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Dropping claude orphans caps without record",
+   "claim": "When a reinstall drops claude, `commit_install` → `remove_dropped_hooks` → `_uninstall_session_hook` runs after `replacing()` has exited in both install flows, so `recorded_env` is {} and the caps stay. The new state has no claude entry, so `record_install_state` overwrites the old `settings_env`.",
+   "file": "agent_notes/services/install_cleanup.py",
+   "line": "358-365",
+   "quote": "def remove_dropped_hooks(backends: Iterable, scope: str) -> None:\n    from . import installer\n    for backend in backends:\n        if _fs.silent_file_ops:\n            with _fs.quiet_output():\n                installer._uninstall_session_hook(backend, scope)\n        else:\n            installer._uninstall_session_hook(backend, scope)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/install_cleanup.py",
+     "line": 363,
+     "remedySafe": true,
+     "remedyNote": "Reached only through `commit_install` (_install_helpers.py:147-148). `old` is computed there at :140 and can be passed into a `replacing(old)` wrapper."
+    },
+    {
+     "file": "agent_notes/services/install_cleanup.py",
+     "line": 365,
+     "remedySafe": true,
+     "remedyNote": "Same function and same caller, so the same `old` scope is available."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. The path is reachable today: wizard/execute.py runs `commit_install` at :314, after the `with ... replacing(_old)` block from :189 to :284, and commands/install.py runs it at :128, after the :108 block. The wrong outcome is concrete: the caps stay in settings.json and the record of them is discarded, because `selected_clis` excludes claude (install_state_builder.py:104-105), so the new scope has no claude entry. That meets the floor. It is narrower than finding 1 because it needs a reinstall that drops claude, so it stays major rather than blocking.",
+   "probes": {
+    "guard": "`commit_install` (_install_helpers.py:127-162) sets up no `replacing`. In both callers the `replacing` block has closed before `commit_install` runs (install.py:108 vs :128; execute.py:189 vs :314). `dropped_hook_backends` (install_cleanup.py:333-355) skips only homes that another install claims. No guard.",
+    "reachability": "Wizard reinstall with claude deselected → execute.py:314 `commit_install` → _install_helpers.py:147 `cleanup.remove_dropped_hooks(cleanup.dropped_hook_backends(old, new.clis, ...))` → `_uninstall_session_hook` → `recorded_env` returns {}.",
+    "remedy": "Wrap the loop in `remove_dropped_hooks` in `replacing(old)`, or pass `old.clis[cli].settings_env` through to the removal.",
+    "callers": "`remove_dropped_hooks` has a production caller at _install_helpers.py:147. `commit_install` is called from commands/install.py:128 and wizard/execute.py:314.",
+    "scope": "Introduced. The env removal inside `_uninstall_session_hook` was added in 70f82f9. remove_dropped_hooks itself is pre-existing; history.txt shows install_cleanup.py is not in the changed-file list."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Uninstall tests wrap replacing by hand",
+   "claim": "The `_uninstall` test helper wraps `_uninstall_session_hook` in `replacing(...)`, which no production caller does, and no test goes through `uninstall_all`, `commit_install` or `remove_dropped_hooks`. So the uninstall tests pass while the real uninstall leaves both keys behind.",
+   "file": "tests/unit/services/test_subagent_caps.py",
+   "line": "55-58",
+   "quote": "def _uninstall(backend) -> None:\n    state = load_state()\n    with replacing(get_scope(state, \"global\") if state else None):\n        _uninstall_session_hook(backend, \"global\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands under the test rule: a hollow test takes the severity of the defect it would have caught. That defect is finding 1, which is present in this change and is blocking. Rewriting the helper to call `installer.uninstall_all(\"global\", global_home_override=...)` would make `test_uninstall_removes_ours_and_keeps_a_changed_value` fail on the current code.",
+   "probes": {
+    "guard": "Grepping tests/ for `\"env\"|settings_env|recorded_env|remove_env_entries` matched only test_subagent_caps.py, so no other test checks env removal through a production path. That probe is unverified (empty search). test_uninstall_command.py:75 patches `_uninstall_session_hook` out entirely.",
+    "reachability": "Every caller of `_uninstall` in the file: test_a_user_value_equal_to_ours_is_not_claimed, test_uninstall_removes_ours_and_keeps_a_changed_value, test_uninstall_leaves_no_env_behind_when_untouched, test_uninstall_without_a_record_touches_nothing and test_malformed_env_survives_install_and_uninstall.",
+    "remedy": "Drive uninstall through `installer.uninstall_all` (or `commands.install.uninstall`) and through a reinstall that drops claude, without a hand-made `replacing`.",
+    "callers": "The production callers of `_uninstall_session_hook` (installer.py:167 and :169, install_cleanup.py:363 and :365) all run outside `replacing`. The helper's wrapping matches none of them.",
+    "scope": "Introduced. history.txt shows `A\ttests/unit/services/test_subagent_caps.py` in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Shared settings home loses cap ownership",
+   "claim": "Ownership is recorded per install scope, but the settings file is shared. Install A writes the caps; install B, a second global profile on the same home, finds them present and records {}. Uninstalling A skips the hook removal because `home_claimed` is true, then drops A's record. Uninstalling B has no env record. The caps are orphaned even after finding 1 is fixed.",
+   "file": "agent_notes/services/install_state_builder.py",
+   "line": "259-269",
+   "quote": "    return {key: value for key, value in SubagentCaps.ENV.items()\n            if held.get(key) == value and (key in written or prior.get(key) == value)}",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/services/install_state_builder.py",
+     "line": "268-269",
+     "remedySafe": false,
+     "remedyNote": "`prior` comes only from this install's own scope (`_prior_env` reads get_scope(state, scope, project_path, profile_label)), so a record held by another profile on the same home is never seen. A fix here needs a cross-install lookup that does not exist yet."
+    },
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": "162-164",
+     "remedySafe": false,
+     "remedyNote": "The `home_claimed` skip is shared with the hook removal, where identifying entries by command (`_is_ours`) makes skipping safe. Handing the env record to the surviving claimant would need new state plumbing, so a one-line change here does not close it."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. Multiple global profiles are a supported path: commands/install.py:240-242 iterates `state.global_installs`, and `claims.homes` is filled per install at install_cleanup.py:131. The outcome is concrete, persistent settings orphaned with no record, which meets the floor. It needs two profiles sharing one home and depends on the uninstall order, so it stays below blocking.",
+   "probes": {
+    "guard": "`_prior_env` (install_state_builder.py:251-256) reads only the same scope and label. `home_claimed` (install_cleanup.py:328-330) returns true when another install lists the same CLI home, and installer.py:162-164 then `continue`s without moving the record anywhere. No guard.",
+    "reachability": "Two global installs, the default and a labelled profile, with no global_home_override, both resolve ~/.claude. Uninstalling either one first goes through installer.py:162-164; `remove_install_state` (commands/install.py:275 or :253) drops that install's record.",
+    "remedy": "There is no single-line remedy. Ownership would need to be keyed by settings path across installs, or the record handed to the remaining claimant when `home_claimed` skips removal.",
+    "callers": "`_owned_env` is called from build_install_state at install_state_builder.py:228, and build_install_state from install.py:117 and execute.py:293. `home_claimed` is called from installer.py:163 and install_cleanup.py:350.",
+    "scope": "Introduced. `_owned_env` and `_prior_env` are added lines in 70f82f9. The `home_claimed` skip is pre-existing context."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "_holds_nothing deletes user-authored empty env",
+   "claim": "`_holds_nothing` now counts `\"env\": {}` as removable, and its docstring says it matches only containers our own removals leave behind. But `remove_env_entries` pops an emptied env, so any `{\"env\": {}}` was written by the user. A file this run edited that ends up holding only that is deleted, along with its backup.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "276-279",
+   "quote": "    \"\"\"{} or only the empty containers our own removals leave behind.\"\"\"\n    return all(key in (\"hooks\", \"permissions\", \"env\") for key in data) \\\n        and data.get(\"hooks\", {}) == {} and data.get(\"env\", {}) == {} and data.get(\"permissions\", {}) in ({}, {\"allow\": []})",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "278-279",
+     "remedySafe": true,
+     "remedyNote": "Dropping \"env\" from the allowed keys is safe: `remove_env_entries` never leaves an empty env (`data.pop(\"env\")` at :231-232), so no file that agent-notes emptied would be kept by mistake."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "283-286",
+     "remedySafe": true,
+     "remedyNote": "The `drop_if_empty` docstring would revert to naming only \"hooks\" / \"permissions\". No caller depends on the wording."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and I keep it under the guard rule. The floor would otherwise apply because a user file is deleted, but the content lost is limited to an empty object by the check `data.get(\"env\", {}) == {}` (settings_writer.py:279), and deletion also requires `if str(real) not in _backed_up: return False` (:290), meaning this run wrote the file. No setting value can be lost.",
+   "probes": {
+    "guard": "settings_writer.py:279 `data.get(\"env\", {}) == {}` limits deletion to an empty env. :287 refuses symlinks and :290 requires the file to have been written this run. `_write` backs up files that already existed (:83-84), so a user's file does count as edited.",
+    "reachability": "`_uninstall_session_hook` is decorated with `_one_settings_write(drop_empty=True)` (installer.py:309), which calls `drop_if_empty` (installer.py:226-227) after removing our hooks from a file whose only other content is the user's `\"env\": {}`.",
+    "remedy": "Remove \"env\" from `_holds_nothing`. It is never needed, because our own removal pops env.",
+    "callers": "`drop_if_empty` has a production caller in installer.py:227 through the uninstall decorator.",
+    "scope": "Introduced. The diff adds `+    return all(key in (\"hooks\", \"permissions\", \"env\") for key in data)` in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Stale docstrings after adding subagent_caps",
+   "claim": "Documentation left stale by the change: the feature-flag lists in the `_install_session_hook` and `_uninstall_session_hook` docstrings omit `subagent_caps`, the `build_install_state` docstring omits `settings_env`, and spec.md:83 says settings_writer has no `env` support.",
+   "file": "agent_notes/services/installer.py",
+   "line": "240-243, 313-316",
+   "quote": "    Behaviour is driven by the backend's feature flags:\n      stop_hook        — memory-bridge and Stop/cost-report hook (claude: true, codex: false)\n      pretooluse_hooks — PreToolUse credential guard (claude: true, codex: false)\n      allow_entries    — Bash permission allow-list entries (claude: true, codex: false)",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": "240-243",
+     "remedySafe": true,
+     "remedyNote": "The flag list omits the new `subagent_caps` branch at :302-303. Adding a line is safe."
+    },
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": "313-316",
+     "remedySafe": true,
+     "remedyNote": "The same omission for the removal branch at :341-342."
+    },
+    {
+     "file": "agent_notes/services/install_state_builder.py",
+     "line": "52-66",
+     "remedySafe": true,
+     "remedyNote": "The docstring lists every BackendState field it fills except `settings_env` (set at :227-229)."
+    },
+    {
+     "file": "specs/011-agents-skills-refresh/spec.md",
+     "line": 83,
+     "remedySafe": false,
+     "remedyNote": "This line sits under '### Install seams (explorer, 2026-10-30)'. It is a dated snapshot of the code before the change, not a statement about current behaviour, so it should not be edited."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. These are docstrings that no code reads. A maintainer looking at the flag list would miss the env branch, but nothing runs wrong because of it.",
+   "probes": {
+    "guard": "None. The docstrings are freeform text.",
+    "reachability": "Documentation only, with no runtime path.",
+    "remedy": "Add `subagent_caps` to both flag lists and `settings_env` to the build_install_state docstring. Leave spec.md:83 as the dated explorer note it is.",
+    "callers": "Not applicable (prose).",
+    "scope": "Introduced. The docstring lines are unchanged context, but they became incomplete when 70f82f9 added the `subagent_caps` branches (+ lines at installer.py:302-303 and :341-342) without updating them."
+   },
+   "correctedWording": "The feature-flag docstrings of `_install_session_hook` and `_uninstall_session_hook` (installer.py:240-243, :313-316) and the `build_install_state` docstring (install_state_builder.py:52-66) do not mention the new `subagent_caps` and `settings_env`. spec.md:83 is a dated explorer snapshot ('Install seams (explorer, 2026-10-30)') of the code before the change and is not stale documentation."
+  },
+  {
+   "title": "Security view of the uninstall no-op",
+   "claim": "Uninstall never removes the caps, and the only record of them is then deleted. `recorded_env` reads `_env`, which is filled only inside `replacing()`, and no production caller of `_uninstall_session_hook` runs inside `replacing`: not `agent-notes uninstall` (installer.py:159-169) and not dropped-CLI cleanup (install_cleanup.py:363/365 through commit_install).",
+   "file": "agent_notes/services/installer.py",
+   "line": 342,
+   "quote": "        remove_env_entries(settings_path, recorded_env(backend.name))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": 167,
+     "remedySafe": true,
+     "remedyNote": "Outside `replacing` (the block ends at :151). `scope_state` is in scope, so wrapping the call or passing the record works."
+    },
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": 169,
+     "remedySafe": true,
+     "remedyNote": "Same as :167."
+    },
+    {
+     "file": "agent_notes/services/install_cleanup.py",
+     "line": 363,
+     "remedySafe": true,
+     "remedyNote": "Reached from commit_install, where `old` (_install_helpers.py:140) is available for `replacing(old)`."
+    },
+    {
+     "file": "agent_notes/services/install_cleanup.py",
+     "line": 365,
+     "remedySafe": true,
+     "remedyNote": "Same as :363."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. This is the same defect as Correctness findings 1 and 2, and duplicates keep the defect's severity. The removal half of the feature is unreachable from every user-run path, and persistent settings are left behind with their record erased.",
+   "probes": {
+    "guard": "install_ownership.py:208 restores `_env` on exit, and no caller wraps the uninstall in `replacing` (I grepped every `replacing\\(` site in agent_notes). No guard.",
+    "reachability": "`agent-notes uninstall` (commands/install.py:268) and the wizard or flags reinstall that drops claude (execute.py:314, install.py:128).",
+    "remedy": "Read the record from the scope being removed while `replacing` holds, at all four call sites.",
+    "callers": "`recorded_env` has one production caller, installer.py:342. The callers of `_uninstall_session_hook` are listed in sites.",
+    "scope": "Introduced. `+def recorded_env` and `+        remove_env_entries(settings_path, recorded_env(backend.name))` are in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Security view of the hand-wrapped uninstall tests",
+   "claim": "The uninstall tests exercise only a path production never takes: the `_uninstall` helper sets up `replacing` by hand, and no test goes through `installer.uninstall_all`, `commands.install.uninstall` or `install_cleanup.remove_dropped_hooks`.",
+   "file": "tests/unit/services/test_subagent_caps.py",
+   "line": "55-58",
+   "quote": "    with replacing(get_scope(state, \"global\") if state else None):\n        _uninstall_session_hook(backend, \"global\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands under the test rule: the defect this test would have caught (Security finding 1 and Correctness finding 1) is present in the change and is blocking.",
+   "probes": {
+    "guard": "Grepping tests/ for env-related assertions found them only in test_subagent_caps.py, so no other test covers it. That probe is unverified (empty search).",
+    "reachability": "The helper is used by five tests in TestInstallAndUninstall.",
+    "remedy": "Call `installer.uninstall_all` with the claude home override instead of the hand-wrapped helper.",
+    "callers": "The production callers of `_uninstall_session_hook` (installer.py:167 and :169, install_cleanup.py:363 and :365) all run outside `replacing`.",
+    "scope": "Introduced. history.txt shows `A\ttests/unit/services/test_subagent_caps.py` in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Local install writes caps to project settings",
+   "claim": "A local install writes the caps into the project's `.claude/settings.json`, but spec Req 2c names only `~/.claude/settings.json`. Nothing limits the caps to global scope.",
+   "file": "agent_notes/services/installer.py",
+   "line": "302-303",
+   "quote": "    if backend.supports(\"subagent_caps\"):\n        install_env_entries(settings_path, SubagentCaps.ENV)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": 302,
+     "remedySafe": true,
+     "remedyNote": "`scope` is a parameter of `_install_session_hook`, so adding `and scope == \"global\"` is local and safe."
+    },
+    {
+     "file": "agent_notes/services/install_state_builder.py",
+     "line": 227,
+     "remedySafe": true,
+     "remedyNote": "`scope` is a parameter of build_install_state, so the same gate keeps `_owned_env` from recording local caps."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "business-decision",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. I lower it to minor on evidence. At local scope the same `settings_path` (install_plan.py:262 `home = backend.global_home if scope == \"global\" else Path(backend.local_dir)`) already receives the SessionStart hook (installer.py:279) and the agent-notes allow entries (:298-300), so the caps add no new file and no new exposure. What remains is a scope question against Req 2c's wording, not a wrong write. Being left behind on uninstall is already counted in finding 1.",
+   "probes": {
+    "guard": "The only gate is `backend.supports(\"subagent_caps\")`. There is no scope check at installer.py:302 or install_state_builder.py:227.",
+    "reachability": "`install_all` (installer.py:98) and wizard execute.py:274 call `_install_session_hook(…, scope)` with scope=\"local\". claude.yaml:4 sets `local_dir: .claude`.",
+    "remedy": "Gate on `scope == \"global\"` at both sites, or amend Req 2c to name the local file as well.",
+    "callers": "`_install_session_hook` has production callers at installer.py:98 and execute.py:274.",
+    "scope": "Introduced. The diff adds `+    if backend.supports(\"subagent_caps\"):` and `+        install_env_entries(settings_path, SubagentCaps.ENV)` in 70f82f9."
+   },
+   "decision": {
+    "context": "Spec 011 Req 2c (spec.md:130) names `~/.claude/settings.json` as the target, but the code writes the caps for local installs as well, into the project's `.claude/settings.json`. The owner of spec 011 needs to answer whether project-scope installs should carry the caps.",
+    "options": [
+     "A: Write caps only on global installs (gate on scope == \"global\" at installer.py:302 and install_state_builder.py:227).",
+     "B: Keep local writes and amend Req 2c to name the project `.claude/settings.json` too."
+    ],
+    "default": "A",
+    "defaultReason": "It matches the spec as written, and a project file may be shared with collaborators.",
+    "blocks": "nothing"
+   },
+   "correctedWording": "A local install writes the caps into the project's `.claude/settings.json`, which is the same file that already receives the agent-notes SessionStart hook and allow entries at local scope. Spec Req 2c names only `~/.claude/settings.json`, so whether local installs should carry the caps is an unrecorded scope decision."
+  },
+  {
+   "title": "Stored env record keys not filtered on removal",
+   "claim": "Keys in the stored `settings_env` record are never intersected with `SubagentCaps.ENV` on the removal path. A state.json holding a foreign key would make uninstall delete a user's env setting with the same value. Today this cannot be reached because of finding 1.",
+   "file": "agent_notes/services/state_store.py",
+   "line": 304,
+   "quote": "        settings_env={k: v for k, v in (data.get(\"settings_env\") or {}).items() if isinstance(v, str)},",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/state_store.py",
+     "line": 304,
+     "remedySafe": true,
+     "remedyNote": "Filtering to `k in SubagentCaps.ENV` on load is safe, because agent-notes only ever records those keys (`_owned_env` iterates SubagentCaps.ENV, install_state_builder.py:268)."
+    },
+    {
+     "file": "agent_notes/services/install_ownership.py",
+     "line": "195, 211-213",
+     "remedySafe": true,
+     "remedyNote": "`replacing` copies `bs.settings_env` unchanged and `recorded_env` returns it. Intersecting with SubagentCaps.ENV in `recorded_env` is safe for its single caller, installer.py:342."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The floor's reachability condition fails: no production path calls `_uninstall_session_hook` inside `replacing` (installer.py:128-151 closes before :167/:169, and commit_install runs after every `replacing` block), so `recorded_env` always returns {} today. State.json is user-owned (state_store.py:31). The repository does treat a hand-edited state.json as a threat (install_cleanup.py:169-170, \"a corrupted or hand-edited state.json must never steer deletion elsewhere\"), so it becomes live once finding 1 is fixed.",
+   "probes": {
+    "guard": "Only the value type is checked (state_store.py:304). Values must match in `remove_env_entries` (settings_writer.py:224). Keys are not bounded.",
+    "reachability": "There is no production reach today (see finding 1). The tests' hand-wrapped `replacing` reaches it.",
+    "remedy": "Intersect with SubagentCaps.ENV in `recorded_env` or in `_backend_from_dict`.",
+    "callers": "`recorded_env` is used at installer.py:342. `_backend_from_dict` is used by `load_state`.",
+    "scope": "Introduced. `+        settings_env={k: v for k, v in (data.get(\"settings_env\") or {}).items() if isinstance(v, str)},` and the `_env` copy in `replacing` are in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Claude-only gate test never runs installer",
+   "claim": "`test_other_cli_gets_no_caps` only reads the yaml flag. With the `if backend.supports(\"subagent_caps\"):` guard deleted from `_install_session_hook`, every test still passes, so the claude-only gate has no test that can fail.",
+   "file": "tests/unit/services/test_subagent_caps.py",
+   "line": "208-212",
+   "quote": "    def test_other_cli_gets_no_caps(self, claude_home):\n        codex = load_registry().get(\"codex\")\n\n        assert not codex.supports(\"subagent_caps\")\n        assert load_registry().get(\"claude\").supports(\"subagent_caps\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed blocking. I lower it to minor under the test rule: a hollow test takes the severity of the defect it would catch only when that defect is present in the change. The guard is present and correct (installer.py:302 `if backend.supports(\"subagent_caps\"):`), so nothing is miswritten today.",
+   "probes": {
+    "guard": "Applying the edit on paper: removing installer.py:302's guard makes codex `_install_session_hook` write env into hooks.json. The codex tests in test_installer_codex.py:161-230 assert only SessionStart presence, the absence of a Stop hook and the absence of a `permissions` key, never the absence of `env`, so none of them would fail. No other test covers it.",
+    "reachability": "The production path is `_install_session_hook` for every session_hook backend (installer.py:95-98, execute.py:269-274).",
+    "remedy": "Run `_install_session_hook` for codex and assert that \"env\" is absent from its hooks.json.",
+    "callers": "`supports` is used by the production guard at installer.py:302 and :341.",
+    "scope": "Introduced. The test file was added in 70f82f9 (history.txt `A\ttests/unit/services/test_subagent_caps.py`)."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Reinstall tests never exercise persisted prior",
+   "claim": "`test_reinstall_is_idempotent` and `test_reinstall_keeps_a_user_value_unclaimed` run both installs in one process. The module-level `_env_written` from the first install satisfies `key in written` on the second, so making `_prior_env` return {} (or dropping `or prior.get(key) == value`) leaves both tests passing. The cross-run persistence branch is untested.",
+   "file": "tests/unit/services/test_subagent_caps.py",
+   "line": "183-198",
+   "quote": "    def test_reinstall_is_idempotent(self, backend, claude_home):\n        first = _install(backend, claude_home)\n        after_first = (claude_home / \"settings.json\").read_bytes()\n\n        second = _install(backend, claude_home)\n\n        assert first == second == OURS",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. I lower it to minor under the test rule: the defect this test would catch (a broken `prior` branch) is not present in the change, because `_prior_env` reads the old scope correctly (install_state_builder.py:251-256, with build_install_state calling load_state at :69 before set_scope at :246).",
+   "probes": {
+    "guard": "Applying the edit on paper: `_env_written` (settings_writer.py:19) is filled at :210 by the first install and never cleared. The second `install_env_entries` returns early at :205-206 without touching it, so `env_written_this_run` still returns both keys and `_owned_env` gives OURS without `prior`. Both assertions still hold. A grep of conftest.py files for `_env_written|_backed_up|settings_writer` returned no matches, so I found no reset fixture (unverified, empty search). No other test exercises `prior`.",
+    "reachability": "Production reinstalls are separate processes, so `_env_written` is empty there and `prior` is the only path that keeps the record.",
+    "remedy": "Reset `settings_writer._env_written` (monkeypatch to {}) between the two `_install` calls.",
+    "callers": "`_prior_env` is used at install_state_builder.py:229 and build_install_state at install.py:117 and execute.py:293.",
+    "scope": "Introduced. The test file was added in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "install_ownership now holds non-path env state",
+   "claim": "Standards: possible Divergent Change. install_ownership.py, which judges ownership of installed paths, now also holds `_env` and `recorded_env()` for settings.json env keys. `recorded_env` is a one-line Middle Man.",
+   "file": "agent_notes/services/install_ownership.py",
+   "line": "185, 211-213",
+   "quote": "_env: dict[str, dict[str, str]] = {}   # cli name -> the settings.json env keys it recorded",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed minor. I lower it to nit on evidence: the repository documents no standard (the worker says so itself), and the section comment at install_ownership.py:180-181 already frames these globals as \"what the replaced (or uninstalled) install recorded\", which the env record fits. Nothing a user or operator sees depends on where the global lives.",
+   "probes": {
+    "guard": "The module docstring (install_ownership.py:1) says \"Which paths agent-notes owns\", which supports the divergence. The run-context comment at :180-181 covers recorded install data in general, which narrows it.",
+    "reachability": "Structural, with no runtime path.",
+    "remedy": "Move the env record next to settings_writer, or keep it here and widen the module docstring.",
+    "callers": "`recorded_env` has a production caller at installer.py:342. A private-global accessor is encapsulation, not Middle Man.",
+    "scope": "Introduced. `+_env: dict[...]` and `+def recorded_env` are in 70f82f9."
+   },
+   "correctedWording": "Standards: install_ownership.py's docstring scopes it to path ownership, and the change adds a non-path record (`_env`) there. The comment above `replacing()` covers recorded install data generally, so the divergence is mild. `recorded_env` is ordinary encapsulation of a private global, not Middle Man."
+  },
+  {
+   "title": "_owned_env ownership rule sits in state builder",
+   "claim": "Standards: possible Feature Envy. `_owned_env` uses `env_entries`, `env_written_this_run` and `_session_hook_paths` through three function-local imports, and puts the ownership rule in the state builder rather than beside the env writer.",
+   "file": "agent_notes/services/install_state_builder.py",
+   "line": "259-269",
+   "quote": "    held, written = env_entries(settings_path), env_written_this_run(settings_path)\n    return {key: value for key, value in SubagentCaps.ENV.items()\n            if held.get(key) == value and (key in written or prior.get(key) == value)}",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed minor. I lower it to nit on evidence: function-local imports are the file's own convention for avoiding circular imports (install_state_builder.py:79-81, \"Import here to avoid circular import\"), so they are not a sign of envy. Only the placement of a two-line rule remains, with no behaviour attached.",
+   "probes": {
+    "guard": "The house style for local imports is visible at install_state_builder.py:79-81 and installer.py:245-250.",
+    "reachability": "Structural, with no runtime path.",
+    "remedy": "Optionally move the ownership predicate into settings_writer and pass `prior` in.",
+    "callers": "`_owned_env` has a production caller at install_state_builder.py:228.",
+    "scope": "Introduced. `+def _owned_env` is in 70f82f9."
+   },
+   "correctedWording": "Standards: the env-ownership predicate lives in install_state_builder rather than beside the env writer in settings_writer. The function-local imports follow the file's circular-import convention and are not themselves a smell."
+  },
+  {
+   "title": "Env ownership spread across four modules",
+   "claim": "Standards: possible Shotgun Surgery. The env-ownership record is spread across `_env_written` (settings_writer), `_env` (install_ownership), `settings_env` (state.py/state_store.py) and `_owned_env` (builder), and `_env_written` and `_env` are two parallel module-level registries for one concern.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": 19,
+   "quote": "_env_written: dict[str, set[str]] = {}   # real path -> env keys this run added to it",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. Unlike a pure style point, this split has consequences in this change: the two registries have different lifetimes (per process vs per `replacing` block, install_ownership.py:195/208), and that mismatch is what lets findings 1, 2 and 4 through. It stays a standards finding, though, because those defects are counted on their own.",
+   "probes": {
+    "guard": "None. Each registry is a separate module global.",
+    "reachability": "Structural. The defects it enables are recorded separately.",
+    "remedy": "Consolidate ownership into one record keyed by settings path.",
+    "callers": "`_env_written` is read by `env_written_this_run` (settings_writer.py:242-244) → `_owned_env`. `_env` is read by `recorded_env` → installer.py:342.",
+    "scope": "Introduced. All four pieces are added in 70f82f9."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Repeated load-and-guard in env helpers",
+   "claim": "Standards: possible Duplicated Code. `install_env_entries`, `remove_env_entries` and `env_entries` repeat `_load_settings`, an `isinstance(env, dict)` guard and a key computation.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "194-239",
+   "quote": "    env = data.get(\"env\", {})\n    if not isinstance(env, dict):\n        return []",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. The repetition is the file's uniform pattern: every settings_writer operation opens with `_load_settings` and a type guard (remove_hook :127-134, remove_allow_entry :183-189, remove_matching_allow_entries :255-260), so the env helpers are consistent with their neighbours.",
+   "probes": {
+    "guard": "Not applicable.",
+    "reachability": "Structural.",
+    "remedy": "An `_env_of(data)` helper would remove three lines, but it would make the env functions differ from the rest of the file.",
+    "callers": "All three helpers have production callers (installer.py:303 and :342, install_state_builder.py:267).",
+    "scope": "Introduced. These are added functions in 70f82f9."
+   },
+   "correctedWording": "Standards: the env helpers repeat a load-and-guard prologue, but every function in settings_writer.py follows that same pattern, so this follows the file's convention rather than being local duplication."
+  },
+  {
+   "title": "`written` names both a dict and a set",
+   "claim": "Standards: possible Mysterious Name. `ours` and `held` are vague, and `written` means a key→value dict in `remove_env_entries` but a set of keys in `_owned_env`.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "214, 224",
+   "quote": "def remove_env_entries(settings_path: Path, written: dict[str, str]) -> None:",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidenceKind": "read",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. The point that `written` has two meanings is real: a dict at settings_writer.py:214 and a set at install_state_builder.py:267. `ours` is the file's established vocabulary (`_is_ours`, settings_writer.py:247), so that part does not hold.",
+   "probes": {
+    "guard": "Not applicable.",
+    "reachability": "Structural.",
+    "remedy": "Rename the parameter to something like `recorded` and the local to `written_keys`.",
+    "callers": "Both names sit in production code paths (installer.py:342 → remove_env_entries; install_state_builder.py:228 → _owned_env).",
+    "scope": "Introduced. Both are added lines in 70f82f9."
+   },
+   "correctedWording": "Standards: `written` names a key→value dict in `remove_env_entries` (settings_writer.py:214) and a set of keys in `_owned_env` (install_state_builder.py:267). `ours` matches the file's existing `_is_ours` vocabulary and is not mysterious."
+  }
+ ],
+ "readsOutsideRoot": []
+}

@@ -1,0 +1,7 @@
+found_by_reading:
+- id: B2
+  finding: Stale index survives brain folder change
+  why: The index is not keyed by the brain root, so a changed folder keeps the previous brain's notes.
+- id: B4
+  finding: Notes disclosure is cut first
+  why: 'The single cap cuts the Notes section and its truncation notice first: the same defect as the later digest sections being dropped.'

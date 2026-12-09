@@ -143,6 +143,10 @@ class TestDescriptionWhenClause:
     def test_description_with_use_when_has_no_warning(self, run_validate):
         assert run_validate({"SKILL.md": _frontmatter(description="Does a thing. Use when asked.")}) == []
 
+    def test_stability_key_is_allowed(self, run_validate):
+        findings = run_validate({"SKILL.md": _frontmatter(extra="stability: wip\n")})
+        assert not any("frontmatter-key" in f for f in findings), findings
+
     def test_triggers_key_is_no_longer_allowed(self, run_validate):
         findings = run_validate({"SKILL.md": _frontmatter(extra="triggers:\n  - one\n")})
         assert any("frontmatter-key" in f and "'triggers'" in f for f in _fails(findings)), findings
