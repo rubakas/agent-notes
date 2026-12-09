@@ -65,6 +65,13 @@ _CREDENTIAL_SEGMENT_KEYWORDS = (
 )
 
 
+# `credentials` (no dot: the AWS file's name), shell-client password stores, and the folders and
+# files that hold keys and cloud or cluster logins.
+_DOTLESS_CREDENTIAL_FILES = frozenset({"credentials", ".netrc", ".pgpass"})
+_CREDENTIAL_FOLDERS = frozenset({".ssh", ".aws", ".gnupg"})
+_CREDENTIAL_FOLDER_FILES = frozenset({(".docker", "config.json"), (".kube", "config")})
+
+
 def _is_template_file(basename: str) -> bool:
     """Return True if basename is a non-secret template/scaffolding file.
 
@@ -143,6 +150,13 @@ def is_credential_path(path_str: str) -> bool:
         return False
 
     lower_basename = basename.lower()
+
+    # 1b. Credential files with no telltale extension, and everything inside the credential folders.
+    lower_folders = [s.lower() for s in segments[:-1]]
+    if lower_basename in _DOTLESS_CREDENTIAL_FILES or any(f in _CREDENTIAL_FOLDERS for f in lower_folders):
+        return True
+    if lower_folders[-1:] and (lower_folders[-1], lower_basename) in _CREDENTIAL_FOLDER_FILES:
+        return True
 
     # 2. Hard-secret extensions are always denied (covers .enc and reinforces
     #    .key/.pem/etc. that are also in the basename patterns below).

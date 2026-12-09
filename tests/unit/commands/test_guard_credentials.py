@@ -880,3 +880,22 @@ class TestGuardCredentialsHandler:
         reason = data["hookSpecificOutput"]["permissionDecisionReason"]
         assert "evaluation error" in reason
         assert "simulated" not in reason  # no internal error details leaked
+
+
+
+class TestDotlessCredentialFiles:
+    def test_dotless_and_shell_client_files_are_credentials(self):
+        for path in ("/home/u/.aws/credentials", "credentials", "/home/u/.netrc", "/home/u/.pgpass"):
+            assert _is_credential_path(path), path
+
+    def test_docker_and_kube_logins_are_credentials(self):
+        assert _is_credential_path("/home/u/.docker/config.json")
+        assert _is_credential_path("/home/u/.kube/config")
+
+    def test_anything_under_the_credential_folders_is_a_credential(self):
+        for path in ("/home/u/.ssh/config", "/home/u/.aws/config", "/home/u/.gnupg/pubring.kbx"):
+            assert _is_credential_path(path), path
+
+    def test_ordinary_config_files_are_not(self):
+        for path in ("/repo/.docker/compose.yml", "/repo/config.json", "/repo/kube/config", "/repo/src/ssh.py"):
+            assert not _is_credential_path(path), path
