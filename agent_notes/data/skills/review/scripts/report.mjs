@@ -19,7 +19,8 @@
 // there is no such row. --pr-dir names a pull request's review directory (pr.json from `gh pr view` and select.json, the
 // PR's item of `state.mjs select`): the title and the PR, Head, Base and Mode rows then describe the pull request.
 //
-// Writes <runDir>/report.md unless --out names another file, and prints the path, and
+// Writes <runDir>/report.md unless --out names another file, and prints the path (the one actually written: an --out
+// that already exists is never overwritten, the report is written to the same name with -2, -3, ... instead), and
 // report.ids.json (named after the report) beside it, which maps each display id to the finding's
 // identity hash. --previous names the report of an earlier review of the same PR or branch: its
 // sidecar is read, kept findings keep their id, and every finding carries a status word (open,
@@ -32,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkReport, verdictOfRun } from "./check.mjs";
+import { freeReportPath } from "./pr/reportPath.mjs";
 import { CAPTURE_MARKER } from "./runDir.mjs";
 import { SEVERITY_ORDER, SEVERITY_OF, VERDICT_WORDS, severityShown } from "./vocabulary.mjs";
 import {
@@ -753,7 +755,9 @@ function main(argv) {
     process.stderr.write(`report.mjs: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
   }
-  const target = resolve(options.out ?? join(runDir, "report.md"));
+  // A report named with --out is never overwritten: a name that is taken (or whose sidecar is) gets -2, -3, ...
+  // The default <runDir>/report.md belongs to its run directory and is rewritten when the run is rendered again.
+  const target = options.out === undefined ? resolve(runDir, "report.md") : freeReportPath(resolve(options.out));
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, text);
   writeFileSync(sidecarOf(target), `${JSON.stringify(sidecar, null, 2)}\n`);

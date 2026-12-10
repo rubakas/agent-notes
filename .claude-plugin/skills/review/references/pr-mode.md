@@ -124,13 +124,13 @@ The PR report has the same fixed format as every other review (`references/outpu
 
 Give every suite and lint entry of `checks.json` a `log`: the path of its log under `<review dir>/checks/` (CI and the conflict check carry none).
 
-Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md' [--usage '<agents>,<tokens>,<seconds>']`, with the date from `date +%F`. `--pr-dir` gives the report its PR title and the `PR`, `Head`, `Base` and `Mode` rows from `pr.json`, `select.json` and `<root>/tmp/pr-review/state.json`: a PR whose base branch is another open PR's head branch reads `stacked on PR #<x>, reviewed from <sha8> · merge after #<x>`. The verdict stays one of the four words; "ready after #<x>" is the `Base` row, and the answer says it. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
+Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<report from prepare>' [--usage '<agents>,<tokens>,<seconds>']`, with the date from `date +%F`. `--out` is the `report` path prepare returned. `report.mjs` never overwrites or moves a report that exists: when the name is taken it writes `-2`, `-3`, ... (with its `.ids.json`) and prints the path it actually wrote. That printed path is the report: use it in the next step and in the answer. `--pr-dir` gives the report its PR title and the `PR`, `Head`, `Base` and `Mode` rows from `pr.json`, `select.json` and `<root>/tmp/pr-review/state.json`: a PR whose base branch is another open PR's head branch reads `stacked on PR #<x>, reviewed from <sha8> · merge after #<x>`. The verdict stays one of the four words; "ready after #<x>" is the `Base` row, and the answer says it. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
 
 Mention `withheld` and `truncated` from capture in the answer.
 
 ## 9. Finish
 
-1. `node <state> done <n> <head> '<report path>' '<verdict line>' --repo-root '<root>'`. The verdict line is the line `check.mjs verdict` printed (`<WORD> · <reason>`, `READINESS NOT ESTABLISHED · <why>` when it refused).
+1. `node <state> done <n> <head> '<report path report.mjs printed>' '<verdict line>' --repo-root '<root>'`. The verdict line is the line `check.mjs verdict` printed (`<WORD> · <reason>`, `READINESS NOT ESTABLISHED · <why>` when it refused).
 2. `node <state> index --repo-root '<root>'` rewrites `<root>/tmp/pr-review/INDEX.md`: one row per PR with the last reviewed head, verdict, report, pending items and the cleanup command for closed PRs.
 3. Send a PushNotification of at most 200 characters: `PR #<n> reviewed: <verdict short>; report tmp/<n>-review/<file>`. For a tick over several PRs, one notification that lists the numbers.
 4. Answer with the computed verdict, the absolute report path on a line of its own, and the manual actions. For a stacked PR add `merge after #<x>`.

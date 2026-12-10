@@ -312,3 +312,38 @@ describe("a pull request's report", () => {
     for (const label of ["PR", "Head", "Base", "Mode"]) assert.equal(row(text, label), undefined);
   });
 });
+
+describe("a report that exists is never overwritten", () => {
+  const write = (dir, out) => {
+    const result = spawnSync(process.execPath, [REPORT, dir, "--subject", "s", "--out", out], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+
+  it("--out that is taken gets -2, then -3, and the earlier reports and sidecars stay as they were", () => {
+    const dir = liveRun();
+    const target = join(dir, "reports", "report-2026-03-04-a119e9f5.md");
+    assert.equal(write(dir, target), target);
+    const before = [readFileSync(target, "utf8"), readFileSync(target.replace(/\.md$/, ".ids.json"), "utf8")];
+    assert.equal(write(dir, target), target.replace(/\.md$/, "-2.md"));
+    assert.equal(write(dir, target), target.replace(/\.md$/, "-3.md"));
+    assert.deepEqual([readFileSync(target, "utf8"), readFileSync(target.replace(/\.md$/, ".ids.json"), "utf8")], before);
+    assert.ok(readFileSync(target.replace(/\.md$/, "-2.ids.json"), "utf8").includes("F-01"), "each report has its own sidecar");
+  });
+
+  it("a name whose sidecar exists is taken too, and an earlier report is never moved", () => {
+    const dir = liveRun();
+    const target = join(dir, "r.md");
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target.replace(/\.md$/, ".ids.json"), "{}");
+    assert.equal(write(dir, target), join(dir, "r-2.md"));
+    assert.equal(readFileSync(target.replace(/\.md$/, ".ids.json"), "utf8"), "{}");
+  });
+
+  it("the default <runDir>/report.md is rewritten when the same run is rendered again", () => {
+    const dir = liveRun();
+    render(dir);
+    render(dir);
+    assert.ok(readFileSync(join(dir, "report.md"), "utf8").startsWith("# Review"));
+  });
+});
