@@ -21,4 +21,4 @@ It prints one line of JSON. If it has `"ok":false`, report `reason` to the user 
 
 If you passed any `--spec` or `--spec-file` and `hasSpecs` is false, no spec source resolved: tell the user the delivery and spec dimensions were not run for that reason.
 
-The run directory is `<repo>/.af-review/<run-id>/`. It holds its own `.gitignore` containing `*`, and a repository that tracks `.af-review` is refused.
+The run directory is `<repo>/.claude/tmp/review/<run-id>/`. `.claude/tmp/review/` holds its own `.gitignore` containing `*` (`.claude/` and `.claude/tmp/` get none). Capture creates only the missing folders on that path and never changes an existing file, so a repository that tracks `.claude/` works. It refuses when `.claude`, `.claude/tmp`, `.claude/tmp/review` or the `.gitignore` in it is a symlink or not what it should be, or when git tracks anything under `.claude/tmp/review`.

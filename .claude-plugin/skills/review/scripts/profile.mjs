@@ -13,6 +13,7 @@
 //     scanned: { files, truncated, unsupported: [extensions] } }
 // `state` is about the repository, `touched_by_change` about the changed files (a hit in a changed file).
 
+import { CAPTURE_DIR, LEGACY_CAPTURE_DIR, escapeForRegExp } from "./runDir.mjs";
 import { classifyFiles } from "./parts.mjs";
 
 export const SIGNALS = [
@@ -49,7 +50,10 @@ const UNSUPPORTED_SOURCE = new Set([
   ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".php", ".swift", ".kt", ".kts", ".scala", ".ex", ".exs", ".clj", ".dart", ".lua", ".pl", ".r", ".m", ".vue", ".svelte", ".sql", ".zig", ".nim", ".hs", ".erl", ".groovy", ".ps1",
 ]);
 const EXT_LANGUAGE = new Map(Object.entries(LANGUAGES).flatMap(([language, exts]) => exts.map((ext) => [ext, language])));
-const SKIPPED_DIRS = /(?:^|\/)(?:node_modules|vendor|dist|build|target|coverage|third_party|__pycache__|\.git|\.af-review|\.venv|venv|site-packages)\//;
+// Vendored and generated trees, and the review's own output (this release's and the older one's).
+const SKIPPED_DIRS = new RegExp(
+  `(?:^|\\/)(?:node_modules|vendor|dist|build|target|coverage|third_party|__pycache__|\\.git|${escapeForRegExp(LEGACY_CAPTURE_DIR)}|${escapeForRegExp(CAPTURE_DIR)}|\\.venv|venv|site-packages)\\/`
+);
 // Never read: credential-shaped names. Their existence by name still counts as evidence of secrets handling.
 const CREDENTIAL_NAME = /(?:^|\/)\.env(?:\.|$)|\.(?:pem|key|p12|pfx|jks|keystore)$|secret|credential|token|private[-_]?key|apikey|auth[-_]?key|(?:^|\/)id_(?:rsa|ed25519|ecdsa)/i;
 

@@ -1,8 +1,7 @@
 // The review skill's git-capture script (scripts/capture.mjs).
 //
-// It is a trimmed port of agent-flows' reviewMaterial.ts, run by a chat session with
-// no daemon in between, so what it must never do is the thing under test: hand a
-// credential-shaped file's content to a model, accept a baseline git would read as
+// It is run by a chat session with no daemon in between, so what it must never do is
+// the thing under test: hand a credential-shaped file's content to a model, accept a baseline git would read as
 // an option, or report a clean tree that has changed. Each negative case below
 // builds a real git repository and asserts on the files the CLI wrote.
 
@@ -33,6 +32,9 @@ const SCRIPT = fileURLToPath(new URL("../../../agent_notes/data/skills/review/sc
 // here and the module is loaded by a computed specifier rather than a static import.
 
 const capture = await import(pathToFileURL(SCRIPT).href);
+const { CAPTURE_COMPONENTS, CAPTURE_DIR } = await import(
+  pathToFileURL(fileURLToPath(new URL("../../../agent_notes/data/skills/review/scripts/runDir.mjs", import.meta.url))).href
+);
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -65,7 +67,7 @@ function sh(cwd, args, input) {
 }
 
 function scratch(label) {
-  const dir = mkdtempSync(join(tmpdir(), `af-capture-${label}-`));
+  const dir = mkdtempSync(join(tmpdir(), `review-capture-${label}-`));
   roots.push(dir);
   return realpathSync(dir);
 }
@@ -144,7 +146,7 @@ describe("capture.mjs: happy path", () => {
     assert.match(meta.runId, /^\d{8}-\d{6}-[0-9a-f]{7}-[0-9a-f]{4}$/u);
     assert.ok(meta.runId.includes(`-${head.slice(0, 7)}-`));
     assert.ok(isAbsolute(runDir));
-    assert.equal(runDir, join(repo, ".af-review", meta.runId));
+    assert.equal(runDir, join(repo, CAPTURE_DIR, meta.runId));
     assert.equal(meta.baseline, base);
     assert.equal(meta.baselineRule, "caller");
     assert.equal(meta.head, head);
@@ -173,7 +175,7 @@ describe("capture.mjs: happy path", () => {
     assert.ok(existsSync(join(runDir, "history.txt")));
     assert.deepEqual(JSON.parse(read(runDir, "tree-before.json")), {});
 
-    assert.equal(read(join(repo, ".af-review"), ".gitignore").trim(), "*");
+    assert.equal(read(join(repo, CAPTURE_DIR), ".gitignore").trim(), "*");
     assert.equal(sh(repo, ["status", "--porcelain"]), "");
   });
 
@@ -266,7 +268,7 @@ describe("capture.mjs: baseline validation", () => {
       assert.equal(result.status, 2);
       assert.equal(result.json.ok, false);
       assert.match(result.json.reason, /starts with "-"/u);
-      assert.equal(existsSync(join(repo, ".af-review")), false);
+      assert.equal(existsSync(join(repo, ".claude")), false);
     });
   }
 
@@ -297,7 +299,7 @@ describe("capture.mjs: baseline validation", () => {
     const result = cli(repo, ["--base", "   "]);
     assert.equal(result.status, 2);
     assert.match(result.json.reason, /baseline is empty/u);
-    assert.equal(existsSync(join(repo, ".af-review")), false);
+    assert.equal(existsSync(join(repo, ".claude")), false);
   });
 
   it("refuses an empty diff", () => {
@@ -410,15 +412,15 @@ describe("capture.mjs: run directory and layout", () => {
     for (const runDir of runDirs) assert.ok(existsSync(join(runDir, "meta.json")));
   });
 
-  it("writes .af-review at the toplevel when run from a subdirectory", () => {
+  it("writes the run directory at the toplevel when run from a subdirectory", () => {
     const { repo, base } = twoCommitRepo();
     const sub = join(repo, "nested", "deeper");
     mkdirSync(sub, { recursive: true });
 
     const { runDir } = captureOk(sub, ["--base", base]);
-    assert.ok(runDir.startsWith(join(repo, ".af-review") + "/"), runDir);
-    assert.equal(existsSync(join(sub, ".af-review")), false);
-    assert.equal(existsSync(join(repo, "nested", ".af-review")), false);
+    assert.ok(runDir.startsWith(join(repo, CAPTURE_DIR) + "/"), runDir);
+    assert.equal(existsSync(join(sub, ".claude")), false);
+    assert.equal(existsSync(join(repo, "nested", ".claude")), false);
 
     write(repo, "a.txt", "one\nedited\nthree\n");
     assert.deepEqual(cli(sub, ["check-tree", runDir]).json, { changed: ["a.txt"] });
@@ -538,7 +540,7 @@ describe("capture.mjs: spec sources and plan", () => {
         reason: "--spec takes a GitHub ref; pass literal text with --spec-file",
       });
     }
-    assert.equal(existsSync(join(repo, ".af-review")), false);
+    assert.equal(existsSync(join(repo, ".claude")), false);
   });
 
   it("hasSpecs is false when the only source is an empty file", () => {
@@ -632,7 +634,7 @@ describe("capture.mjs: spec sources and plan", () => {
 });
 
 describe("capture.mjs check-tree", () => {
-  it("lists changed, added and deleted paths, never .af-review, and [] when nothing moved", () => {
+  it("lists changed, added and deleted paths, never the review output, and [] when nothing moved", () => {
     const { repo, base } = twoCommitRepo();
     const { runDir } = captureOk(repo, ["--base", base]);
 
@@ -640,9 +642,9 @@ describe("capture.mjs check-tree", () => {
 
     // The directory's own .gitignore already hides it from git; remove it so the
     // snapshot's own exclusion is what keeps these writes out of the answer.
-    rmSync(join(repo, ".af-review", ".gitignore"));
-    write(repo, ".af-review/scratch.txt", "written by the review itself\n");
-    assert.ok(sh(repo, ["status", "--porcelain", "-uall"]).includes(".af-review/scratch.txt"));
+    rmSync(join(repo, CAPTURE_DIR, ".gitignore"));
+    write(repo, `${CAPTURE_DIR}/scratch.txt`, "written by the review itself\n");
+    assert.ok(sh(repo, ["status", "--porcelain", "-uall"]).includes(`${CAPTURE_DIR}/scratch.txt`));
     assert.deepEqual(cli(repo, ["check-tree", runDir]).json, { changed: [] });
 
     write(repo, "a.txt", "one\nedited after the capture\nthree\n");
@@ -683,37 +685,50 @@ describe("capture.mjs: deny-list pin", () => {
 
 // ── Security audit regressions ───────────────────────────────────────────────
 
-describe("capture.mjs: audit H1 planted symlinks", () => {
-  it("refuses a committed .af-review symlink and writes nothing through it", () => {
-    const { repo, base } = twoCommitRepo();
-    const target = scratch("link-target");
-    symlinkSync(target, join(repo, ".af-review"));
-    commit(repo, "plant the link");
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
-    const result = cli(repo, ["--base", base]);
-    assert.equal(result.status, 2);
-    assert.match(result.json.reason, /\.af-review/u);
-    assert.deepEqual(readdirSync(target), []);
-  });
+/** Makes the parent directories of `relative` inside the repository. */
+const parentsOf = (repo, relative) => mkdirSync(join(repo, relative, ".."), { recursive: true });
 
-  it("refuses an untracked .af-review symlink and writes nothing through it", () => {
-    const { repo, base } = twoCommitRepo();
-    const target = scratch("link-target");
-    symlinkSync(target, join(repo, ".af-review"));
+describe("capture.mjs: audit H1 planted symlinks, every component of the run directory", () => {
+  for (const component of CAPTURE_COMPONENTS) {
+    for (const tracked of [true, false]) {
+      const state = tracked ? "committed" : "untracked";
 
-    const result = cli(repo, ["--base", base]);
-    assert.equal(result.status, 2);
-    assert.match(result.json.reason, /\.af-review/u);
-    assert.deepEqual(readdirSync(target), []);
-  });
+      it(`refuses a ${state} symlink at ${component} and writes nothing through it`, () => {
+        const { repo, base } = twoCommitRepo();
+        const target = scratch("link-target");
+        parentsOf(repo, component);
+        symlinkSync(target, join(repo, component));
+        if (tracked) commit(repo, "plant the link");
 
-  it("refuses a tracked .af-review/.gitignore symlink and leaves the victim untouched", () => {
+        const result = cli(repo, ["--base", base]);
+        assert.equal(result.status, 2);
+        assert.match(result.json.reason, new RegExp(escaped(component), "u"));
+        assert.deepEqual(readdirSync(target), []);
+      });
+
+      it(`refuses a ${state} regular file at ${component}`, () => {
+        const { repo, base } = twoCommitRepo();
+        parentsOf(repo, component);
+        writeFileSync(join(repo, component), "in the way\n");
+        if (tracked) commit(repo, "plant the file");
+
+        const result = cli(repo, ["--base", base]);
+        assert.equal(result.status, 2);
+        assert.match(result.json.reason, new RegExp(escaped(component), "u"));
+        assert.equal(readFileSync(join(repo, component), "utf8"), "in the way\n");
+      });
+    }
+  }
+
+  it("refuses a tracked .gitignore symlink in the run directory and leaves the victim untouched", () => {
     const { repo, base } = twoCommitRepo();
     const victim = join(scratch("victim"), "important.txt");
     writeFileSync(victim, "do not overwrite\n");
-    mkdirSync(join(repo, ".af-review"));
-    symlinkSync(victim, join(repo, ".af-review", ".gitignore"));
-    sh(repo, ["add", "-f", ".af-review/.gitignore"]);
+    mkdirSync(join(repo, CAPTURE_DIR), { recursive: true });
+    symlinkSync(victim, join(repo, CAPTURE_DIR, ".gitignore"));
+    sh(repo, ["add", "-f", `${CAPTURE_DIR}/.gitignore`]);
     sh(repo, ["commit", "-q", "-m", "plant the gitignore link"]);
 
     const result = cli(repo, ["--base", base]);
@@ -721,17 +736,93 @@ describe("capture.mjs: audit H1 planted symlinks", () => {
     assert.equal(readFileSync(victim, "utf8"), "do not overwrite\n");
   });
 
-  it("refuses an untracked .af-review/.gitignore symlink and leaves the victim untouched", () => {
+  it("refuses an untracked .gitignore symlink in the run directory and leaves the victim untouched", () => {
     const { repo, base } = twoCommitRepo();
     const victim = join(scratch("victim"), "important.txt");
     writeFileSync(victim, "do not overwrite\n");
-    mkdirSync(join(repo, ".af-review"));
-    symlinkSync(victim, join(repo, ".af-review", ".gitignore"));
+    mkdirSync(join(repo, CAPTURE_DIR), { recursive: true });
+    symlinkSync(victim, join(repo, CAPTURE_DIR, ".gitignore"));
 
     const result = cli(repo, ["--base", base]);
     assert.equal(result.status, 2);
     assert.match(result.json.reason, /\.gitignore/u);
     assert.equal(readFileSync(victim, "utf8"), "do not overwrite\n");
+  });
+
+  it("refuses a repository that tracks a file inside the run directory", () => {
+    const { repo, base } = twoCommitRepo();
+    write(repo, `${CAPTURE_DIR}/old-run/notes.txt`, "committed\n");
+    sh(repo, ["add", "-f", `${CAPTURE_DIR}/old-run/notes.txt`]);
+    sh(repo, ["commit", "-q", "-m", "track a run"]);
+
+    const result = cli(repo, ["--base", base]);
+    assert.equal(result.status, 2);
+    assert.match(result.json.reason, /tracked/u);
+  });
+});
+
+describe("capture.mjs: a repository that tracks .claude/", () => {
+  const trackClaude = (repo) => {
+    write(repo, ".claude/settings.json", '{"permissions":{}}\n');
+    write(repo, ".claude/agents/helper.md", "---\nname: helper\n---\nbody\n");
+    return commit(repo, "track .claude");
+  };
+  const snapshotOf = (repo, files) =>
+    Object.fromEntries(files.map((file) => [file, readFileSync(join(repo, file), "utf8")]));
+
+  it("captures, creates only the missing components and leaves the tracked files as they are", () => {
+    const { repo, base } = twoCommitRepo();
+    trackClaude(repo);
+    const files = [".claude/settings.json", ".claude/agents/helper.md"];
+    const before = snapshotOf(repo, files);
+
+    const { runDir } = captureOk(repo, ["--base", base]);
+
+    assert.deepEqual(snapshotOf(repo, files), before);
+    assert.ok(runDir.startsWith(join(repo, CAPTURE_DIR) + "/"), runDir);
+    assert.deepEqual(readdirSync(join(repo, ".claude")).sort(), ["agents", "settings.json", "tmp"]);
+    assert.deepEqual(readdirSync(join(repo, ".claude", "tmp")), ["review"]);
+    assert.equal(sh(repo, ["status", "--porcelain", "-uall"]), "");
+  });
+
+  it("puts the self-ignoring .gitignore in the run directory only", () => {
+    const { repo, base } = twoCommitRepo();
+    trackClaude(repo);
+    captureOk(repo, ["--base", base]);
+
+    assert.equal(read(join(repo, CAPTURE_DIR), ".gitignore"), "*\n");
+    for (const component of CAPTURE_COMPONENTS.slice(0, -1)) {
+      assert.equal(existsSync(join(repo, component, ".gitignore")), false, component);
+    }
+    assert.equal(existsSync(join(repo, ".gitignore")), false);
+  });
+
+  it("works when .claude/tmp is tracked too, and leaves what is in it alone", () => {
+    const { repo, base } = twoCommitRepo();
+    write(repo, ".claude/tmp/keep.txt", "tracked scratch\n");
+    commit(repo, "track .claude/tmp");
+
+    captureOk(repo, ["--base", base]);
+
+    assert.equal(readFileSync(join(repo, ".claude/tmp/keep.txt"), "utf8"), "tracked scratch\n");
+    assert.equal(sh(repo, ["status", "--porcelain", "-uall"]), "");
+  });
+
+  it("does not report its own output as a change, and keeps it out of the captured material", () => {
+    const { repo, base } = twoCommitRepo();
+    trackClaude(repo);
+    captureOk(repo, ["--base", base]);
+    // A second capture sees the first run's directory on disk.
+    const { runDir } = captureOk(repo, ["--base", base]);
+
+    assert.deepEqual(cli(repo, ["check-tree", runDir]).json, { changed: [] });
+    assert.deepEqual(Object.keys(JSON.parse(read(runDir, "tree-before.json"))).filter((path) => path.startsWith(CAPTURE_DIR)), []);
+    for (const file of ["diff.patch", "changed-files.txt", "commits.txt", "history.txt"]) {
+      assert.equal(read(runDir, file).includes(CAPTURE_DIR), false, file);
+    }
+
+    write(repo, ".claude/settings.json", '{"permissions":{"edited":true}}\n');
+    assert.deepEqual(cli(repo, ["check-tree", runDir]).json, { changed: [".claude/settings.json"] });
   });
 });
 
@@ -740,7 +831,7 @@ describe("capture.mjs: audit M5 input files", () => {
     const result = cli(repo, ["--base", base, flag, file]);
     assert.equal(result.status, 2, `${file} was accepted`);
     assert.equal(result.json.ok, false);
-    assert.equal(existsSync(join(repo, ".af-review")), false);
+    assert.equal(existsSync(join(repo, ".claude")), false);
     return result.json.reason;
   };
 
@@ -905,18 +996,40 @@ describe("capture.mjs: re-audit N2 .git inside input paths", () => {
       const result = cli(repo, ["--base", base, flag, ".git/config"]);
       assert.equal(result.status, 2);
       assert.match(result.json.reason, /\.git/u);
-      assert.equal(existsSync(join(repo, ".af-review")), false);
+      assert.equal(existsSync(join(repo, ".claude")), false);
     });
   }
 });
 
 describe("capture.mjs: re-audit N3 .gitignore is never rewritten", () => {
-  it("leaves an existing regular .af-review/.gitignore exactly as it is", () => {
+  it("leaves an existing regular .gitignore in the run directory exactly as it is", () => {
     const { repo, base } = twoCommitRepo();
-    mkdirSync(join(repo, ".af-review"));
-    writeFileSync(join(repo, ".af-review", ".gitignore"), "custom\n");
+    mkdirSync(join(repo, CAPTURE_DIR), { recursive: true });
+    writeFileSync(join(repo, CAPTURE_DIR, ".gitignore"), "custom\n");
     const { runDir } = captureOk(repo, ["--base", base]);
     assert.ok(existsSync(runDir));
-    assert.equal(readFileSync(join(repo, ".af-review", ".gitignore"), "utf8"), "custom\n");
+    assert.equal(readFileSync(join(repo, CAPTURE_DIR, ".gitignore"), "utf8"), "custom\n");
+  });
+});
+
+describe("capture.mjs: target", () => {
+  it("is the branch name, cut to [A-Za-z0-9._/#-]", () => {
+    const { repo, base } = twoCommitRepo();
+    sh(repo, ["checkout", "-q", "-b", "feature/lot-deadline"]);
+    assert.equal(captureOk(repo, ["--base", base]).meta.target, "feature/lot-deadline");
+  });
+
+  it("is the short head sha on a detached HEAD", () => {
+    const { repo, base, head } = twoCommitRepo();
+    sh(repo, ["checkout", "-q", "--detach", head]);
+    assert.equal(captureOk(repo, ["--base", base]).meta.target, head.slice(0, 7));
+  });
+
+  it("is at most 40 characters and has no other character", () => {
+    const { repo, base } = twoCommitRepo();
+    sh(repo, ["checkout", "-q", "-b", "fix/" + "a".repeat(60) + "_b"]);
+    const { target } = captureOk(repo, ["--base", base]).meta;
+    assert.match(target, /^[A-Za-z0-9._/#-]{1,40}$/u);
+    assert.equal(target.length, 40);
   });
 });

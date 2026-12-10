@@ -70,6 +70,7 @@ If `review` is empty, say what the scan found (waiting, comments-only, closed, l
 `mkdir -p '<root>/tmp/<n>-review/<head8>'` and write everything there (`<head8>` is the first 8 characters of `<head>`; this directory is `<review dir>`). `tmp/` is expected to be git-ignored in the repository; if `git check-ignore tmp` says otherwise, say so in the report.
 
 - `gh pr view <n> --json number,title,body,url,author,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,commits > pr.json`
+- The PR's item from `select` (the object with `mode`, `kind`, `reviewBase`, `previousHead`), written with the Write tool as `select.json`. The report's `Mode` and `Base` rows read it.
 - `gh api --paginate --slurp repos/<o>/<r>/issues/<n>/comments > issue-comments.json`, and the same for `.../pulls/<n>/reviews` (`reviews.json`) and `.../pulls/<n>/comments` (`review-comments.json`). Then `node '<skill dir>/scripts/pr/comments-digest.mjs' issue-comments.json reviews.json review-comments.json > comments-digest.md` (absolute paths for all five).
 - `gh pr checks <n> > ci.txt 2>&1; echo "EXIT=$?" >> ci.txt` (exit 8 means checks are pending, not an error).
 - `git -C '<root>' fetch origin <defaultBranch>`, then `git -C '<root>' merge-tree --write-tree origin/<defaultBranch> refs/pr-review/<n> > conflicts.txt 2>&1; echo "EXIT=$?" >> conflicts.txt`. Exit 0 is a clean merge with the default branch, 1 is conflicts (the file lists them).
@@ -97,7 +98,7 @@ The worktree is at the head, detached; do not `checkout` or `pull` in it. Run th
   '<skill dir>/scripts/pr/in-worktree.sh' '<root>/.worktrees/<n>' node '<skill dir>/scripts/capture.mjs' --base '<reviewBase>' --spec-file "$T/issue-N.md"... --plan-file "$T/plan.md"
   ```
   `check-tree` runs the same way. `references/capture.md` gives the rules for the arguments.
-- Find the standards files in the worktree (`references/standards-spec.md`) and start the engine as `references/engine.md` says, with the extra args `standards` (the file list) and, `"noCommands": <the PR's fork>`, copied from its `fork` field. `noCommands` puts a line into the Standards brief: it runs no command at all, no linter and no tests, and reads files only. The Workflow `plan` arg is the plan text the brief reads; when `plan.md` is long, it may carry the plan's own sections inline, plus a closing line pointing to the run directory's `plan.md` for the PR body verbatim.
+- Find the standards files in the worktree (`references/standards-spec.md`) and start the engine as `references/engine.md` says, with the extra args `standards` (the file list), `"target": "#<n>"` and, `"noCommands": <the PR's fork>`, copied from its `fork` field. `noCommands` puts a line into the Standards brief: it runs no command at all, no linter and no tests, and reads files only. The Workflow `plan` arg is the plan text the brief reads; when `plan.md` is long, it may carry the plan's own sections inline, plus a closing line pointing to the run directory's `plan.md` for the PR body verbatim.
 - Never set `allowRun` in PR mode: the root is a worktree of the PR, not the session's own repository, and the prove step does not run there.
 - `references/engine.md` gives the `out/` files, the checks and the verdict. Verifying every claim is part of the engine; do not skip it.
 - Several PRs may be reviewed side by side, one worktree each. Run the engines for all of them first.
@@ -119,15 +120,25 @@ The PR report has the same fixed format as every other review (`references/outpu
 - `out/checks.json` lists the suite, each lint command, CI (`ci.txt`) and the merge-conflict check (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean.
 - `out/follow-up.json` lists the manual actions, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
 
-Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --out '<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md'`, with the date from `date +%F`. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
+Give every suite and lint entry of `checks.json` a `log`: the path of its log under `<review dir>/checks/` (CI and the conflict check carry none).
+
+Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md' [--usage '<agents>,<tokens>,<seconds>']`, with the date from `date +%F`. `--pr-dir` gives the report its PR title and the `PR`, `Head`, `Base` and `Mode` rows from `pr.json`, `select.json` and `<root>/tmp/pr-review/state.json`: a PR whose base branch is another open PR's head branch reads `stacked on PR #<x>, reviewed from <sha8> · merge after #<x>`. The verdict stays one of the four words; "ready after #<x>" is the `Base` row, and the answer says it. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
 
 Mention `withheld` and `truncated` from capture in the answer.
 
 ## 9. Finish
 
-1. `node <state> done <n> <head> '<report path>' '<verdict line>' --repo-root '<root>'`. The verdict line is a single line (the computed verdict, or `Verdict not established`).
+1. `node <state> done <n> <head> '<report path>' '<verdict line>' --repo-root '<root>'`. The verdict line is the line `check.mjs verdict` printed (`<WORD> · <reason>`, `READINESS NOT ESTABLISHED · <why>` when it refused).
 2. `node <state> index --repo-root '<root>'` rewrites `<root>/tmp/pr-review/INDEX.md`: one row per PR with the last reviewed head, verdict, report, pending items and the cleanup command for closed PRs.
 3. Send a PushNotification of at most 200 characters: `PR #<n> reviewed: <verdict short>; report tmp/<n>-review/<file>`. For a tick over several PRs, one notification that lists the numbers.
-4. Answer with the computed verdict, the absolute report path and the manual actions.
+4. Answer with the computed verdict, the absolute report path on a line of its own, and the manual actions. For a stacked PR add `merge after #<x>`.
+
+### Where PR mode writes
+
+- The report: `<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md`, with its `.ids.json` beside it.
+- The records of the review: `<root>/tmp/<n>-review/<head8>/` (`pr.json`, `select.json`, comments, `ci.txt`, `conflicts.txt`, `plan.md`, `specs/`, `checks/` logs).
+- The state of the loop: `<root>/tmp/pr-review/state.json` and `INDEX.md`.
+- The engine's run directory (`out/`, `material.md`, ...): `<root>/.worktrees/<n>/.claude/tmp/review/<run-id>/`.
+- Branch and range mode do not use `<root>/tmp/`: their report is `<root>/.claude/tmp/review/<run-id>/report.md`.
 
 On any failure: `node <state> fail <n> "<why>"`, then `index`, so the lock never sticks and the problem shows in INDEX.md.

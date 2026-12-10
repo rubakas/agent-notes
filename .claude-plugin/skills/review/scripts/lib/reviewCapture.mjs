@@ -1,35 +1,26 @@
-// GENERATED FILE - DO NOT EDIT.
-// Source: src/runtime/reviewCapture.ts (transpiled by scripts/build-af-review-capture.mjs)
-// Regenerate with: node scripts/build-af-review-capture.mjs
-
 // The repository material a review is judged on, captured without a shell.
 //
-// One implementation, two callers: the daemon's review step (reviewMaterial.ts) and
-// the review plugin's capture script, which receives this file transpiled by
-// scripts/build-af-review-capture.mjs. The plugin ships with no node_modules and no
-// copy of the rest of the repository, so this module imports only `node:*` and the
-// dependency-free credential-pattern leaf, and the generator refuses anything else.
+// Ported from an earlier project (see THIRD_PARTY_SKILLS.yaml) and maintained here: edit
+// this file directly. The plugin ships with no node_modules and no copy of the rest of the
+// repository, so this module imports only `node:*` and the dependency-free
+// credential-pattern leaf.
 //
-// A review step holds `contents: read` — Read, Glob and Grep, never Bash (see
-// StepDef.permissions in canon/types.ts). That is deliberate: a reviewer must
-// not be able to run commands in the tree it is judging. But a review that
-// cannot see the diff, the commits or the history of the files it is reviewing
-// has to guess at provenance, and a guess is what the review is supposed to
-// replace. This module is the other half of that trade: the caller — not the
-// model — runs the git commands, and hands the result in as data.
+// A review step reads files with Read, Glob and Grep and never runs Bash: a reviewer must
+// not be able to run commands in the tree it is judging. But a review that cannot see the
+// diff, the commits or the history of the files it is reviewing has to guess at provenance,
+// and a guess is what the review is supposed to replace. This module is the other half of
+// that trade: the caller, not the model, runs the git commands, and hands the result in as
+// data.
 //
-// A `check` step is not an option here. Check commands are deliberately NOT
-// placeholder-rendered (see pipelines/ship.yaml and the loader's placeholder
-// rule) because interpolating anything run-scoped into a shell string is
-// command injection, and `baseline` is caller-supplied. Every git call below
-// uses an argv array through spawnSync; no `/bin/sh` is involved anywhere.
+// Every git call below uses an argv array through spawnSync; no `/bin/sh` is involved
+// anywhere. Interpolating anything caller-supplied (the baseline above all) into a shell
+// string would be command injection.
 //
-// The same trade covers spec sources. A reviewer holding `contents: read` has
-// no network either, so a caller who names a pull request or an issue URL is
-// naming something the model cannot open. So the caller fetches those too — with
-// `gh`, argv arrays, never a shell and never `curl`. That is this module's ONLY
-// outbound network call, and it is reached only by a value that passed the
-// anchored patterns below: `github.com` and no other host, an owner and repo of
+// The same trade covers spec sources. A reviewer has no network either, so a caller who
+// names a pull request or an issue URL is naming something the model cannot open. So the
+// caller fetches those too, with `gh`, argv arrays, never a shell and never `curl`. That is
+// this module's ONLY outbound network call, and it is reached only by a value that passed
+// the anchored patterns below: `github.com` and no other host, an owner and repo of
 // `[A-Za-z0-9._-]` that may not begin with `-`, and a number of at most ten digits.
 //
 // Timeouts. A git call that does not answer in time throws GitTimeoutError — it is
@@ -45,10 +36,8 @@
 import { spawnSync } from "node:child_process";
 import { CREDENTIAL_DENY_PATTERNS } from "./credentialPatterns.mjs";
 /**
- * Max characters of any single artefact carried in the digest. Mirrors
- * CHECK_OUTPUT_CAP (canon/runStep.ts): the same 64 KB budget a check step's
- * output gets, for the same reason — the value travels into a prompt and into
- * API responses, and command output is unbounded.
+ * Max characters of any single artefact carried in the digest: 64 KB, because the
+ * value travels into a prompt and command output is unbounded.
  */
 export const REVIEW_MATERIAL_CAP = 65_536;
 /** Max commits probed with `git show --stat`; each probe is a process. */
@@ -154,8 +143,8 @@ function escapeLines(text) {
 }
 /**
  * Max `gh` invocations per capture, counted across the references the caller
- * named AND the issues those references link to. The refs arrive through an
- * unauthenticated localhost daemon or a chat session, and each one is a process
+ * named AND the issues those references link to. The refs arrive from a chat
+ * session, and each one is a process
  * and a network round trip, so the budget is on the total, not per source.
  */
 const MAX_SPEC_SOURCE_FETCHES = 10;
@@ -699,8 +688,8 @@ function probeCommits(projectDir, commitLog, extraCommits, env) {
             continue;
         // RE_SHA describes an object name's SHAPE, not its TYPE, and `--stat` is
         // silently a no-op for a blob: `git show --stat <blob>` prints the blob's
-        // whole contents and exits 0. Since the list arrives through an
-        // unauthenticated localhost daemon, accepting shape alone is an arbitrary
+        // whole contents and exits 0. Since the list is caller-supplied,
+        // accepting shape alone is an arbitrary
         // read of any object in the ODB — a credential file committed once and
         // later deleted is still reachable by its blob name. Peel to a commit and
         // skip anything that will not peel, the same check the baseline passes.

@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
+import { withStep } from "./stepLabel.mjs";
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const CAPTURE = join(SKILL, "scripts", "capture.mjs");
@@ -22,7 +24,7 @@ const ENGINE = vm.runInThisContext(
 );
 
 const ROOT = "/work/under review/repo";
-const RUN = "/work/under review/repo/.af-review/r1";
+const RUN = `${ROOT}/${CAPTURE_DIR}/r1`;
 const SCHEMA_STEPS = ["delivery", "verify", "writeup"];
 const PARTS = [
   { n: 1, files: ["a/x.py"], lines: 500 },
@@ -32,7 +34,8 @@ const PARTS = [
 async function runEngine(args, answer = () => undefined) {
   const calls = [];
   const logs = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     const custom = answer(opts.label, prompt);
     if (custom !== undefined) return custom;
@@ -248,11 +251,11 @@ describe("check.mjs findings: the location rule", () => {
 
   it("makes the verdict refuse on an outside file or a self-reported outside read", () => {
     const outside = fixture([entry({ file: "/real/checkout/src/a.py" })]);
-    assert.match(run("verdict", outside.runDir).stdout, /^Verdict not established: .*outside the repository under review/);
+    assert.match(run("verdict", outside.runDir).stdout, /^READINESS NOT ESTABLISHED · .*outside the repository under review/);
     const reported = fixture([]);
     writeFileSync(reported.file, JSON.stringify({ codeReviewFindings: [], readsOutsideRoot: ["/real/checkout/a.py"] }));
     writeFileSync(join(reported.runDir, "out", "coverage.json"), JSON.stringify({ ran: ["falsifiability", "correctness", "security", "radius", "standards"], failed: [], skipped: [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }] }));
-    assert.match(run("verdict", reported.runDir).stdout, /^Verdict not established: the verifier read outside the repository under review: \/real\/checkout\/a\.py/);
+    assert.match(run("verdict", reported.runDir).stdout, /^READINESS NOT ESTABLISHED · the verifier read outside the repository under review: \/real\/checkout\/a\.py/);
   });
 });
 

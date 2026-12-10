@@ -9,8 +9,10 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
 
 import { SIGNALS, deriveSurface } from "../../../agent_notes/data/skills/review/scripts/profile.mjs";
+import { withStep } from "./stepLabel.mjs";
 import {
   SECURITY_CLASSES,
   SECURITY_SKILL_FILE,
@@ -308,12 +310,13 @@ const ENGINE = vm.runInThisContext(
   { filename: "engine.js" }
 );
 const ROOT = "/work/repo";
-const RUN = "/work/repo/.af-review/r1";
+const RUN = `${ROOT}/${CAPTURE_DIR}/r1`;
 
 async function run(args, answer = () => undefined) {
   const calls = [];
   const logs = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     const custom = answer(opts.label, prompt);
     if (custom !== undefined) return custom;

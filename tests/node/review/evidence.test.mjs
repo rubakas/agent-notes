@@ -97,27 +97,25 @@ describe("the verdict ignores a finding that needs validation", () => {
   }
 
   it("a traced major blocks the merge", () => {
-    assert.match(verdictOf(entry()), /^Not ready to merge: 0 blocking and 1 major/);
+    assert.match(verdictOf(entry()), /^FIX THEN MERGE · 1 new major finding/);
   });
 
-  it("a blocking and a major that need validation block nothing, and are counted on their own", () => {
+  it("a critical and a major that need validation block nothing", () => {
     const line = verdictOf(unproven({ severity: "blocking" }), unproven());
-    assert.match(line, /^Ready to merge: no blocking or major defect introduced/);
-    assert.match(line, /2 finding\(s\) need validation\./);
-    assert.doesNotMatch(line, /minor finding/);
+    assert.equal(line, "MERGE · no new critical or major finding, and no question blocks the merge");
   });
 
   it("a traced major still blocks beside one that needs validation", () => {
-    assert.match(verdictOf(unproven(), entry()), /^Not ready to merge: 0 blocking and 1 major/);
+    assert.match(verdictOf(unproven(), entry()), /^FIX THEN MERGE · 1 new major finding/);
   });
 
   it("a run-proved finding blocks like a traced one", () => {
-    assert.match(verdictOf(entry({ evidence: "run", repro: "ruby repro.rb -> NoMethodError" })), /^Not ready to merge: 0 blocking and 1 major/);
+    assert.match(verdictOf(entry({ evidence: "run", repro: "ruby repro.rb -> NoMethodError" })), /^FIX THEN MERGE · 1 new major finding/);
   });
 
   it("an unverifiable heavy claim still leaves readiness open", () => {
     const line = verdictOf(entry({ verdict: "UNVERIFIABLE", evidenceBasis: "none", evidence: "needs-validation", howToValidate: "read the tool's log" }));
-    assert.match(line, /^Readiness not established: 1 blocking or major claim\(s\) could not be verified/);
+    assert.match(line, /^READINESS NOT ESTABLISHED · 1 critical or major claim could not be verified/);
   });
 });
 

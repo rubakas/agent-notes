@@ -16,7 +16,7 @@ let linkSkill;
 let missingDir;
 
 before(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "af-symlink-")));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "review-symlink-")));
   mkdirSync(join(root, "skills"));
   linkSkill = join(root, "skills", "review");
   symlinkSync(realSkill, linkSkill);
@@ -39,7 +39,7 @@ describe("scripts run through a symlinked skill dir", () => {
     const real = run(realSkill, "check.mjs", ["verdict", missingDir]);
     const linked = run(linkSkill, "check.mjs", ["verdict", missingDir]);
     assert.equal(real.code, 1);
-    assert.match(real.stdout + real.stderr, /Verdict not established/u);
+    assert.match(real.stdout + real.stderr, /READINESS NOT ESTABLISHED/u);
     assert.deepEqual(linked, real);
   });
 

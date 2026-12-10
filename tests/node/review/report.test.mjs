@@ -75,7 +75,7 @@ function render(dir, args = ["--subject", "Add points to the todo list"]) {
   return readFileSync(join(dir, "report.md"), "utf8");
 }
 
-const LABELS = ["Verdict", "Findings", "Decisions", "Reviewed", "Checks"];
+const LABELS = ["Verdict", "Findings", "Evidence", "Decisions", "Reviewed", "Checks"];
 const HEADINGS = ["## Decisions needed", "## Findings", "## Checked and clean", "## Dropped claims", "## Follow-up"];
 const DOT = { critical: "\u{1F534}", major: "\u{1F7E0}", minor: "\u{1F7E1}", nit: "⚪" };
 
@@ -84,7 +84,7 @@ function assertLayout(text) {
   assert.match(lines[0], /^# Review: .{1,60}$/);
   assert.doesNotMatch(lines[0], /MERGE|READINESS/);
   const rows = lines.slice(1, lines.indexOf("## Decisions needed")).filter((line) => /^\| \*\*/.test(line));
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, LABELS.length);
   LABELS.forEach((label, i) => assert.ok(rows[i].startsWith(`| **${label}** |`), `${label} row out of order`));
   assert.deepEqual(lines.filter((line) => line.startsWith("## ")), HEADINGS);
   assert.ok(!lines.some((line) => line.startsWith(">") || line.startsWith("- ")), "a quote or bullet line");
@@ -99,7 +99,7 @@ function assertLayout(text) {
 }
 
 describe("the report layout", () => {
-  it("has the five-row header table and five sections in order, whatever the findings", () => {
+  it("has the six-row header table and five sections in order, whatever the findings", () => {
     const withEverything = runDir(
       [entry(), entry({ claim: "Does an archived list keep its tasks", kind: "business-decision", file: "src/lists/archive.js", decision: decision() }), entry({ severity: "nit", claim: "Name differs", file: "n.js" })],
       { checks: [{ name: "tests", state: "PASS", detail: "42 passed" }], followUp: ["Run `npm test` in the worktree"] }
@@ -130,7 +130,7 @@ describe("the report layout", () => {
     const text = render(runDir([entry()]), ["--subject", "x".repeat(90)]);
     assert.match(text, /^# Review: x{59}…\n/u);
     assert.match(text, /\| \*\*Reviewed\*\* \| `1111111a\.\.2222222b` · 2 commits · 2 files · \+2\/−1 · spec: issue-7 \|/u);
-    assert.match(text, /0 critical · .* 1 major · .* 0 minor · .* 0 nit group \(new 1 · pre-existing 0\)/u);
+    assert.match(text, /0 critical · .* 1 major · .* 0 minor · .* 0 nit \(new 1 · pre-existing 0\)/u);
   });
 
   it("renders a finding with bold labels joined by hard breaks and no mention of how the review ran", () => {
@@ -175,9 +175,9 @@ describe("the report layout", () => {
     assert.equal(major(2), "2 new major findings to settle first");
   });
 
-  it("counts report entries in the Findings row: each finding once and the nit group once", () => {
+  it("counts findings in the Findings row, each once, and each nit line as one", () => {
     const text = render(runDir([entry({ severity: "blocking" }), entry({ severity: "minor", file: "s.js", claim: "M" }), ...[1, 2, 3].map((i) => entry({ severity: "nit", file: `n${i}.js`, claim: `Nit ${i}` }))]));
-    assert.match(text, /1 critical · .* 0 major · .* 1 minor · .* 1 nit group \(new 3 · pre-existing 0\)/u);
+    assert.match(text, /1 critical · .* 0 major · .* 1 minor · .* 3 nit \(new 5 · pre-existing 0\)/u);
     const old = render(runDir([entry({ scope: "pre-existing" }), entry({ severity: "nit", scope: "pre-existing", file: "n.js", claim: "N" })]));
     assert.match(old, /\(new 0 · pre-existing 2\)/);
   });
@@ -197,7 +197,7 @@ describe("the report layout", () => {
   });
 
   it("maps the verifier's blocking to critical in one place", () => {
-    assert.deepEqual(SEVERITY_OF, { blocking: "critical", major: "major", minor: "minor", nit: "nit" });
+    assert.deepEqual(SEVERITY_OF, { blocking: "critical", critical: "critical", major: "major", minor: "minor", nit: "nit" });
     const text = render(runDir([entry({ severity: "blocking" })]));
     assert.match(text, /### \u{1F534} F-01 · critical/u);
     assert.doesNotMatch(text, /blocking/);
@@ -212,7 +212,7 @@ describe("the report layout", () => {
     assert.equal(body.length, 6);
     assert.equal(body.filter((line) => line.startsWith("`")).length, 5);
     assert.match(body[5], /^\+1 more of the same kind$/);
-    assert.match(text, /1 nit group/);
+    assert.match(text, /6 nit \(new 6 · pre-existing 0\)/);
   });
 
   it("renders a question with context, options, a default with its reason, and what it blocks", () => {
@@ -347,9 +347,9 @@ describe("the verdict rules", () => {
 });
 
 describe("the renderer", () => {
-  it("counts dropped claims and never lists a refuted one", () => {
+  it("says where the raised claims went, and never lists a declined one", () => {
     const text = render(runDir([entry(), entry({ verdict: "DECLINED", claim: "Refuted claim" }), entry({ verdict: "DECLINED", kind: "business-decision", claim: "Answered claim" })]));
-    assert.match(text, /## Dropped claims\n\n3 raised · 1 refuted · 1 answered by the repository/);
+    assert.match(text, /## Dropped claims\n\n3 claims raised by the steps · 0 merged as duplicates · 2 declined by verification/);
     assert.doesNotMatch(text, /Refuted claim|Answered claim/);
   });
 
@@ -359,7 +359,7 @@ describe("the renderer", () => {
       verdict: { word: "MERGE", reason: "ok" },
       defects: [],
       decisions: [],
-      counts: { raised: 0, refuted: 0, answered: 0 },
+      counts: { raised: 0, merged: 0, declined: 0, unverifiable: 0 },
       reviewed: { base: "a", head: "b", commits: 0, files: 0, added: 0, removed: 0, specs: "none" },
       checks: [],
       clean: [],
@@ -463,7 +463,7 @@ describe("the report drawn from merged findings (real data)", () => {
     assert.doesNotMatch(text, /none run/);
   });
 
-  it("keeps the verdict word from the verifier's entries, whatever the report data says", () => {
+  it("counts the merged findings and questions: a question that blocks is FIX THEN MERGE", () => {
     const only = ({ verify, merged }) => {
       verify.codeReviewFindings = [verify.codeReviewFindings[5]];
       merged.findings = [];
@@ -473,8 +473,7 @@ describe("the report drawn from merged findings (real data)", () => {
       merged.dropped.raised = 1;
     };
     const text = render(fixtureRun({ mutate: only }));
-    assert.match(text, /\*\*MERGE\*\* · /);
-    assert.doesNotMatch(text, /FIX THEN MERGE/);
+    assert.match(text, /\*\*FIX THEN MERGE\*\* · 1 blocking question to settle first/);
   });
 
   it("falls back to the verifier's entries with a visible note when report.json is missing", () => {
@@ -498,7 +497,7 @@ describe("the report drawn from merged findings (real data)", () => {
   it("puts a path in backticks only for `read <path>` evidence and leaves other evidence alone", () => {
     const ran = ({ merged, verify }) => { merged.findings[0].trace = "ran `python -m pytest tests/test_search.py` and it exited 1 (3 failed)"; merged.findings[0].evidence = "run"; merged.findings[0].repro = "python -m pytest tests/test_search.py -> 3 failed"; for (const i of merged.findings[0].sources) { verify.codeReviewFindings[i].evidence = "run"; verify.codeReviewFindings[i].repro = "python -m pytest tests/test_search.py -> 3 failed"; } };
     const text = render(fixtureRun({ mutate: ran }));
-    assert.match(text, /\*\*Evidence:\*\* ran `python -m pytest tests\/test_search\.py` and it exited 1 \(3 failed\)/);
+    assert.match(text, /\*\*Evidence:\*\* reproduced by running · run · ran `python -m pytest tests\/test_search\.py` and it exited 1 \(3 failed\)/);
     assert.match(text, /\*\*Evidence:\*\* read `tests\/test_search\.py:14`/);
   });
 });
@@ -533,7 +532,7 @@ describe("check.mjs report", () => {
 
   it("fails when a nit holds a major entry or a finding hides a newer source as pre-existing", () => {
     const nit = checkReport(({ merged }) => { merged.nits[0].sources = [6]; merged.findings[1].sources = [7]; });
-    assert.match(nit.out, /nits\/0: holds a blocking or major entry/);
+    assert.match(nit.out, /nits\/0: holds a critical or major entry/);
     const old = checkReport(({ merged }) => { merged.findings[0].scope = "pre-existing"; });
     assert.match(old.out, /scope pre-existing, but a source is introduced/);
   });
@@ -630,7 +629,8 @@ describe("the Needs validation section", () => {
     const text = render(fixtureRun({ report: false, mutate: ({ verify }) => { verify.codeReviewFindings[0].evidence = "needs-validation"; verify.codeReviewFindings[0].howToValidate = settle; } }));
     assert.match(text, /## Needs validation[\s\S]*### ⬜ V-01/);
     const proved = render(fixtureRun({ mutate: ({ merged, verify }) => { for (const i of merged.findings[1].sources) { verify.codeReviewFindings[i].evidence = "run"; verify.codeReviewFindings[i].repro = "pytest -k filter -> 1 failed"; } merged.findings[1].evidence = "run"; merged.findings[1].repro = "pytest -k filter -> 1 failed"; } }));
-    assert.match(proved, /\*\*Evidence:\*\* .* · run\\\n\*\*Repro:\*\* pytest -k filter -> 1 failed/);
+    assert.match(proved, /\*\*Evidence:\*\* reproduced by running · run[^\n]*\n\n```text\npytest -k filter -> 1 failed\n```/);
+    assert.doesNotMatch(proved, /\*\*Repro:\*\*/);
   });
 });
 

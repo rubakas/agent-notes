@@ -3,16 +3,21 @@
 // verdict are code over data, not prose a model chose.
 //
 //   node report.mjs <runDir> [--subject <text>] [--out <file>] [--previous <report.md>]
+//                   [--usage <agents>,<tokens>,<seconds>] [--pr-dir <review dir>] [--date <YYYY-MM-DD>]
 //
 // Reads <runDir>/out/verify.json and out/coverage.json, <runDir>/meta.json, commits.txt,
 // changed-files.txt and diff.patch, and optionally out/report.json (the merged findings the
-// engine's writeup step produced), out/checks.json (a list of {name, state, detail}, state one of
-// PASS FAIL NOT RUN SKIPPED) and out/follow-up.json (a list of strings).
+// engine's writeup step produced), out/checks.json (a list of {name, state, detail, log?}, state one of
+// PASS FAIL NOT RUN SKIPPED; log is the path of the check's log) and out/follow-up.json (a list of strings).
 //
 // With a valid out/report.json the findings, questions and nits are drawn from it, merged, one
 // concern each. Without it the report is drawn from the verifier's own entries, one finding per real entry, and says so
-// in a note and in the Checks row (Report data FAIL); with one that fails `check.mjs report` the verdict is READINESS NOT ESTABLISHED. The verdict
-// word is always computed from out/verify.json, never from report.json.
+// in a note and in the Checks row (Report data FAIL); with one that fails `check.mjs report` the verdict is READINESS NOT ESTABLISHED.
+// The Verdict row is the sentence `check.mjs verdict` prints (verdictOfRun): the same function over the same merged findings.
+//
+// --usage adds a Run row (agents, tokens, seconds, which the skill has from the Workflow tool's completion); without it
+// there is no such row. --pr-dir names a pull request's review directory (pr.json from `gh pr view` and select.json, the
+// PR's item of `state.mjs select`): the title and the PR, Head, Base and Mode rows then describe the pull request.
 //
 // Writes <runDir>/report.md unless --out names another file, and prints the path, and
 // report.ids.json (named after the report) beside it, which maps each display id to the finding's
@@ -26,26 +31,40 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { checkReport } from "./check.mjs";
+import { checkReport, verdictOfRun } from "./check.mjs";
+import { CAPTURE_MARKER } from "./runDir.mjs";
+import { SEVERITY_ORDER, SEVERITY_OF, VERDICT_WORDS, severityShown } from "./vocabulary.mjs";
+import {
+  blocksMerge,
+  blocksOf,
+  byRank,
+  cut,
+  isNew,
+  NEEDS_VALIDATION,
+  oneLine,
+  optionList,
+  plural,
+  real,
+  shapeFindings,
+  verdictOf,
+} from "./verdict.mjs";
+
+export { SEVERITY_OF, blocksMerge, shapeFindings };
+export const deriveVerdict = verdictOf;
 
 // "Needs validation" is printed between Findings and Checked and clean, only when a finding needs it.
 export const SECTIONS = ["Decisions needed", "Findings", "Checked and clean", "Dropped claims", "Follow-up"];
-export const HEADER_LABELS = ["Verdict", "Findings", "Decisions", "Reviewed", "Checks"];
+// The header rows, in order. A pull request adds PR, Head, Base and Mode after Verdict; --usage adds Run last.
+export const HEADER_LABELS = ["Verdict", "Findings", "Evidence", "Decisions", "Reviewed", "Checks"];
+export const PR_LABELS = ["PR", "Head", "Base", "Mode"];
+/** Lines of a reproduction kept in the report. */
+export const REPRO_LINES = 40;
 export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED"];
 const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭" };
-const SEVERITY_ORDER = ["critical", "major", "minor", "nit"];
 const SEVERITY_DOT = { critical: "🔴", major: "🟠", minor: "🟡", nit: "⚪" };
-const VERDICT_DOT = {
-  MERGE: "🟢",
-  "FIX THEN MERGE": "🟠",
-  "DO NOT MERGE": "🔴",
-  "READINESS NOT ESTABLISHED": "⬜",
-};
+const VERDICT_DOT = Object.fromEntries(VERDICT_WORDS.map((word, i) => [word, ["🟢", "🟠", "🔴", "⬜"][i]]));
 const QUESTION_DOT = "🟣";
 export const NIT_LINES = 5;
-
-// The one place the verifier's severity words meet the report's: blocking is shown as critical.
-export const SEVERITY_OF = { blocking: "critical", major: "major", minor: "minor", nit: "nit" };
 
 const AXES = ["correctness", "security", "radius", "falsifiability", "delivery", "standards", "spec"];
 const AXIS_LABEL = {
@@ -58,90 +77,16 @@ const AXIS_LABEL = {
   spec: "Spec",
 };
 
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
-const cut = (text, max) => {
-  const line = oneLine(text);
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-};
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const sentence = (text, max) => cut(text, max).replace(/[.?!]*$/, "");
 const lcFirst = (text) => text.replace(/^[A-Z](?![A-Z])/, (c) => c.toLowerCase());
 const ucFirst = (text) => text.replace(/^./, (c) => c.toUpperCase());
 const cell = (text) => String(text ?? "").replace(/\s*[\r\n]+\s*/g, " ").replace(/\|/g, "\\|");
-const real = (finding) => finding.verdict === "CONFIRMED" || finding.verdict === "PARTIAL";
-const isNew = (finding) => finding.scope !== "pre-existing";
-const isDecision = (finding) => finding.kind !== "defect";
-const heavy = (finding) => finding.severity === "blocking" || finding.severity === "major";
 const plain = (text) => oneLine(text).replace(/[.]+$/, "");
 
 /** Lines of one block, joined by a hard break; the last line has none. */
 const block = (lines) => lines.join("\\\n");
 
-const optionList = (decision) => (decision.decision?.options ?? []).map((o) => oneLine(o).replace(/^[A-C][:.)]\s+/, "")).filter(Boolean);
 const hasOptions = (decision) => (decision.options ?? optionList(decision)).length >= 2;
-const blocksOf = (decision) => {
-  const given = oneLine(decision.decision?.blocks);
-  if (given) return given;
-  return decision.origin === "new" && heavy(decision) ? "merge" : "nothing";
-};
-
-/** A decision blocks the merge when its Blocks is `merge`. Works on an entry or on a question view. */
-export const blocksMerge = (decision) => decision.blocksMerge ?? blocksOf(decision).toLowerCase() === "merge";
-
-const NEEDS_VALIDATION = "needs-validation";
-
-/**
- * The findings the report shows: real ones, with the report's severity and origin words. A defect whose
- * evidence is needs-validation is listed apart (`unproven`): it is reported, and it counts toward nothing.
- */
-export function shapeFindings(entries) {
-  const kept = entries.filter(real).map((entry) => ({
-    ...entry,
-    sev: SEVERITY_OF[entry.severity] ?? "minor",
-    origin: isNew(entry) ? "new" : "pre-existing",
-  }));
-  const decisions = kept.filter(isDecision).sort(byRank);
-  const all = kept.filter((entry) => !isDecision(entry)).sort(byRank);
-  const sized = all.filter((entry) => entry.sev !== "nit");
-  return {
-    defects: sized.filter((entry) => entry.evidence !== NEEDS_VALIDATION),
-    unproven: sized.filter((entry) => entry.evidence === NEEDS_VALIDATION),
-    nits: all.filter((entry) => entry.sev === "nit"),
-    decisions,
-  };
-}
-
-function byRank(a, b) {
-  const rank = (finding) => SEVERITY_ORDER.indexOf(finding.sev);
-  return (
-    rank(a) - rank(b) ||
-    (a.origin === b.origin ? 0 : a.origin === "new" ? -1 : 1) ||
-    String(a.file).localeCompare(String(b.file)) ||
-    Number(a.line) - Number(b.line)
-  );
-}
-
-/**
- * MERGE, FIX THEN MERGE or DO NOT MERGE, from the shaped findings alone. Pre-existing findings
- * and nits never change it. `reason` is at most 100 characters.
- */
-export function deriveVerdict({ defects, decisions }) {
-  const fresh = defects.filter((finding) => finding.origin === "new");
-  const critical = fresh.filter((finding) => finding.sev === "critical").length;
-  const major = fresh.filter((finding) => finding.sev === "major").length;
-  const blockingQuestions = decisions.filter(blocksMerge).length;
-  if (critical > 0) {
-    return { word: "DO NOT MERGE", reason: cut(`${plural(critical, "new critical finding")} must be fixed first`, 100) };
-  }
-  if (major > 0 || blockingQuestions > 0) {
-    const parts = [];
-    if (major > 0) parts.push(plural(major, "new major finding"));
-    if (blockingQuestions > 0) parts.push(plural(blockingQuestions, "blocking question"));
-    return { word: "FIX THEN MERGE", reason: cut(`${parts.join(" and ")} to settle first`, 100) };
-  }
-  return { word: "MERGE", reason: "no new critical or major finding, and no question blocks the merge" };
-}
-
 /** The identity a finding keeps across re-reviews: the same problem in the same file. */
 export const identityOf = (finding) =>
   createHash("sha1").update(`${oneLine(finding.claim).toLowerCase()}|${finding.file}`).digest("hex");
@@ -205,6 +150,35 @@ export function assignIds(defects, previous) {
 /** `read path:line` gets its path in backticks; any other evidence is free text and stays as written. */
 const evidenceText = (evidence) => oneLine(evidence).replace(/^read (\S+)/, (_, path) => `read \`${path.replace(/[`,.;]+$/, "")}\``);
 
+/** A reproduction with its lines kept, at most REPRO_LINES of them; the last line says how many were left out. */
+export function blockText(raw) {
+  const lines = String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""));
+  while (lines.length > 0 && lines[0] === "") lines.shift();
+  while (lines.length > 0 && lines.at(-1) === "") lines.pop();
+  if (lines.length > REPRO_LINES) {
+    const kept = lines.slice(0, REPRO_LINES - 1);
+    return [...kept, `… ${lines.length - kept.length} more lines`].join("\n");
+  }
+  return lines.join("\n");
+}
+
+/** The path a verifier traced to reach the code, as its hop list; nothing when it traced none. */
+const hopsOf = (entry) => {
+  const hops = oneLine(entry?.probes?.reachability);
+  return /^(?:unverified|none|n\/a)\b/i.test(hops) ? "" : cut(hops, 240);
+};
+
+/** A code block that its own contents cannot close. */
+function fenced(text) {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
+  const mark = "`".repeat(longest + 1);
+  return `${mark}text\n${text}\n${mark}`;
+}
+
 const placeOf = (file, line, symbol) => `\`${file}:${line}\`${symbol ? ` (${symbol})` : ""}`;
 
 function fixLine(finding) {
@@ -228,10 +202,12 @@ function viewOfEntry(entry) {
     what: hasTitle ? cut(entry.claim, 240) : "",
     why: cut(entry.severityRationale, 240),
     fix: fixLine(entry),
-    evidence: `read \`${entry.file}:${entry.line}\`${entry.quote ? ` \`${cut(entry.quote, 80)}\`` : ""}`,
+    trace: `read \`${entry.file}:${entry.line}\`${entry.quote ? ` \`${cut(entry.quote, 80)}\`` : ""}`,
+    traceRaw: "",
+    hops: hopsOf(entry),
     level: entry.evidence,
     howToValidate: oneLine(entry.howToValidate),
-    repro: oneLine(entry.repro),
+    repro: blockText(entry.repro),
     nitLine: `\`${entry.file}:${entry.line}\` ${sentence(entry.claim, 100)}; ${lcFirst(fixLine(entry))}`,
   };
 }
@@ -258,7 +234,7 @@ const sourceEntries = (item, entries) => item.sources.map((i) => entries[i]).fil
 
 function viewOfMerged(finding, entries) {
   const sources = sourceEntries(finding, entries);
-  const primary = [...sources].sort((a, b) => (SEVERITY_ORDER.indexOf(SEVERITY_OF[a.severity] ?? "minor") - SEVERITY_ORDER.indexOf(SEVERITY_OF[b.severity] ?? "minor")))[0];
+  const primary = [...sources].sort((a, b) => SEVERITY_ORDER.indexOf(severityShown(a.severity)) - SEVERITY_ORDER.indexOf(severityShown(b.severity)))[0];
   return {
     sev: finding.severity,
     origin: finding.scope === "pre-existing" ? "pre-existing" : "new",
@@ -268,12 +244,15 @@ function viewOfMerged(finding, entries) {
     what: oneLine(finding.what),
     why: oneLine(finding.why),
     fix: ucFirst(plain(finding.fix)),
-    evidence: evidenceText(finding.trace),
+    trace: evidenceText(finding.trace),
+    traceRaw: String(finding.trace ?? ""),
+    hops: hopsOf(primary),
     level: finding.evidence,
     howToValidate: oneLine(finding.howToValidate),
-    repro: oneLine(finding.repro),
+    repro: blockText(finding.repro),
     file: finding.where.file,
     line: finding.where.line,
+    dimension: finding.dimension,
   };
 }
 
@@ -312,18 +291,37 @@ function renderQuestion(q, index) {
   return [`### ${QUESTION_DOT} Q${index} · ${q.question}`, block(lines)].join("\n");
 }
 
+/**
+ * The Evidence line, and the reproduction under it when there is one. A finding that was run says so, with the path
+ * it traced when it has one; the commands and their output go in the block, never in the line as well.
+ */
+function evidenceOf(view) {
+  const command = /^\$ /.test(view.traceRaw);
+  if (view.level === "run") {
+    const code = view.repro || (command ? blockText(view.traceRaw) : "");
+    const restated = command || (code && oneLine(code).includes(view.trace));
+    return { line: `**Evidence:** reproduced by running · run${restated || !view.trace ? "" : ` · ${view.trace}`}`, code };
+  }
+  const hops = view.hops ? ` · path: ${view.hops}` : "";
+  return { line: `**Evidence:** ${view.trace}${view.level ? ` · ${view.level}` : ""}${hops}`, code: view.repro };
+}
+
 function renderFinding(view, id, status) {
   const after = status ? ` · ${status}` : "";
   const norm = (text) => text.toLowerCase().replace(/[.?!\s]+$/, "");
+  const evidence = evidenceOf(view);
   const lines = [
     `**Where:** ${view.where}`,
     ...(view.what && norm(view.what) !== norm(view.title) ? [`**What:** ${view.what}`] : []),
     `**Why:** ${view.why}`,
     `**Fix:** ${view.fix}`,
-    `**Evidence:** ${view.evidence}${view.level ? ` · ${view.level}` : ""}`,
-    ...(view.repro ? [`**Repro:** ${view.repro}`] : []),
+    evidence.line,
   ];
-  return [`### ${SEVERITY_DOT[view.sev]} ${id}${after} · ${view.sev} · ${view.origin} · verified · ${view.title}`, block(lines)].join("\n");
+  return [
+    `### ${SEVERITY_DOT[view.sev]} ${id}${after} · ${view.sev} · ${view.origin} · verified · ${view.title}`,
+    block(lines),
+    ...(evidence.code ? ["", fenced(evidence.code)] : []),
+  ].join("\n");
 }
 
 /** A finding the review could neither trace nor run: what it saw, and the exact step that would settle it. */
@@ -333,9 +331,12 @@ function renderUnproven(view, id) {
     ...(view.what ? [`**What:** ${view.what}`] : []),
     `**Why it matters:** ${view.why}`,
     `**How to validate:** ${view.howToValidate || "not provided"}`,
-    ...(view.repro ? [`**Repro:** ${view.repro}`] : []),
   ];
-  return [`### ⬜ ${id} · raised ${view.sev} · ${view.origin} · ${view.title}`, block(lines)].join("\n");
+  return [
+    `### ⬜ ${id} · raised ${view.sev} · ${view.origin} · ${view.title}`,
+    block(lines),
+    ...(view.repro ? ["", fenced(view.repro)] : []),
+  ].join("\n");
 }
 
 function renderFixed(previous) {
@@ -355,7 +356,10 @@ function renderNits(nits) {
 function checksCell(checks) {
   if (!checks.length) return "none run";
   return checks
-    .map(({ name, state, detail }) => `${CHECK_ICON[state]} ${name} ${state}${oneLine(detail) ? ` (${oneLine(detail)})` : ""}`)
+    .map(({ name, state, detail, log }) => {
+      const notes = [oneLine(detail), oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
+      return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+    })
     .join(" · ");
 }
 
@@ -368,27 +372,46 @@ function decisionsCell(questions) {
   return `${QUESTION_DOT} ${questions.length} needed (${parts.join("; ")})`;
 }
 
+/** What the Dropped claims section says: where the claims the steps raised went. The parts add up to the raised ones. */
+function droppedLine(counts) {
+  const parts = [`${plural(counts.raised, "claim")} raised by the steps`, `${counts.merged} merged as duplicates`, `${counts.declined} declined by verification`];
+  if (counts.unverifiable > 0) parts.push(`${counts.unverifiable} could not be verified`);
+  return parts.join(" · ");
+}
+
+/** `--usage <agents>,<tokens>,<seconds>` as the Run row's text. */
+export function usageText({ agents, tokens, seconds }) {
+  const count = tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
+  const total = Math.round(seconds);
+  const time = total >= 60 ? `${Math.floor(total / 60)} min ${total % 60} s` : `${total} s`;
+  return `${plural(agents, "agent")} · ${count} tokens · ${time}`;
+}
+
 /** Everything the template needs, already read. Returns the report text. */
 export function renderReport(data) {
-  const { subject, verdict, defects, nits, decisions, counts, reviewed, checks, clean, followUp, previous, note } = data;
+  const { subject, verdict, defects, nits, decisions, counts, reviewed, checks, clean, followUp, previous, note, usage, pr } = data;
   const unproven = data.unproven ?? [];
   const nitGroup = nits && nits.lines.length > 0 ? nits : undefined;
   const tally = (sev) => defects.filter((finding) => finding.sev === sev).length;
-  // The counts are report entries: each finding once, and the nit group once.
-  const entries = [...defects, ...(nitGroup ? [{ origin: nitGroup.origin }] : [])];
-  const fresh = entries.filter((entry) => entry.origin === "new").length;
+  // One unit everywhere: a finding is counted once, and each nit line is one finding.
+  const nitCount = nitGroup ? nitGroup.lines.length : 0;
+  const fresh = defects.filter((entry) => entry.origin === "new").length + (nitGroup && nitGroup.origin === "new" ? nitCount : 0);
+  const levelCount = (level) => [...defects, ...unproven].filter((finding) => finding.level === level).length;
   const rows = [
-    ["Verdict", `${VERDICT_DOT[verdict.word]} **${verdict.word}** · ${cell(cut(verdict.reason, 100))}`],
+    ["Verdict", `${VERDICT_DOT[verdict.word]} **${verdict.word}** · ${cell(verdict.reason)}`],
+    ...(pr ? PR_LABELS.map((label, i) => [label, cell(pr.rows[i])]) : []),
     [
       "Findings",
-      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nitGroup ? 1 : 0} nit group (new ${fresh} · pre-existing ${entries.length - fresh})${unproven.length > 0 ? ` · ⬜ ${unproven.length} need validation` : ""}`,
+      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nitCount} nit (new ${fresh} · pre-existing ${defects.length + nitCount - fresh})${unproven.length > 0 ? ` · ⬜ ${unproven.length} need validation` : ""}`,
     ],
+    ["Evidence", `${levelCount("run")} run · ${levelCount("traced")} traced · ${levelCount(NEEDS_VALIDATION)} needs validation`],
     ["Decisions", cell(decisionsCell(decisions))],
     [
       "Reviewed",
       cell(`\`${reviewed.base}..${reviewed.head}\` · ${plural(reviewed.commits, "commit")} · ${plural(reviewed.files, "file")} · +${reviewed.added}/−${reviewed.removed} · spec: ${reviewed.specs}`),
     ],
     ["Checks", cell(checksCell(checks))],
+    ...(usage ? [["Run", cell(usageText(usage))]] : []),
   ];
 
   const { ids, statuses, fixed } = assignIds(defects, previous);
@@ -400,7 +423,7 @@ export function renderReport(data) {
   const validationBlocks = unproven.map((view, i) => renderUnproven(view, `V-${String(i + 1).padStart(2, "0")}`));
 
   const lines = [
-    `# Review: ${cut(subject, 60)}`,
+    `# ${pr ? pr.title : `Review: ${cut(subject, 60)}`}`,
     "",
     "| | |",
     "|---|---|",
@@ -424,7 +447,7 @@ export function renderReport(data) {
     "",
     "## Dropped claims",
     "",
-    `${counts.raised} raised · ${counts.refuted} refuted · ${counts.answered} answered by the repository`,
+    droppedLine(counts),
     "",
     "## Follow-up",
     "",
@@ -466,16 +489,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 /** What the Checks row says when the report is drawn from the verifier's own entries. */
 const UNMERGED = "rendered from unmerged entries";
 
-/** The verdict check.mjs computes decides whether readiness was established at all. */
-function readiness(runDir) {
-  const result = spawnSync(process.execPath, [join(HERE, "check.mjs"), "verdict", runDir], { encoding: "utf8" });
-  const line = oneLine(result.stdout);
-  if (result.status !== 0 || line.startsWith("Readiness not established")) {
-    return { word: "READINESS NOT ESTABLISHED", reason: cut(line.replace(/^Verdict not established:\s*/, ""), 100), ok: false };
-  }
-  return { ok: true };
-}
-
 /** Paths the review printed are repository-relative: the run's root is stripped wherever it appears. */
 function scrubberFor(runDir, meta) {
   const roots = new Set();
@@ -486,7 +499,7 @@ function scrubberFor(runDir, meta) {
     if (root.startsWith("/private/")) roots.add(root.slice("/private".length));
   };
   add(meta.root);
-  const marker = runDir.indexOf("/.af-review/");
+  const marker = runDir.indexOf(CAPTURE_MARKER);
   if (marker > 0) add(runDir.slice(0, marker));
   const ordered = [...roots].filter((r) => r.length > 1).sort((a, b) => b.length - a.length);
   const strip = (text) => ordered.reduce((out, root) => out.split(`${root}/`).join(""), text);
@@ -527,7 +540,56 @@ function engineChecks(runDir, meta, ready, reportState) {
   return checks;
 }
 
-function buildData(runDir, subject, previousFile) {
+/** The pull request's rows from its review directory: pr.json, select.json and, for the stack, the state file. */
+function prInfo(prDir, date) {
+  const dir = resolve(prDir);
+  const pr = readOptional(join(dir, "pr.json"), {});
+  const plan = readOptional(join(dir, "select.json"), {});
+  const state = readOptional(join(dir, "..", "..", "pr-review", "state.json"), { prs: {} });
+  const number = pr.number ?? plan.number;
+  const head = String(pr.headRefOid ?? plan.head ?? "");
+  const base = String(pr.baseRefName ?? plan.base ?? "?");
+  const headRef = String(pr.headRefName ?? plan.headRef ?? "?");
+  const below = Object.entries(state.prs ?? {}).find(([n, entry]) => n !== String(number) && entry?.headRef === base);
+  const from = plan.reviewBase ? shown(plan.reviewBase) : "";
+  const mode =
+    plan.mode === "delta"
+      ? `incremental since \`${shown(plan.previousHead ?? plan.reviewBase)}\``
+      : plan.mode === "rewritten"
+        ? `full (the branch was rewritten; last reviewed head \`${shown(plan.previousHead)}\`)`
+        : plan.kind === "re-review"
+          ? "full (same head as the last review)"
+          : "full";
+  const stack = below
+    ? `stacked on PR #${below[0]}, reviewed from \`${from || "?"}\` · merge after #${below[0]}`
+    : from
+      ? `reviewed from \`${from}\``
+      : "";
+  return {
+    title: `PR #${number} review: ${date}, head ${shown(head)}`,
+    rows: [
+      `#${number} · ${cut(pr.title ?? plan.title ?? "", 120)}${pr.url ? ` · ${pr.url}` : ""}`,
+      `\`${shown(head)}\` · ${headRef}`,
+      `${base}${stack ? ` · ${stack}` : ""}`,
+      mode,
+    ],
+  };
+}
+
+/** The claims the steps raised and where each went, from the dedupe note in coverage and the verified entries. */
+function claimCounts(coverage, entries, itemCount) {
+  const found = (coverage.notes ?? []).map(String).map((line) => line.match(/^(\d+) reported finding\(s\) merged into (\d+) entr/)).find(Boolean);
+  const raised = found ? Number(found[1]) : entries.length;
+  const deduped = found ? Number(found[2]) : entries.length;
+  return {
+    raised,
+    merged: raised - deduped + (entries.filter(real).length - itemCount),
+    declined: entries.filter((entry) => entry.verdict === "DECLINED").length,
+    unverifiable: entries.filter((entry) => entry.verdict === "UNVERIFIABLE").length,
+  };
+}
+
+function buildData(runDir, subject, previousFile, extra = {}) {
   const out = join(runDir, "out");
   const meta = readOptional(join(runDir, "meta.json"), {});
   const scrub = scrubberFor(runDir, meta);
@@ -568,7 +630,6 @@ function buildData(runDir, subject, previousFile) {
   const notRun = (coverage.notes ?? []).find((line) => String(line).startsWith("reproduction not run:"));
   if (notRun) note = note ? `${note} ${oneLine(notRun)}.` : `${oneLine(notRun)}.`;
 
-  const ready = readiness(runDir);
   let defects;
   let unproven;
   let nits;
@@ -586,12 +647,10 @@ function buildData(runDir, subject, previousFile) {
     decisions = shaped.decisions.map(questionOfEntry);
   }
 
-  // The word is computed from the verifier's entries; the reason counts what the report shows.
-  const rawVerdict = deriveVerdict(shaped);
-  const shownVerdict = deriveVerdict({ defects, decisions });
-  let verdict = shownVerdict.word === rawVerdict.word ? shownVerdict : rawVerdict;
-  if (!ready.ok) verdict = { word: ready.word, reason: ready.reason };
-  else if (reportProblem) verdict = { word: "READINESS NOT ESTABLISHED", reason: cut(reportProblem, 100) };
+  // The sentence `check.mjs verdict` prints: one function over the same findings.
+  const run = verdictOfRun(runDir);
+  const verdict = { word: run.word, reason: scrub(run.reason) };
+  const ready = { ok: !run.refused };
 
   const stats = diffStats(join(runDir, "diff.patch"));
   const specDir = join(runDir, "specs");
@@ -605,7 +664,6 @@ function buildData(runDir, subject, previousFile) {
   const clean = AXES.filter((axis) => coverage.ran.includes(axis))
     .filter((axis) => (axis === "standards" || axis === "spec" ? !surviving.some((f) => prefixed(axis, f)) : !surviving.some((f) => !fromAdded(f))))
     .map((axis) => ({ area: AXIS_LABEL[axis], what: "examined by its step, no finding survived verification" }));
-  const declined = entries.filter((entry) => entry.verdict === "DECLINED");
   const checksFile = join(out, "checks.json");
   return {
     subject: subject || `changes ${shown(meta.baseline)}..${shown(meta.head)}`,
@@ -615,11 +673,9 @@ function buildData(runDir, subject, previousFile) {
     nits,
     decisions,
     note,
-    counts: {
-      raised: entries.length,
-      refuted: declined.filter((entry) => !isDecision(entry)).length,
-      answered: declined.filter(isDecision).length,
-    },
+    counts: claimCounts(coverage, entries, defects.length + unproven.length + nits.lines.length + decisions.length),
+    usage: extra.usage,
+    pr: extra.prDir ? prInfo(extra.prDir, extra.date) : undefined,
     reviewed: {
       base: shown(meta.baseline),
       head: shown(meta.head),
@@ -649,17 +705,31 @@ function loadPrevious(file) {
   return parsePrevious(readFileSync(file, "utf8"), readJson(sidecar));
 }
 
-const USAGE = "usage: report.mjs <runDir> [--subject <text>] [--out <file>] [--previous <report.md>]\n";
+const USAGE =
+  "usage: report.mjs <runDir> [--subject <text>] [--out <file>] [--previous <report.md>] [--usage <agents>,<tokens>,<seconds>] [--pr-dir <review dir>] [--date <YYYY-MM-DD>]\n";
+
+/** `--usage 12,480000,300` as {agents, tokens, seconds}; undefined when it is not three non-negative numbers. */
+function parseUsage(text) {
+  const parts = String(text).split(",").map((part) => part.trim());
+  if (parts.length !== 3 || !parts.every((part) => /^\d+(?:\.\d+)?$/.test(part))) return undefined;
+  const [agents, tokens, seconds] = parts.map(Number);
+  return { agents, tokens, seconds };
+}
 
 function main(argv) {
   const [runDirArg, ...rest] = argv;
   const options = {};
   for (let i = 0; i < rest.length; i += 2) {
-    if (!["--subject", "--out", "--previous"].includes(rest[i]) || rest[i + 1] === undefined) {
+    if (!["--subject", "--out", "--previous", "--usage", "--pr-dir", "--date"].includes(rest[i]) || rest[i + 1] === undefined) {
       process.stderr.write(USAGE);
       return 2;
     }
     options[rest[i].slice(2)] = rest[i + 1];
+  }
+  const usage = options.usage === undefined ? undefined : parseUsage(options.usage);
+  if ((options.usage !== undefined && !usage) || (options.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(options.date))) {
+    process.stderr.write(USAGE);
+    return 2;
   }
   if (!runDirArg) {
     process.stderr.write(USAGE);
@@ -669,7 +739,11 @@ function main(argv) {
   let text;
   let sidecar;
   try {
-    const data = buildData(runDir, options.subject, options.previous);
+    const data = buildData(runDir, options.subject, options.previous, {
+      usage,
+      prDir: options["pr-dir"],
+      date: options.date ?? new Date().toISOString().slice(0, 10),
+    });
     for (const check of data.checks) {
       if (!CHECK_STATES.includes(check.state)) throw new Error(`checks.json: "${check.state}" is not one of ${CHECK_STATES.join(", ")}`);
     }

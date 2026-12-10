@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { withStep } from "./stepLabel.mjs";
 
 const ENGINE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review", "engine");
 const TEMPLATE = readFileSync(join(ENGINE_DIR, "review.template.js"), "utf8");
@@ -66,7 +67,8 @@ describe("the engine's step table", () => {
       filename: "engine.js",
     });
     const calls = [];
-    const agent = async (prompt, opts) => {
+    const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
       calls.push(opts);
       return opts.label === "verify" ? { codeReviewFindings: [] } : opts.label === "delivery" ? { specSourcesProvided: true, codeReviewDelivery: [] } : `${opts.label} output`;
     };

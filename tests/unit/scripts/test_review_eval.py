@@ -874,6 +874,22 @@ def test_relativise_keeps_the_path_under_an_arbitrary_root():
     assert finding["evidence"] == "tests/a.py is missing"
 
 
+@pytest.mark.parametrize("run_dir", ev.RUN_DIRS)
+def test_relativise_strips_another_checkout_cited_through_a_run_directory(run_dir):
+    root = "/x/y/eval2/todo-auth-bypass-old"
+    data = _prose_run(root)
+    data["codeReviewFindings"][0]["claim"] = f"see /Users/me/other/{run_dir}/r1/material.md"
+    out = ev.relativise(data, "todo-auth-bypass")
+    assert out["codeReviewFindings"][0]["claim"] == f"see {run_dir}/r1/material.md"
+
+
+def test_the_run_directories_come_from_the_skill_module():
+    current, legacy = ev.RUN_DIRS
+    source = ev.RUN_DIR_MODULE.read_text()
+    assert f'"{current}"' in source and f'"{legacy}"' in source
+    assert current != legacy and not current.startswith("/")
+
+
 def test_relativise_uses_the_given_root_when_the_paths_hold_no_known_entry():
     data = {"codeReviewFindings": [{"file": "/q/r/s/other.py", "verdict": "CONFIRMED", "claim": "c"}]}
     assert ev.relativise(data, "todo-auth-bypass", root="/q/r/s")["codeReviewFindings"][0]["file"] == "other.py"

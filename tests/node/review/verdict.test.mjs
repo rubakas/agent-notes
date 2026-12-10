@@ -65,7 +65,7 @@ const validDelivery = { specSourcesProvided: true, codeReviewDelivery: [] };
 const ESC = String.fromCharCode(27);
 
 describe("check.mjs verdict (spec 049)", () => {
-  const root = mkdtempSync(join(tmpdir(), "af-verdict-"));
+  const root = mkdtempSync(join(tmpdir(), "review-verdict-"));
   after(() => rmSync(root, { recursive: true, force: true }));
   let counter = 0;
 
@@ -96,14 +96,14 @@ describe("check.mjs verdict (spec 049)", () => {
   function notEstablished(dir) {
     const result = verdict(dir);
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(result.stdout, /^Verdict not established: /);
+    assert.match(result.stdout, /^READINESS NOT ESTABLISHED · /);
     return result.stdout;
   }
 
   describe("blocks", () => {
     it("an introduced CONFIRMED major defect is not ready (1 major)", () => {
       const line = established(runDir(withFindings(finding())));
-      assert.match(line, /^Not ready to merge: 0 blocking and 1 major finding\(s\) introduced/);
+      assert.match(line, /^FIX THEN MERGE · 1 new major finding to settle first/);
     });
 
     it("two blocking defects, one PARTIAL, say 2 blocking", () => {
@@ -115,19 +115,19 @@ describe("check.mjs verdict (spec 049)", () => {
           )
         )
       );
-      assert.match(line, /^Not ready to merge: 2 blocking and 0 major finding\(s\)/);
+      assert.match(line, /^DO NOT MERGE · 2 new critical findings must be fixed first/);
     });
 
     it("an undetermined scope fails closed", () => {
       const line = established(runDir(withFindings(finding({ scope: "undetermined" }))));
-      assert.match(line, /^Not ready to merge: 0 blocking and 1 major/);
+      assert.match(line, /^FIX THEN MERGE · 1 new major finding/);
     });
 
     it("a confirmed blocking standards finding is not ready", () => {
       const line = established(
         runDir(withFindings(finding({ claim: "Standards: the new service skips the repository's naming rule", severity: "blocking" })))
       );
-      assert.match(line, /^Not ready to merge: 1 blocking and 0 major finding\(s\) introduced/);
+      assert.match(line, /^DO NOT MERGE · 1 new critical finding must be fixed first/);
     });
 
     it("a failed standards step is readiness not established", () => {
@@ -137,7 +137,7 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [],
       };
       const line = established(runDir(withFindings(), coverage));
-      assert.equal(line, "Readiness not established: standards did not run (the step returned no output).");
+      assert.equal(line, "READINESS NOT ESTABLISHED · standards did not run (the step returned no output)");
     });
 
     it("a failed spec step is readiness not established", () => {
@@ -147,7 +147,7 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [],
       };
       const line = established(runDir(withFindings(), coverage));
-      assert.equal(line, "Readiness not established: spec did not run (boom).");
+      assert.equal(line, "READINESS NOT ESTABLISHED · spec did not run (boom)");
     });
 
     it("a skipped spec step is named as not checked", () => {
@@ -160,7 +160,7 @@ describe("check.mjs verdict (spec 049)", () => {
         ],
       };
       const line = established(runDir(withFindings(), coverage, null));
-      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /^MERGE · /);
       assert.match(line, /spec not checked: no spec sources/);
     });
 
@@ -171,49 +171,44 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [],
       };
       const line = established(runDir(withFindings(finding()), coverage));
-      assert.match(line, /^Not ready to merge: 0 blocking and 1 major/);
-      assert.match(line, /Not examined: security \(the step returned no output\)\./);
+      assert.match(line, /^FIX THEN MERGE · 1 new major finding/);
+      assert.match(line, /; not examined: security \(the step returned no output\)/);
     });
   });
 
   describe("does not block", () => {
     it("a pre-existing major alone is ready, and is named", () => {
       const line = established(runDir(withFindings(finding({ scope: "pre-existing" }))));
-      assert.match(line, /^Ready to merge: no blocking or major defect introduced/);
-      assert.match(line, /1 pre-existing blocking\/major finding\(s\) not introduced/);
+      assert.match(line, /^MERGE · no new critical or major finding/);
+      assert.match(line, /1 pre-existing critical or major finding not introduced/);
     });
 
-    it("a business-decision major is ready, and is a question for owners", () => {
+    it("a new business-decision major is a blocking question, not a defect", () => {
       const line = established(runDir(withFindings(finding({ kind: "business-decision" }))));
-      assert.match(line, /^Ready to merge:/);
-      assert.match(line, /1 question\(s\) for owners/);
+      assert.match(line, /^FIX THEN MERGE · 1 blocking question to settle first/);
     });
 
-    it("an external-confirmation blocking is a question, not a block", () => {
+    it("an external-confirmation blocking is a question, not a critical finding", () => {
       const line = established(
         runDir(withFindings(finding({ kind: "external-confirmation", severity: "blocking" })))
       );
-      assert.match(line, /^Ready to merge:/);
-      assert.match(line, /1 question\(s\) for owners/);
+      assert.match(line, /^FIX THEN MERGE · 1 blocking question to settle first/);
     });
 
     it("a DECLINED major counts for nothing", () => {
       const line = established(runDir(withFindings(finding({ verdict: "DECLINED" }))));
-      assert.match(line, /^Ready to merge:/);
-      assert.doesNotMatch(line, /pre-existing|question/);
+      assert.match(line, /^MERGE · /);
+      assert.doesNotMatch(line, /pre-existing|blocking question/);
     });
 
-    it("minor findings are counted, never blocking", () => {
+    it("a minor finding never blocks", () => {
       const line = established(runDir(withFindings(finding({ severity: "minor" }))));
-      assert.match(line, /^Ready to merge:/);
-      assert.match(line, /1 minor finding\(s\)/);
+      assert.match(line, /^MERGE · no new critical or major finding/);
     });
 
-    it("empty findings with full coverage is ready and names every axis that ran", () => {
+    it("empty findings with full coverage is the plain MERGE sentence", () => {
       const line = established(runDir(withFindings()));
-      assert.match(line, /^Ready to merge: no blocking or major defect introduced; examined /);
-      for (const axis of [...AXES, ...ADDED_AXES]) assert.ok(line.includes(axis), `${axis} missing from: ${line}`);
-      assert.doesNotMatch(line, /minor|pre-existing|question|not checked/);
+      assert.equal(line, "MERGE · no new critical or major finding, and no question blocks the merge");
     });
 
     it("a skipped delivery is ready, naming delivery as not checked and why", () => {
@@ -223,9 +218,8 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [{ step: "delivery", reason: "no spec sources" }],
       };
       const line = established(runDir(withFindings(), coverage));
-      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /^MERGE · /);
       assert.match(line, /delivery not checked: no spec sources/);
-      assert.doesNotMatch(line, /examined[^;]*delivery/);
     });
   });
 
@@ -234,18 +228,18 @@ describe("check.mjs verdict (spec 049)", () => {
       const line = established(runDir(withFindings(unverifiable())));
       assert.match(
         line,
-        /^Readiness not established: 1 blocking or major claim\(s\) could not be verified\./
+        /^READINESS NOT ESTABLISHED · 1 critical or major claim could not be verified/
       );
     });
 
     it("an UNVERIFIABLE pre-existing major does not unsettle it", () => {
       const line = established(runDir(withFindings(unverifiable({ scope: "pre-existing" }))));
-      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /^MERGE · /);
     });
 
     it("an UNVERIFIABLE minor (the unavailable-step entry) does not unsettle it", () => {
       const line = established(runDir(withFindings(unverifiable({ severity: "minor" }))));
-      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /^MERGE · /);
     });
 
     it("a failed axis names the step and the reason", () => {
@@ -257,7 +251,7 @@ describe("check.mjs verdict (spec 049)", () => {
       const line = established(runDir(withFindings(), coverage));
       assert.equal(
         line,
-        "Readiness not established: security did not run (schema still invalid after 5 attempts)."
+        "READINESS NOT ESTABLISHED · security did not run (schema still invalid after 5 attempts)"
       );
     });
 
@@ -271,8 +265,8 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [],
       };
       const line = established(runDir(withFindings(), coverage));
-      assert.match(line, /^Readiness not established: security did not run \(boom second line\)/);
-      assert.match(line, /correctness did not run \(timed out\)\.$/);
+      assert.match(line, /^READINESS NOT ESTABLISHED · security did not run \(boom second line\)/);
+      assert.match(line, /correctness did not run \(timed out\)$/);
     });
 
     it("coverage that leaves out standards or spec is refused, because every axis must be accounted for", () => {
@@ -292,7 +286,7 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [],
       };
       const line = established(runDir(withFindings(unverifiable()), coverage));
-      assert.match(line, /^Readiness not established: security did not run/);
+      assert.match(line, /^READINESS NOT ESTABLISHED · security did not run/);
     });
   });
 
@@ -365,37 +359,38 @@ describe("check.mjs verdict (spec 049)", () => {
         ],
       };
       const line = established(runDir(withFindings(), fullCoverage, delivery));
-      assert.match(line, /^Ready to merge:.*examined [^;]*delivery/);
+      assert.match(line, /^MERGE · /);
+      assert.doesNotMatch(line, /delivery/);
     });
 
     it("a delivery.json that breaks its schema while delivery ran is not established", () => {
       const bad = { specSourcesProvided: false, codeReviewDelivery: [{ requirement: "x" }] };
       assert.equal(
         established(runDir(withFindings(), fullCoverage, bad)),
-        `Readiness not established: delivery output did not pass its check (${deliveryFailed}).`
+        `READINESS NOT ESTABLISHED · delivery output did not pass its check (${deliveryFailed})`
       );
     });
 
     it("a missing delivery.json while delivery ran is not established", () => {
       assert.equal(
         established(runDir(withFindings(), fullCoverage, null)),
-        `Readiness not established: delivery output did not pass its check (${deliveryFailed}).`
+        `READINESS NOT ESTABLISHED · delivery output did not pass its check (${deliveryFailed})`
       );
     });
 
     it("an unparseable delivery.json while delivery ran is not established", () => {
       const line = established(runDir(withFindings(), fullCoverage, "```json\n{}\n```"));
-      assert.match(line, /^Readiness not established: delivery output did not pass its check/);
+      assert.match(line, /^READINESS NOT ESTABLISHED · delivery output did not pass its check/);
     });
 
     it("coverage saying delivery ran while delivery.json says no spec sources fails closed", () => {
       const contradiction = { specSourcesProvided: false, codeReviewDelivery: [] };
       assert.equal(
         established(runDir(withFindings(), fullCoverage, contradiction)),
-        `Readiness not established: delivery output did not pass its check (${disagrees}).`
+        `READINESS NOT ESTABLISHED · delivery output did not pass its check (${disagrees})`
       );
       const heavy = established(runDir(withFindings(finding()), fullCoverage, contradiction));
-      assert.ok(heavy.endsWith(` Not examined: delivery (${disagrees}).`), heavy);
+      assert.ok(heavy.endsWith(`; not examined: delivery (${disagrees})`), heavy);
     });
 
     it("the failed-delivery line never claims the step did not run", () => {
@@ -412,10 +407,10 @@ describe("check.mjs verdict (spec 049)", () => {
       assert.match(established(runDir(withFindings(), coverage)), /falsifiability did not run/);
     });
 
-    it("a failed delivery check plus a major is Not ready with the Not examined clause", () => {
+    it("a failed delivery check plus a major is FIX THEN MERGE with the not examined clause", () => {
       const line = established(runDir(withFindings(finding()), fullCoverage, null));
-      assert.match(line, /^Not ready to merge: 0 blocking and 1 major/);
-      assert.ok(line.endsWith(` Not examined: delivery (${deliveryFailed}).`), line);
+      assert.match(line, /^FIX THEN MERGE · 1 new major finding/);
+      assert.ok(line.endsWith(`; not examined: delivery (${deliveryFailed})`), line);
     });
 
     it("a delivery.json is not read when delivery was skipped", () => {
@@ -425,7 +420,7 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [{ step: "delivery", reason: "no spec sources" }],
       };
       const line = established(runDir(withFindings(), coverage, "garbage"));
-      assert.match(line, /^Ready to merge:.*delivery not checked: no spec sources/);
+      assert.match(line, /^MERGE · .*delivery not checked: no spec sources/);
     });
   });
 
@@ -485,7 +480,7 @@ describe("check.mjs verdict (spec 049)", () => {
       const line = established(
         runDir(withFindings(finding({ scope: "pre-existing", verdict: "DECLINED" })))
       );
-      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /^MERGE · /);
       assert.doesNotMatch(line, /pre-existing/);
     });
 
@@ -493,23 +488,23 @@ describe("check.mjs verdict (spec 049)", () => {
       const line = established(
         runDir(withFindings(finding({ kind: "business-decision", verdict: "DECLINED" })))
       );
-      assert.match(line, /^Ready to merge:/);
-      assert.doesNotMatch(line, /question/);
+      assert.match(line, /^MERGE · /);
+      assert.doesNotMatch(line, /blocking question/);
     });
 
     it("an UNVERIFIABLE blocking business-decision does not unsettle readiness", () => {
       const line = established(
         runDir(withFindings(unverifiable({ kind: "business-decision", severity: "blocking" })))
       );
-      assert.match(line, /^Ready to merge:/);
-      assert.doesNotMatch(line, /could not be verified|question/);
+      assert.match(line, /^MERGE · /);
+      assert.doesNotMatch(line, /could not be verified|blocking question/)
     });
 
     it("an UNVERIFIABLE blocking external-confirmation does not unsettle readiness", () => {
       const line = established(
         runDir(withFindings(unverifiable({ kind: "external-confirmation", severity: "blocking" })))
       );
-      assert.match(line, /^Ready to merge:/);
+      assert.match(line, /^MERGE · /);
     });
 
     it("a failed axis outranks pre-existing-only findings", () => {
@@ -519,7 +514,7 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [],
       };
       const line = established(runDir(withFindings(finding({ scope: "pre-existing" })), coverage));
-      assert.equal(line, "Readiness not established: falsifiability did not run (timed out).");
+      assert.equal(line, "READINESS NOT ESTABLISHED · falsifiability did not run (timed out)");
     });
 
     it("a skipped axis with pre-existing-only findings is ready, naming both", () => {
@@ -529,8 +524,8 @@ describe("check.mjs verdict (spec 049)", () => {
         skipped: [{ step: "delivery", reason: "no spec sources" }],
       };
       const line = established(runDir(withFindings(finding({ scope: "pre-existing" })), coverage));
-      assert.match(line, /^Ready to merge:.*delivery not checked: no spec sources\./);
-      assert.match(line, /1 pre-existing blocking\/major finding\(s\)/);
+      assert.match(line, /^MERGE · .*delivery not checked: no spec sources/);
+      assert.match(line, /1 pre-existing critical or major finding/);
     });
   });
 
@@ -588,7 +583,7 @@ describe("check.mjs verdict (spec 049)", () => {
       mkdirSync(join(dir, "out", "verdict.txt"));
       const result = verdict(dir);
       assert.equal(result.status, 1);
-      assert.match(result.stdout, /^Verdict not established: /);
+      assert.match(result.stdout, /^READINESS NOT ESTABLISHED · /);
       assert.equal(result.stderr, "");
     });
   });
@@ -651,7 +646,7 @@ describe("the procedure runs the verdict", () => {
   it("the output step writes the checks and the follow-up, then runs the report script", () => {
     const output = between(outputDoc, "## Write the output file", "## Answer");
     inOrder(output, ["out/checks.json", "out/follow-up.json", "scripts/report.mjs"]);
-    assert.match(output, /exactly five header rows/);
+    assert.match(output, /Header rows: `Verdict`.*`Findings`.*`Evidence`.*`Decisions`.*`Reviewed`.*`Checks`/s);
     assert.match(output, /READINESS NOT ESTABLISHED/);
   });
 

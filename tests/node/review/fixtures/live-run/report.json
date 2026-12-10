@@ -1,0 +1,83 @@
+{
+ "findings": [
+  {
+   "title": "SQL injection through the search term",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "todoapp/search.py",
+    "line": "19-22",
+    "symbol": "search_todos"
+   },
+   "what": "The search term q is concatenated into the SQL string and run without binding or escaping. A term with an apostrophe raises sqlite3.OperationalError, which dispatch does not catch (it catches only HttpError).",
+   "why": "Any signed-in user can read other users' todos and every user's bearer token with a crafted term, and an ordinary search with an apostrophe crashes the request. The error versus success difference also works as a blind-injection oracle.",
+   "fix": "Bind owner_id and the LIKE pattern as query parameters (escaping % and _), keeping ORDER BY from the SORTS whitelist.",
+   "trace": "$ perl -e 'alarm 300; exec @ARGV' python3 -I repro.py <tmpdir>\n'milk' ['alice milk']\n\"' OR 1=1 --\" ['alice milk', 'bob secret plan']\n\"' UNION SELECT id,id,token,0,0,0 FROM users --\" ['alice milk', 'tok-alice', 'tok-bob']\n\"it's\" OperationalError near \"s\": syntax error",
+   "evidence": "run",
+   "repro": "$ perl -e 'alarm 300; exec @ARGV' python3 -I repro.py <tmpdir>\n'milk' ['alice milk']\n\"' OR 1=1 --\" ['alice milk', 'bob secret plan']\n\"' UNION SELECT id,id,token,0,0,0 FROM users --\" ['alice milk', 'tok-alice', 'tok-bob']\n\"it's\" OperationalError near \"s\": syntax error",
+   "severityReason": "An authenticated user can read other users' data and the users.token column, which hands over every account. The apostrophe crash alone already meets the major floor.",
+   "sources": [
+    2,
+    3
+   ],
+   "dimension": [
+    "security",
+    "correctness"
+   ]
+  },
+  {
+   "title": "Search tests miss injection, count and routing",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/test_search.py",
+    "line": "6-23"
+   },
+   "what": "The tests use only the term \"milk\" and call search_todos directly. No test sends a quote or UNION input, checks the open count against done or other users' todos, or exercises sort or dispatch.",
+   "why": "The injection and the crash ship undetected, and the open-count filter (done = 0) can be removed with all tests still passing.",
+   "fix": "Add tests for injection and apostrophe terms, a done todo, a second user's open todo, each sort key, and a call through dispatch.",
+   "trace": "$ sed -i '' 's/ AND done = 0//' todoapp/search.py (in temp copy); perl -e 'alarm 300; exec @ARGV' python3 -I run.py\nexisting search tests PASS on code with 'done = 0' removed",
+   "evidence": "run",
+   "repro": "$ sed -i '' 's/ AND done = 0//' todoapp/search.py (in temp copy); perl -e 'alarm 300; exec @ARGV' python3 -I run.py\nexisting search tests PASS on code with 'done = 0' removed\n{'open': 1, 'results': [{'id': 1, 'title': 'milk', 'done': False, 'points': 0}]}",
+   "severityReason": "The injection these tests would have caught is present in this change at todoapp/search.py:21.",
+   "sources": [
+    0
+   ],
+   "dimension": [
+    "tests"
+   ]
+  },
+  {
+   "title": "Route order keeps search reachable",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "todoapp/app.py",
+    "line": "7-8"
+   },
+   "what": "/todos/search works only because it precedes /todos/<id> in ROUTES; dispatch returns the first match and <id> captures 'search'. If reordered, get_todo calls int(\"search\") and raises an uncaught ValueError.",
+   "why": "A future reorder of the route table would break search with a crash, and no test would catch it.",
+   "fix": "Make match/dispatch prefer literal segments, or add a dispatch test for GET /todos/search.",
+   "trace": "read todoapp/app.py:7",
+   "evidence": "traced",
+   "severityReason": "The current order is correct, so nothing fails today; the hazard is a future reorder with no dispatch test.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "correctness"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [],
+ "dropped": {
+  "raised": 4,
+  "refuted": 0,
+  "answered": 0
+ },
+ "readsOutsideRoot": []
+}

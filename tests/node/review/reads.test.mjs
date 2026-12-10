@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { withStep } from "./stepLabel.mjs";
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const ENGINE_SRC = readFileSync(join(SKILL, "engine", "review.js"), "utf8");
@@ -22,7 +23,8 @@ const POINTER = /the review material in the file `[^`]*material\.md` \(([^)]*)\)
 
 async function run(args) {
   const calls = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     if (opts.label.startsWith("verify")) return { codeReviewFindings: [] };
     if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };

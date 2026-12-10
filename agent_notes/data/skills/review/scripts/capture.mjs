@@ -2,11 +2,10 @@
 // Capture CLI for the review skill: the repository material a review is judged on,
 // gathered without a shell and without a daemon.
 //
-// The capture itself is src/runtime/reviewCapture.ts, shared with af's daemon and
-// shipped here transpiled as ./lib/reviewCapture.mjs (scripts/build-af-review-capture.mjs).
-// Every git argv, the credential policy and the spec-source fetching live there. This
-// file is the plugin's side of it: the arguments, the input files, the run directory
-// under .af-review/, the working-tree snapshot and the exit codes.
+// The capture itself is ./lib/reviewCapture.mjs. Every git argv, the credential policy
+// and the spec-source fetching live there. This file is the plugin's side of it: the
+// arguments, the input files, the run directory (runDir.mjs), the working-tree snapshot
+// and the exit codes.
 //
 //   node capture.mjs [--base <rev>] [--spec <github-ref>]... [--spec-file <path>]...
 //                    [--plan-file <path>]
@@ -31,6 +30,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { CAPTURE_COMPONENTS, CAPTURE_DIR } from "./runDir.mjs";
 import { diffFileStats, needsParts, partitionFiles, renderPartMaterial, repositoryNote } from "./parts.mjs";
 import { MAX_READ_BYTES, deriveSurface } from "./profile.mjs";
 
@@ -66,8 +66,8 @@ export {
   rejectBaseline,
 };
 
-/** The directory (under the repo root) every capture is written into. */
-export const CAPTURE_DIR = ".af-review";
+// The directory (under the repo root) every capture is written into: ./runDir.mjs.
+export { CAPTURE_DIR };
 
 /** Attempts at drawing an unused run id before the capture gives up. */
 const MAX_RUN_DIR_ATTEMPTS = 5;
@@ -76,8 +76,7 @@ const MAX_RUN_DIR_ATTEMPTS = 5;
 
 // The plugin runs in the user's own checkout under their own account, where nothing
 // of the system's git configuration is needed and messages must not depend on the
-// locale. (The daemon adds none of these: dropping the system config there can make a
-// capture fail as "dubious ownership".)
+// locale.
 const PLUGIN_GIT_ENV = { GIT_CONFIG_NOSYSTEM: "1", GIT_PAGER: "cat", LANGUAGE: "C" };
 
 /** git with the plugin's environment. May throw GitTimeoutError, which `main` turns into exit 2. */
@@ -113,7 +112,7 @@ export function literalSpecSource(content, origin) {
  * Returns `{available:false, reason}` or `{available:true, ...}`; never throws.
  *
  * What the CLI adds to the shared capture: HEAD must resolve, a whitespace-only
- * baseline is refused as empty (the daemon reads it as omitted and derives one), and an
+ * baseline is refused as empty, and an
  * empty diff is refused, because there is nothing to review.
  */
 export function captureGitMaterial(projectDir, baseline) {
@@ -418,10 +417,12 @@ const lstatOrUndefined = (path) => {
 };
 
 /**
- * Makes sure `.af-review/` exists as a real directory of ours. A repository is
- * untrusted input: one that commits `.af-review` as a symlink, or tracks
- * `.af-review/.gitignore` as a link to a user file, would make a plain mkdir or
- * write land somewhere else. Returns `{error}` instead of writing through any of it.
+ * Makes sure the run directory (CAPTURE_DIR) exists as a real directory of ours. A repository is
+ * untrusted input: one that commits any part of that path as a symlink, or tracks
+ * its `.gitignore` as a link to a user file, would make a plain mkdir or
+ * write land somewhere else. Each component is checked with lstat, a missing one is created
+ * and an existing one (a repository may track `.claude/`) is never altered. Returns
+ * `{error}` instead of writing through any of it.
  */
 function prepareCaptureDir(root) {
   const tracked = gitHere(root, ["ls-files", "--", CAPTURE_DIR]);
@@ -434,14 +435,26 @@ function prepareCaptureDir(root) {
     };
   }
 
-  const dir = join(root, CAPTURE_DIR);
-  const stat = lstatOrUndefined(dir);
-  if (stat === undefined) mkdirSync(dir, { mode: 0o700 });
-  else if (!stat.isDirectory()) {
-    return {
-      error: `${CAPTURE_DIR} exists and is not a real directory (a symlink?) — refusing to write through it`,
+  for (const component of CAPTURE_COMPONENTS) {
+    const path = join(root, component);
+    const refusal = {
+      error: `${component} exists and is not a real directory (a symlink?) — refusing to write through it`,
     };
+    const stat = lstatOrUndefined(path);
+    if (stat !== undefined) {
+      if (!stat.isDirectory()) return refusal;
+      continue;
+    }
+    // Only the review's own directory is private; `.claude` and `.claude/tmp` are the user's.
+    const mode = component === CAPTURE_DIR ? 0o700 : 0o755;
+    try {
+      mkdirSync(path, { mode });
+    } catch (err) {
+      // Someone made it between the lstat and here: it must still be a real directory.
+      if (err?.code !== "EEXIST" || !lstatOrUndefined(path)?.isDirectory()) return refusal;
+    }
   }
+  const dir = join(root, CAPTURE_DIR);
 
   const ignore = join(dir, ".gitignore");
   const ignoreStat = lstatOrUndefined(ignore);
@@ -456,9 +469,21 @@ function prepareCaptureDir(root) {
   return { dir };
 }
 
-/** Writes a file readable only by the owner, as af does for its artefacts. */
+/** Writes a file readable only by the owner. */
 function writePrivate(path, body) {
   writeFileSync(path, body, { encoding: "utf8", mode: 0o600 });
+}
+
+/**
+ * A short name for the run, shown in the agent labels and log lines of the engine so that reviews running at the
+ * same time can be told apart: the branch, else the short head sha (a detached HEAD). The skill passes `#<n>` instead
+ * in PR mode. Cut to [A-Za-z0-9._/#-] and 40 characters.
+ */
+export function targetOf(root, head) {
+  const branch = gitHere(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const name = branch.ok ? branch.stdout.trim() : "";
+  const chosen = name !== "" && name !== "HEAD" ? name : String(head).slice(0, 7);
+  return chosen.replace(/[^A-Za-z0-9._/#-]/g, "-").slice(0, 40);
 }
 
 /** CLI A. Returns `{code, out}`; never throws. */
@@ -573,6 +598,7 @@ export function runCapture(argv, cwd, gh) {
     baseline: material.baseline,
     baselineRule: material.baselineRule,
     head: material.head,
+    target: targetOf(root, material.head),
     hasSpecs: resolvedSpecs.some(({ path }) => path !== undefined),
     truncated,
     withheld: material.withheld,

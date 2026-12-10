@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
+import { withStep } from "./stepLabel.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(here, "..", "..", "fixtures", "review");
@@ -68,7 +70,8 @@ const ENGINE = vm.runInThisContext(
 
 /** Runs the real engine with scripted agents and writes its result as the procedure says. */
 async function runEngine(runDir, args, { verify, failing = [] }) {
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     if (failing.includes(opts.label)) throw new Error(`${opts.label} could not start`);
     if (opts.label === "verify") return verify;
     if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };
@@ -96,14 +99,14 @@ describe("branch mode on a fixture repository", () => {
     const { repo, first } = fixtureRepo();
     const meta = capture(repo);
     assert.equal(meta.baselineRule, "previous-commit");
-    assert.equal(meta.runDir, join(repo, ".af-review", meta.runId));
+    assert.equal(meta.runDir, join(repo, CAPTURE_DIR, meta.runId));
     for (const file of ["material.md", "diff.patch", "commits.txt", "changed-files.txt", "history.txt", "meta.json"]) {
       assert.ok(existsSync(join(meta.runDir, file)), `${file} missing`);
     }
     assert.equal(read(meta.runDir, "changed-files.txt"), "app/models/lot.rb\n");
     assert.ok(read(meta.runDir, "commits.txt").includes("extend the lot deadline"));
     assert.ok(read(meta.runDir, "diff.patch").includes("+  attr_reader :closes_at, :extended_until"));
-    assert.equal(read(join(repo, ".af-review"), ".gitignore").trim(), "*");
+    assert.equal(read(join(repo, CAPTURE_DIR), ".gitignore").trim(), "*");
     assert.equal(git(repo, "status", "--porcelain"), "");
     assert.equal(git(repo, "rev-parse", "HEAD"), first);
   });
@@ -128,34 +131,34 @@ describe("range mode on a fixture repository", () => {
 });
 
 describe("the verdict of a whole run", () => {
-  it("prints Not ready to merge for one confirmed blocking defect", async () => {
+  it("prints DO NOT MERGE for one confirmed blocking defect", async () => {
     const { repo } = fixtureRepo();
     const { runDir } = capture(repo);
     await runEngine(runDir, { hasSpecs: false }, { verify: verifyFixture("blocking") });
     assert.equal(check("findings", join(runDir, "out", "verify.json")).status, 0);
     const verdict = check("verdict", runDir);
     assert.equal(verdict.status, 0, verdict.stdout + verdict.stderr);
-    assert.match(verdict.stdout, /^Not ready to merge: 1 blocking and 0 major finding\(s\) introduced by this change\./);
+    assert.match(verdict.stdout, /^DO NOT MERGE · 1 new critical finding must be fixed first/);
     assert.equal(read(runDir, "out/verdict.txt"), verdict.stdout);
   });
 
-  it("prints Readiness not established when the Standards step fails", async () => {
+  it("prints READINESS NOT ESTABLISHED when the Standards step fails", async () => {
     const { repo } = fixtureRepo();
     const { runDir } = capture(repo);
     const result = await runEngine(runDir, { hasSpecs: false }, { verify: verifyFixture("clean"), failing: ["standards"] });
     assert.deepEqual(result.coverage.failed.map((entry) => entry.step), ["standards"]);
     const verdict = check("verdict", runDir);
     assert.equal(verdict.status, 0, verdict.stdout + verdict.stderr);
-    assert.equal(verdict.stdout.trim(), "Readiness not established: standards did not run (standards could not start).");
+    assert.equal(verdict.stdout.trim(), "READINESS NOT ESTABLISHED · standards did not run (standards could not start)");
   });
 
-  it("prints Ready to merge for a clean run and names both added dimensions", async () => {
+  it("prints MERGE for a clean run and names what was not checked", async () => {
     const { repo } = fixtureRepo();
     const { runDir } = capture(repo);
     await runEngine(runDir, { hasSpecs: false }, { verify: verifyFixture("clean") });
     const verdict = check("verdict", runDir);
     assert.equal(verdict.status, 0, verdict.stdout + verdict.stderr);
-    assert.match(verdict.stdout, /^Ready to merge: .*examined .*standards/);
+    assert.match(verdict.stdout, /^MERGE · no new critical or major finding/);
     assert.match(verdict.stdout, /spec not checked: no spec sources/);
   });
 
