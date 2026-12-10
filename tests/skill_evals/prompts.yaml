@@ -48,32 +48,6 @@
   prompt: "why does the login page throw a 500 when the session cookie is missing?"
   expected_behaviour: "Does not load chrome-test. Routes to diagnosing-bugs, since it is a server-side failure to reproduce and diagnose."
 
-# ---------------------------------------------------------------- code-review
-- skill: code-review
-  category: should_trigger
-  prompt: "can you review everything on this branch since main?"
-  expected_behaviour: "Loads code-review, pins main as the fixed point, finds the spec source and runs the Standards and Spec axes."
-- skill: code-review
-  category: should_trigger
-  prompt: "review since HEAD~5 against issue 142 please"
-  expected_behaviour: "Loads code-review with HEAD~5 as the fixed point and issue 142 as the spec source; reports both axes."
-- skill: code-review
-  category: should_trigger
-  prompt: "I'm about to open the PR. Does this branch actually match what the spec asked for and follow our conventions?"
-  expected_behaviour: "Loads code-review: a Spec axis check against the requirements and a Standards axis check against repo conventions."
-- skill: code-review
-  category: should_trigger
-  prompt: "do a proper review of my changes since the v2.3 tag, standards and spec"
-  expected_behaviour: "Loads code-review with the v2.3 tag as the fixed point and spawns both axis sub-agents."
-- skill: code-review
-  category: near_miss
-  prompt: "quick sanity check on this one function, does it look okay?"
-  expected_behaviour: "Does not load code-review. Handled by the reviewer agent (quick quality pass), not a two-axis review since a fixed point."
-- skill: code-review
-  category: near_miss
-  prompt: "write the PR description for this branch"
-  expected_behaviour: "Does not load code-review. Routes to the git skill (pull requests section)."
-
 # ------------------------------------------------------------ codebase-design
 - skill: codebase-design
   category: should_trigger

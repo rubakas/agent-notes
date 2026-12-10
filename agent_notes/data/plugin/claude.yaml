@@ -3,7 +3,6 @@
 # Add a skill name (matching data/skills/<name>/) to vendor it with the plugin.
 vendored_skills:
   - chrome-test
-  - code-review
   - codebase-design
   - diagnosing-bugs
   - domain-modeling
@@ -16,6 +15,7 @@ vendored_skills:
   - prototype
   - refactoring-protocol
   - research
+  - review
   - rsi
   - setup-agent-tracker
   - to-spec

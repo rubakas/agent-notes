@@ -23,7 +23,7 @@ Core skills:
 - `tdd` — RED-GREEN-REFACTOR with tracer-bullet vertical slices; horizontal-slicing anti-pattern added
 - `debugging-protocol` — build a feedback loop first; 9 strategies across 4 phases
 - `brainstorming` — explore multiple approaches before committing
-- `code-review` — 5-lens review: correctness, safety, performance, clarity, consistency
+- `review` — one `/review` for a branch, a PR or the changes since a ref: verified findings and a computed verdict
 - `refactoring-protocol` — safe incremental refactoring with green-test gates
 
 **Session context** — a brief team roster injected at every session start

@@ -1,10 +1,9 @@
 ---
 name: review
-description: "Reviews a branch, a PR or the changes since a ref, with independently verified findings and a computed verdict. Use when asked to review code or to watch open PRs. Review only: never edits code, never posts to GitHub."
+description: "Reviews a branch, a PR or the changes since a ref, with verified findings and a computed verdict. Use when the user says /review, 'code review', 'review this branch or PR' or 'review since X'. Review only; for a quick pass use the `reviewer` agent."
 argument-hint: "[<PR number or URL> | since <ref> | loop [stop|status]]"
 group: process
 disable-model-invocation: true
-stability: wip
 ---
 
 # Review
