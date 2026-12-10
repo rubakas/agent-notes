@@ -423,6 +423,6 @@ describe("capture writes the surface", () => {
     assert.equal(signal(meta.surface, "shell_exec").touched_by_change, true);
     assert.equal(signal(meta.surface, "network_listener").state, "no");
     assert.deepEqual(JSON.parse(readFileSync(join(meta.runDir, "surface.json"), "utf8")), meta.surface);
-    assert.equal(meta.securitySkill, join(SKILL, "..", "security-audit"));
+    assert.equal(meta.securitySkill, join(meta.runDir, "security-audit"));
   });
 });

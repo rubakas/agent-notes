@@ -16,10 +16,13 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   rmdirSync,
@@ -585,7 +588,16 @@ export function runCapture(argv, cwd, gh) {
 
   const surface = repoSurface(root, stats.map((file) => file.path));
   if (surface !== undefined) writePrivate(join(runDir, "surface.json"), JSON.stringify(surface, null, 2) + "\n");
-  const securitySkill = securitySkillDir();
+  // The engine and the security checklists are copied into the run directory, which is inside the session's working
+  // tree: the Workflow tool only starts a script it can read, and an installed skill lives outside the working
+  // directory. Both copies are byte for byte what the skill ships.
+  let engineScript;
+  try {
+    engineScript = copyEngine(runDir);
+  } catch (err) {
+    return refuse(`could not copy the engine into the run directory: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const securitySkill = copySecurityChecklists(runDir);
 
   const tree = snapshotTree(root);
   if (tree === undefined) return refuse("could not snapshot the working tree");
@@ -599,6 +611,7 @@ export function runCapture(argv, cwd, gh) {
     baselineRule: material.baselineRule,
     head: material.head,
     target: targetOf(root, material.head),
+    engineScript,
     hasSpecs: resolvedSpecs.some(({ path }) => path !== undefined),
     truncated,
     withheld: material.withheld,
@@ -635,6 +648,42 @@ export function repoSurface(root, changed) {
   } catch {
     return undefined;
   }
+}
+
+/** This skill's directory: the scripts directory is one level below it. */
+const SKILL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/**
+ * Copies engine/review.js into `<runDir>/engine/review.js`, byte for byte, and returns the absolute path to start the
+ * Workflow with. The engine reads nothing beside itself (it imports nothing and takes every path in its args), so
+ * the copy runs the same as the original. Throws when the skill has no built engine.
+ */
+export function copyEngine(runDir) {
+  const source = join(SKILL_DIR, "engine", "review.js");
+  if (!existsSync(source)) throw new Error(`${source} is missing; build it with node engine/build.mjs`);
+  const dir = join(runDir, "engine");
+  mkdirSync(dir, { mode: 0o700 });
+  const target = join(dir, "review.js");
+  copyFileSync(source, target);
+  chmodSync(target, 0o600);
+  return target;
+}
+
+/**
+ * Copies the security-audit checklists (`<NAME>.md`) next to the run, so a step agent reads them from inside the
+ * working tree, and returns that directory; undefined when the skill is not installed beside this one.
+ */
+export function copySecurityChecklists(runDir) {
+  const source = securitySkillDir();
+  if (source === undefined) return undefined;
+  const dir = join(runDir, "security-audit");
+  mkdirSync(dir, { mode: 0o700 });
+  for (const name of readdirSync(source)) {
+    if (!/^[A-Z][A-Z-]*\.md$/.test(name)) continue;
+    copyFileSync(join(source, name), join(dir, name));
+    chmodSync(join(dir, name), 0o600);
+  }
+  return dir;
 }
 
 /** The directory of the security-audit skill when it is installed beside this skill. */
