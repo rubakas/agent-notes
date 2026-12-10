@@ -131,34 +131,34 @@ describe("range mode on a fixture repository", () => {
 });
 
 describe("the verdict of a whole run", () => {
-  it("prints Not ready to merge for one confirmed blocking defect", async () => {
+  it("prints DO NOT MERGE for one confirmed blocking defect", async () => {
     const { repo } = fixtureRepo();
     const { runDir } = capture(repo);
     await runEngine(runDir, { hasSpecs: false }, { verify: verifyFixture("blocking") });
     assert.equal(check("findings", join(runDir, "out", "verify.json")).status, 0);
     const verdict = check("verdict", runDir);
     assert.equal(verdict.status, 0, verdict.stdout + verdict.stderr);
-    assert.match(verdict.stdout, /^Not ready to merge: 1 blocking and 0 major finding\(s\) introduced by this change\./);
+    assert.match(verdict.stdout, /^DO NOT MERGE · 1 new critical finding must be fixed first/);
     assert.equal(read(runDir, "out/verdict.txt"), verdict.stdout);
   });
 
-  it("prints Readiness not established when the Standards step fails", async () => {
+  it("prints READINESS NOT ESTABLISHED when the Standards step fails", async () => {
     const { repo } = fixtureRepo();
     const { runDir } = capture(repo);
     const result = await runEngine(runDir, { hasSpecs: false }, { verify: verifyFixture("clean"), failing: ["standards"] });
     assert.deepEqual(result.coverage.failed.map((entry) => entry.step), ["standards"]);
     const verdict = check("verdict", runDir);
     assert.equal(verdict.status, 0, verdict.stdout + verdict.stderr);
-    assert.equal(verdict.stdout.trim(), "Readiness not established: standards did not run (standards could not start).");
+    assert.equal(verdict.stdout.trim(), "READINESS NOT ESTABLISHED · standards did not run (standards could not start)");
   });
 
-  it("prints Ready to merge for a clean run and names both added dimensions", async () => {
+  it("prints MERGE for a clean run and names what was not checked", async () => {
     const { repo } = fixtureRepo();
     const { runDir } = capture(repo);
     await runEngine(runDir, { hasSpecs: false }, { verify: verifyFixture("clean") });
     const verdict = check("verdict", runDir);
     assert.equal(verdict.status, 0, verdict.stdout + verdict.stderr);
-    assert.match(verdict.stdout, /^Ready to merge: .*examined .*standards/);
+    assert.match(verdict.stdout, /^MERGE · no new critical or major finding/);
     assert.match(verdict.stdout, /spec not checked: no spec sources/);
   });
 

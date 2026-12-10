@@ -163,7 +163,7 @@ describe("the prove step in the engine", () => {
     assert.ok(!("prove" in (await run({})).value));
   });
 
-  it("with allowRun, runs one review-prove agent per blocking or major finding, sonnet at medium, in the Prove phase before the writeup", async () => {
+  it("with allowRun, runs one review-prove agent per critical or major finding, sonnet at medium, in the Prove phase before the writeup", async () => {
     const { calls, phases, value } = await run({ allowRun: true });
     const ran = proves(calls);
     assert.deepEqual(ran.map((call) => call.opts.label), ["prove 1/2", "prove 2/2"]);
@@ -176,7 +176,7 @@ describe("the prove step in the engine", () => {
     }
     assert.ok(phases.indexOf("Prove") > phases.indexOf("Verify") && phases.indexOf("Prove") < phases.indexOf("Writeup"));
     assert.deepEqual(value.prove, { attempted: 2, proved: 0, notReproduced: 0, couldNotRun: 2, invalid: 0 });
-    assert.ok(value.coverage.notes.some((line) => /ran a reproduction of 2 blocking or major finding\(s\): 0 proved, 0 not reproduced, 2 could not run/.test(line)));
+    assert.ok(value.coverage.notes.some((line) => /ran a reproduction of 2 critical or major finding\(s\): 0 proved, 0 not reproduced, 2 could not run/.test(line)));
   });
 
   it("tells the agent the rules: a temp dir outside the repo, no writes in the root, no home, no network, one attempt", async () => {

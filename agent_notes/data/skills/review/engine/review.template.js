@@ -172,6 +172,9 @@ const withoutReadsLine = (out) =>
   typeof out === 'string' ? out.split('\n').filter((line) => line.trim().indexOf(READS_LINE) !== 0).join('\n').replace(/\s+$/, '') : out
 const outsideReason = (paths) => 'read outside the repository under review: ' + paths.join(', ')
 
+// scripts/vocabulary.mjs, inlined by build.mjs: the severity words the user reads (the verifier's blocking is shown as critical).
+@@VOCABULARY@@
+
 // scripts/dedupe.mjs, inlined by build.mjs: merges the findings the finders report twice.
 @@DEDUPE@@
 
@@ -668,10 +671,15 @@ async function writeup() {
 
 const reportData = await writeup()
 {
-  const real = verifiedEntries().filter(isReal)
-  const bySeverity = (severity) => countOf(real, (entry) => entry.severity === severity)
-  // Only a count: the verdict is computed afterwards by check.mjs from the verified findings and the coverage.
-  say('done, ' + bySeverity('blocking') + ' blocking, ' + bySeverity('major') + ' major, ' + bySeverity('minor') + ' minor, ' + bySeverity('nit') + ' nit (the verdict comes from the checks)')
+  // The same unit the report and the verdict count: the merged findings (a nit is one), or the verified defects when
+  // there is no writeup. The words are the user's: critical, major, minor, nit.
+  const shownSeverities =
+    reportData && Array.isArray(reportData.findings)
+      ? reportData.findings.map((finding) => severityShown(finding.severity)).concat((reportData.nits || []).map(() => 'nit'))
+      : verifiedEntries().filter((entry) => isReal(entry) && entry.kind === 'defect').map((entry) => severityShown(entry.severity))
+  const tally = (severity) => countOf(shownSeverities, (word) => word === severity)
+  // Only a count: the verdict is computed afterwards by check.mjs from the same findings and the coverage.
+  say('done, ' + tally('critical') + ' critical, ' + tally('major') + ' major, ' + tally('minor') + ' minor, ' + tally('nit') + ' nit (the verdict comes from the checks)')
 }
 const result = { verify: verify }
 if (reportData !== null && reportData !== undefined) result.report = reportData
@@ -705,7 +713,7 @@ if (proveSummary && proveNotInstalled) {
   coverage.notes = (coverage.notes || []).concat('reproduction not run: agent type review-prove is not installed; reinstall agent-notes')
 } else if (proveSummary) {
   coverage.notes = (coverage.notes || []).concat(
-    'ran a reproduction of ' + proveSummary.attempted + ' blocking or major finding(s): ' + proveSummary.proved + ' proved, ' + proveSummary.notReproduced + ' not reproduced, ' + (proveSummary.couldNotRun + proveSummary.invalid) + ' could not run'
+    'ran a reproduction of ' + proveSummary.attempted + ' critical or major finding(s): ' + proveSummary.proved + ' proved, ' + proveSummary.notReproduced + ' not reproduced, ' + (proveSummary.couldNotRun + proveSummary.invalid) + ' could not run'
   )
 }
 result.coverage = coverage

@@ -538,7 +538,7 @@ describe("check.mjs on the coverage of a review in parts", () => {
       skipped: [{ step: "delivery", reason: "no spec sources" }, { step: "spec", reason: "no spec sources" }],
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Readiness not established: correctness\[part 3\] did not run \(part three blew up\)/);
+    assert.match(result.stdout, /READINESS NOT ESTABLISHED · correctness\[part 3\] did not run \(part three blew up\)/);
   });
 
   it("accepts several failed parts of one dimension, and notes", () => {

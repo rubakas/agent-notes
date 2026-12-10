@@ -30,6 +30,7 @@
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { REASON_MAX as VERDICT_REASON_MAX, cut, heavy, shapeFindings, shapeMerged, verdictLine, verdictOf } from "./verdict.mjs";
 
 /** Keywords that carry no validation meaning. */
 const ANNOTATIONS = new Set(["$schema", "title", "description"]);
@@ -346,57 +347,6 @@ function readCoverage(file) {
   return { ran, failed, skipped };
 }
 
-/** The merge verdict line (spec 049 D1-D3): code over the verified findings and the coverage. */
-function computeVerdict(findings, coverage) {
-  const defects = findings.filter((f) => f.kind === "defect");
-  const real = (f) => f.verdict === "CONFIRMED" || f.verdict === "PARTIAL";
-  const heavy = (f) => f.severity === "blocking" || f.severity === "major";
-  // A finding the verifier could not trace or run (evidence needs-validation) is reported, never counted:
-  // it blocks nothing, whatever severity it was raised at.
-  const unproven = (f) => f.evidence === "needs-validation";
-  const gate = defects.filter((f) => real(f) && f.scope !== "pre-existing" && !unproven(f));
-  const blocking = gate.filter((f) => f.severity === "blocking").length;
-  const major = gate.filter((f) => f.severity === "major").length;
-  const failed = coverage.failed.map(({ step, reason }) => `${step} (${reason})`);
-
-  if (blocking + major > 0) {
-    const notExamined = failed.length > 0 ? ` Not examined: ${failed.join(", ")}.` : "";
-    return (
-      `Not ready to merge: ${String(blocking)} blocking and ${String(major)} major ` +
-      `finding(s) introduced by this change.${notExamined}`
-    );
-  }
-  if (failed.length > 0) {
-    const did = coverage.failed.map(({ step, reason, output }) =>
-      output
-        ? `${step} output did not pass its check (${reason})`
-        : `${step} did not run (${reason})`
-    );
-    return `Readiness not established: ${did.join(", ")}.`;
-  }
-  const unverifiable = defects.filter(
-    (f) => f.verdict === "UNVERIFIABLE" && heavy(f) && f.scope !== "pre-existing"
-  ).length;
-  if (unverifiable > 0) {
-    return `Readiness not established: ${String(unverifiable)} blocking or major claim(s) could not be verified.`;
-  }
-
-  const minor = gate.filter((f) => f.severity === "minor").length;
-  const preExisting = defects.filter((f) => real(f) && heavy(f) && f.scope === "pre-existing" && !unproven(f));
-  const toValidate = defects.filter((f) => real(f) && unproven(f)).length;
-  const questions = findings.filter((f) => f.kind !== "defect" && real(f)).length;
-  let line = `Ready to merge: no blocking or major defect introduced; examined ${coverage.ran.join(", ")}`;
-  for (const { step, reason } of coverage.skipped) line += `; ${step} not checked: ${reason}`;
-  line += ".";
-  if (minor > 0) line += ` ${String(minor)} minor finding(s).`;
-  if (toValidate > 0) line += ` ${String(toValidate)} finding(s) need validation.`;
-  if (preExisting.length > 0) {
-    line += ` ${String(preExisting.length)} pre-existing blocking/major finding(s) not introduced by this change.`;
-  }
-  if (questions > 0) line += ` ${String(questions)} question(s) for owners.`;
-  return line;
-}
-
 /**
  * Delivery only counts as examined when its output passes the delivery schema and does not
  * contradict the coverage. A problem with the output is a failure of its own kind (`output`),
@@ -423,39 +373,35 @@ function checkedCoverage(out, coverage) {
   };
 }
 
-function verdictMain(runDir) {
+const ESTABLISH = "READINESS NOT ESTABLISHED";
+
+/**
+ * The verdict of a run: {word, reason}, plus `refused: true` when it could not be established at all (an input is
+ * unreadable, breaks its schema, or the verifier read outside the repository). It counts merged findings when
+ * out/report.json is sound, the verifier's entries when there is none, and refuses to count on one that breaks its
+ * rules. `report.mjs` puts this same sentence in its Verdict row.
+ */
+export function verdictOfRun(runDir) {
   const out = join(runDir, "out");
-  const verdictFile = join(out, "verdict.txt");
-  const refuse = (why) => {
-    process.stdout.write(`Verdict not established: ${oneLine(why)}\n`);
-    return 1;
-  };
+  const refuse = (why) => ({ word: ESTABLISH, reason: cut(oneLine(why), VERDICT_REASON_MAX), refused: true });
   const reason = (err) => (err instanceof Error ? err.message : String(err));
-  // A verdict file left by an earlier run must never outlive a refusal.
-  try {
-    rmSync(verdictFile, { force: true });
-  } catch (err) {
-    return refuse(`${verdictFile} cannot be cleared - ${reason(err)}`);
-  }
-  let findings;
+  let verify;
   const verifyFile = join(out, "verify.json");
   try {
     const value = JSON.parse(readFileSync(verifyFile, "utf8"));
     const errors = validate(loadSchema("findings"), value);
     if (errors.length > 0) {
-      return refuse(
-        `${verifyFile} breaks the findings schema (${errors[0]}); run check.mjs findings on it`
-      );
+      return refuse(`out/verify.json breaks the findings schema (${errors[0]}); run check.mjs findings on it`);
     }
-    findings = value.codeReviewFindings;
+    verify = value;
     if (Array.isArray(value.readsOutsideRoot) && value.readsOutsideRoot.length > 0) {
       return refuse(`the verifier read outside the repository under review: ${value.readsOutsideRoot.join(", ")}`);
     }
     const root = runRootOf(verifyFile);
     const outside = root === undefined ? [] : confinementErrors(value, root);
-    if (outside.length > 0) return refuse(`${verifyFile}: ${outside[0]}`);
+    if (outside.length > 0) return refuse(`out/verify.json: ${outside[0]}`);
   } catch (err) {
-    return refuse(`${verifyFile} is not a readable bare JSON object - ${reason(err)}`);
+    return refuse(`out/verify.json is not a readable bare JSON object - ${reason(err)}`);
   }
   let coverage;
   try {
@@ -463,11 +409,62 @@ function verdictMain(runDir) {
   } catch (err) {
     return refuse(reason(err));
   }
-  const line = computeVerdict(findings, coverage);
+
+  const entries = verify.codeReviewFindings;
+  let units;
+  const reportFile = join(out, "report.json");
+  if (existsSync(reportFile)) {
+    let problems;
+    let merged;
+    try {
+      merged = JSON.parse(readFileSync(reportFile, "utf8"));
+      problems = checkReport(verify, merged);
+    } catch (err) {
+      problems = [reason(err)];
+    }
+    if (problems.length > 0) {
+      const more = problems.length > 1 ? ` and ${String(problems.length - 1)} more` : "";
+      return refuse(`out/report.json breaks its rules (${oneLine(problems[0])})${more}`);
+    }
+    units = shapeMerged(merged);
+  } else {
+    units = shapeFindings(entries);
+  }
+  const unverifiable = entries.filter(
+    (entry) => entry.kind === "defect" && entry.verdict === "UNVERIFIABLE" && heavy(entry) && entry.scope !== "pre-existing"
+  ).length;
+  // Reasons come from model output: control characters are stripped before they reach a line.
+  const safe = (list) => list.map((item) => ({ ...item, reason: oneLine(item.reason) }));
+  const verdict = verdictOf({
+    defects: units.defects,
+    decisions: units.decisions,
+    coverage: { ...coverage, failed: safe(coverage.failed), skipped: safe(coverage.skipped) },
+    unverifiable,
+  });
+  return { ...verdict, reason: oneLine(verdict.reason) };
+}
+
+function verdictMain(runDir) {
+  const verdictFile = join(runDir, "out", "verdict.txt");
+  // A verdict file left by an earlier run must never outlive a refusal.
+  try {
+    rmSync(verdictFile, { force: true });
+  } catch (err) {
+    const line = verdictLine({ word: ESTABLISH, reason: cut(oneLine(`${verdictFile} cannot be cleared - ${err instanceof Error ? err.message : String(err)}`), VERDICT_REASON_MAX) });
+    process.stdout.write(line + "\n");
+    return 1;
+  }
+  const verdict = verdictOfRun(runDir);
+  const line = verdictLine(verdict);
+  if (verdict.refused) {
+    process.stdout.write(line + "\n");
+    return 1;
+  }
   try {
     writeFileSync(verdictFile, line + "\n");
   } catch (err) {
-    return refuse(`${verdictFile} cannot be written - ${reason(err)}`);
+    process.stdout.write(verdictLine({ word: ESTABLISH, reason: cut(oneLine(`${verdictFile} cannot be written - ${err instanceof Error ? err.message : String(err)}`), VERDICT_REASON_MAX) }) + "\n");
+    return 1;
   }
   process.stdout.write(line + "\n");
   return 0;

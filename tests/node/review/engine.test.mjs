@@ -219,7 +219,10 @@ describe("progress: log lines", () => {
             { claim: "c2", file: "a.py", line: 2, quote: "q", verdict: "DECLINED", severity: "major" },
             { claim: "c3", file: "a.py", line: 3, quote: "q", verdict: "PARTIAL", severity: "minor" },
           ] }
-        : good;
+        : step === "writeup"
+          // Two verified entries became two merged findings: the log line counts these, in the user's words.
+          ? { findings: [{ severity: "critical" }, { severity: "minor" }], questions: [], nits: [] }
+          : good;
     const { logs } = await run({ ...ARGS_SPECS, target: "#5" }, answer);
     assert.deepEqual(logs, [
       "#5: review started, 7 dimensions",
@@ -229,7 +232,7 @@ describe("progress: log lines", () => {
       "#5: the findings could not be indexed, verifying them as written in 1 call",
       "#5: verification done: 2 confirmed or partial, 1 declined, 0 unverifiable",
       "#5: writing the report data from 3 verified entries",
-      "#5: done, 1 blocking, 0 major, 1 minor, 0 nit (the verdict comes from the checks)",
+      "#5: done, 1 critical, 0 major, 1 minor, 0 nit (the verdict comes from the checks)",
     ]);
   });
 
@@ -240,6 +243,18 @@ describe("progress: log lines", () => {
         : ["security", "falsifiability", "standards"].includes(step) ? index([]) : good;
     const { logs } = await run({ ...ARGS_NO_SPECS, target: "feat/x" }, answer);
     assert.ok(logs.some((line) => /^feat\/x: 2 findings merged into \d+, verifying in 1 call$/.test(line)), logs.join("\n"));
+  });
+
+  it("counts the verified defects in the user's words when there is no writeup", async () => {
+    const entry = (claim, severity, kind = "defect") => ({ claim, file: "a.py", line: 1, quote: "q", verdict: "CONFIRMED", severity, kind });
+    const answer = (step, good) => {
+      if (step === "verify") return { codeReviewFindings: [entry("c1", "blocking"), entry("c2", "major"), entry("c3", "major", "business-decision")] };
+      if (step === "writeup") return null;
+      return good;
+    };
+    const { logs } = await run({ ...ARGS_SPECS, target: "#6" }, answer);
+    assert.equal(logs.at(-1), "#6: done, 1 critical, 1 major, 0 minor, 0 nit (the verdict comes from the checks)");
+    assert.ok(logs.every((line) => !/blocking/.test(line)), logs.join("\n"));
   });
 
   it("starts without a prefix when there is no target, and never prints undefined", async () => {
