@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
+import { withStep } from "./stepLabel.mjs";
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const CAPTURE = join(SKILL, "scripts", "capture.mjs");
@@ -33,7 +34,8 @@ const PARTS = [
 async function runEngine(args, answer = () => undefined) {
   const calls = [];
   const logs = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     const custom = answer(opts.label, prompt);
     if (custom !== undefined) return custom;

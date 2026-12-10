@@ -91,6 +91,28 @@ const PARTS = (Array.isArray(ARGS.parts) ? ARGS.parts : [])
 const PART_NOTES = Array.isArray(ARGS.partNotes) ? ARGS.partNotes.map(String) : []
 const PART_FILES = [].concat(...PARTS.map((part) => part.files.map(String)))
 
+// A short name for this run, set by the skill (#<pr number>, else the branch, else the short head sha), so that the agents
+// of several reviews running at once can be told apart. meta.name has to be a literal, so the name goes into the agent labels
+// and the log lines. It is cut to [A-Za-z0-9._/#-] and 40 characters, and left out when absent.
+const TARGET = ARGS.target === undefined || ARGS.target === null ? '' : String(ARGS.target).replace(/[^A-Za-z0-9._\/#-]/g, '-').slice(0, 40)
+const say = (line) => log(TARGET ? TARGET + ': ' + line : line)
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+
+// Every agent label reads "<target> \u00b7 <step> \u00b7 <k>/<n>": k is the call's ordinal in the run and n the number of calls
+// planned. The brief, the radius, the dimensions and the writeup are known once the capture is; the verify chunks and the
+// proofs are not, so the plan starts with one verify call and no proof and is corrected by verifyCalls and proveCalls as soon as
+// their counts are known. The label is computed when a call is made, so a later call shows the corrected n.
+const FIXED_CALLS = 4 + (hasSpecs ? 2 : 0) + 2 * Math.max(PARTS.length, 1) + 1
+const DIMENSIONS = hasSpecs ? 7 : 5
+let verifyCalls = PARTS.length > 0 ? PARTS.length + 1 : 1
+let proveCalls = 0
+let callsMade = 0
+function progressLabel(step) {
+  callsMade += 1
+  const planned = Math.max(callsMade, FIXED_CALLS + verifyCalls + proveCalls)
+  return (TARGET ? TARGET + ' \u00b7 ' : '') + step + ' \u00b7 ' + callsMade + '/' + planned
+}
+
 // The confinement block, appended to every step prompt by render(): one fragment, so it cannot
 // drift between steps. The last sentence says how the step reports its reads: a step with an output
 // schema has a field for it, a text step ends with a line the engine reads.
@@ -256,7 +278,9 @@ function options(name, phaseTitle, extra) {
   const agentType = AGENTS[name] || 'review-step'
   const base = { agentType: agentType, label: name, phase: phaseTitle, model: step.model }
   if (step.effort) base.effort = step.effort
-  return Object.assign(base, extra)
+  const merged = Object.assign(base, extra)
+  merged.label = progressLabel(merged.label)
+  return merged
 }
 
 // Why each step that degraded to a marker failed, kept for the coverage the caller gets back.
@@ -315,11 +339,14 @@ async function required(name, phaseTitle, vars, extra, suffix) {
 const SECURITY_BLOCK = SURFACE ? renderSecurityBlock(SURFACE, SECURITY_SKILL) : ''
 
 phase('Brief')
+say('review started, ' + plural(DIMENSIONS, 'dimension'))
 const brief = text(
   await optional('brief', 'Brief', { material: MATERIAL_BRIEF, plan: PLAN, specSources: SPEC_SOURCES })
 )
+say('brief done')
 
 phase('Review')
+if (PARTS.length === 0) say('reviewing ' + plural(DIMENSIONS, 'dimension'))
 const base = { material: MATERIAL_CODE, plan: PLAN, specSources: SPEC_SOURCES, brief: brief }
 const testsVars = Object.assign({}, base, { material: MATERIAL_TESTS })
 const deliveryVars = Object.assign({}, base, { material: MATERIAL_DELIVERY })
@@ -457,12 +484,14 @@ function indexedFindings() {
   return { entries: entries, markers: markers, bodies: bodies }
 }
 
+say('dimension reviews done')
 phase('Verify')
 const verifyCommon = Object.assign({}, base, { material: MATERIAL_VERIFY, radius: text(radiusOut) })
 const indexed = indexedFindings()
 let verify
 let dedupeSummary
 if (indexed === null) {
+  say('the findings could not be indexed, verifying them as written in ' + plural(verifyCalls, 'call'))
   // The legacy path: the finders' texts go to the verifier as they are, whole-change or part by part.
   const textOf = (dim, part) => {
     const finder = finders.find((f) => f.dim === dim && f.part === part)
@@ -524,6 +553,8 @@ if (indexed === null) {
   // One entry per defect: the findings merged across steps and parts, verified in chunks by file.
   const groups = dedupeEntries(indexed.entries)
   const chunks = chunkGroups(groups)
+  verifyCalls = chunks.length
+  say(plural(indexed.entries.length, 'finding') + ' merged into ' + groups.length + ', verifying in ' + plural(chunks.length, 'call'))
   const chunkVars = (chunk, i) => {
     const forDim = (dim) => {
       const own = chunk.filter((group) => group.dim === dim)
@@ -559,6 +590,14 @@ if (indexed === null) {
   }
 }
 
+const verifiedEntries = () => (verify && Array.isArray(verify.codeReviewFindings) ? verify.codeReviewFindings : [])
+const countOf = (entries, test) => entries.filter(test).length
+const isReal = (entry) => entry.verdict === 'CONFIRMED' || entry.verdict === 'PARTIAL'
+say(
+  'verification done: ' + countOf(verifiedEntries(), isReal) + ' confirmed or partial, ' + countOf(verifiedEntries(), (entry) => entry.verdict === 'DECLINED') + ' declined, ' +
+    countOf(verifiedEntries(), (entry) => entry.verdict === 'UNVERIFIABLE') + ' unverifiable'
+)
+
 // The prove step runs a reproduction of the heaviest verified defects (at most MAX_PROVE, blocking first), one agent each in
 // parallel, and changes only the entry it ran: proved becomes evidence run with its repro, a failed attempt adds a line saying
 // so, anything else changes nothing. A failed agent leaves its finding as it was. It never ends the review.
@@ -571,6 +610,8 @@ async function proveHeaviest() {
   const chosen = pickToProve(verify.codeReviewFindings)
   if (chosen.length === 0) return
   phase('Prove')
+  proveCalls = chosen.length
+  say('proving ' + plural(chosen.length, 'finding'))
   const outcomes = await parallel(
     chosen.map(({ entry, index }, n) => async () => {
       const label = 'prove ' + (n + 1) + '/' + chosen.length
@@ -593,6 +634,7 @@ async function proveHeaviest() {
     else if (outcome === 'could-not-run') proveSummary.couldNotRun += 1
     else proveSummary.invalid += 1
   }
+  say('prove done: ' + proveSummary.proved + ' of ' + proveSummary.attempted + ' proved')
 }
 await proveHeaviest()
 
@@ -600,6 +642,7 @@ await proveHeaviest()
 // reads the verifier's entries, each with its index, and nothing else. It is optional: when it fails
 // the result has no report and the report is drawn from the verifier's entries.
 phase('Writeup')
+say('writing the report data from ' + (verifiedEntries().length === 1 ? '1 verified entry' : verifiedEntries().length + ' verified entries'))
 const entryLines =
   verify && Array.isArray(verify.codeReviewFindings)
     ? verify.codeReviewFindings.map((entry, index) => JSON.stringify(Object.assign({ index: index }, entry))).join('\n')
@@ -624,6 +667,12 @@ async function writeup() {
 }
 
 const reportData = await writeup()
+{
+  const real = verifiedEntries().filter(isReal)
+  const bySeverity = (severity) => countOf(real, (entry) => entry.severity === severity)
+  // Only a count: the verdict is computed afterwards by check.mjs from the verified findings and the coverage.
+  say('done, ' + bySeverity('blocking') + ' blocking, ' + bySeverity('major') + ' major, ' + bySeverity('minor') + ' minor, ' + bySeverity('nit') + ' nit (the verdict comes from the checks)')
+}
 const result = { verify: verify }
 if (reportData !== null && reportData !== undefined) result.report = reportData
 if (dedupeSummary) result.dedupe = dedupeSummary

@@ -11,6 +11,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
+import { withStep } from "./stepLabel.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(here, "..", "..", "fixtures", "review");
@@ -69,7 +70,8 @@ const ENGINE = vm.runInThisContext(
 
 /** Runs the real engine with scripted agents and writes its result as the procedure says. */
 async function runEngine(runDir, args, { verify, failing = [] }) {
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     if (failing.includes(opts.label)) throw new Error(`${opts.label} could not start`);
     if (opts.label === "verify") return verify;
     if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };

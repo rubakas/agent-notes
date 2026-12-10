@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { withStep } from "./stepLabel.mjs";
 
 import {
   MAX_PARTS,
@@ -410,7 +411,8 @@ const PARTS = [
 async function runEngine(args, answer = () => undefined) {
   const calls = [];
   const logs = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     const custom = answer(opts.label, prompt);
     if (custom !== undefined) return custom;
@@ -458,7 +460,8 @@ describe("the engine with parts", () => {
 
   it("starts no verify before every part's review is done: the findings are deduplicated across parts first", async () => {
     const order = [];
-    const agent = async (prompt, opts) => {
+    const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
       order.push(`start ${opts.label}`);
       if (opts.label.startsWith("verify")) return { codeReviewFindings: [] };
       if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };

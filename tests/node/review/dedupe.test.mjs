@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { withStep } from "./stepLabel.mjs";
 
 import {
   DEDUPE_LINE_GAP,
@@ -138,7 +139,8 @@ const index = (lines) => `prose\n\nFINDINGS INDEX:\n${lines.length ? lines.join(
 
 async function runEngine(args, answer) {
   const calls = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     const custom = answer(opts.label, prompt);
     if (custom !== undefined) return custom;

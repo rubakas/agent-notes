@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { withStep } from "./stepLabel.mjs";
 
 const skill = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const SOURCE = readFileSync(join(skill, "engine", "review.js"), "utf8");
@@ -22,7 +23,8 @@ const ARGS = { runDir: "/tmp/review.X1", root: "/work/repo", plan: "Add the lot 
 
 async function run(args, answer = (label) => `${label} output`) {
   const calls = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     if (opts.label === "verify") return FINDINGS;
     if (opts.label === "delivery") return DELIVERY;

@@ -1,8 +1,7 @@
 // The review skill's git-capture script (scripts/capture.mjs).
 //
-// It is a trimmed port of agent-flows' reviewMaterial.ts, run by a chat session with
-// no daemon in between, so what it must never do is the thing under test: hand a
-// credential-shaped file's content to a model, accept a baseline git would read as
+// It is run by a chat session with no daemon in between, so what it must never do is
+// the thing under test: hand a credential-shaped file's content to a model, accept a baseline git would read as
 // an option, or report a clean tree that has changed. Each negative case below
 // builds a real git repository and asserts on the files the CLI wrote.
 
@@ -68,7 +67,7 @@ function sh(cwd, args, input) {
 }
 
 function scratch(label) {
-  const dir = mkdtempSync(join(tmpdir(), `af-capture-${label}-`));
+  const dir = mkdtempSync(join(tmpdir(), `review-capture-${label}-`));
   roots.push(dir);
   return realpathSync(dir);
 }
@@ -1010,5 +1009,27 @@ describe("capture.mjs: re-audit N3 .gitignore is never rewritten", () => {
     const { runDir } = captureOk(repo, ["--base", base]);
     assert.ok(existsSync(runDir));
     assert.equal(readFileSync(join(repo, CAPTURE_DIR, ".gitignore"), "utf8"), "custom\n");
+  });
+});
+
+describe("capture.mjs: target", () => {
+  it("is the branch name, cut to [A-Za-z0-9._/#-]", () => {
+    const { repo, base } = twoCommitRepo();
+    sh(repo, ["checkout", "-q", "-b", "feature/lot-deadline"]);
+    assert.equal(captureOk(repo, ["--base", base]).meta.target, "feature/lot-deadline");
+  });
+
+  it("is the short head sha on a detached HEAD", () => {
+    const { repo, base, head } = twoCommitRepo();
+    sh(repo, ["checkout", "-q", "--detach", head]);
+    assert.equal(captureOk(repo, ["--base", base]).meta.target, head.slice(0, 7));
+  });
+
+  it("is at most 40 characters and has no other character", () => {
+    const { repo, base } = twoCommitRepo();
+    sh(repo, ["checkout", "-q", "-b", "fix/" + "a".repeat(60) + "_b"]);
+    const { target } = captureOk(repo, ["--base", base]).meta;
+    assert.match(target, /^[A-Za-z0-9._/#-]{1,40}$/u);
+    assert.equal(target.length, 40);
   });
 });

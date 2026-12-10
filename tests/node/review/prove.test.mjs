@@ -10,6 +10,7 @@ import vm from "node:vm";
 import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
 
 import { MAX_PROVE, applyProof, capLines, pickToProve } from "../../../agent_notes/data/skills/review/scripts/prove.mjs";
+import { withStep } from "./stepLabel.mjs";
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const ENGINE_SRC = readFileSync(join(SKILL, "engine", "review.js"), "utf8");
@@ -138,7 +139,8 @@ async function run(args, { findings = [entry({ severity: "blocking", claim: "b" 
   const calls = [];
   const logs = [];
   const phases = [];
-  const agent = async (prompt, opts) => {
+  const agent = async (prompt, rawOpts) => {
+    const opts = withStep(rawOpts);
     calls.push({ prompt, opts });
     if (opts.label === "verify") return { codeReviewFindings: structuredClone(findings) };
     if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };
