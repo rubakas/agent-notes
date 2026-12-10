@@ -17,14 +17,16 @@
 // an absolute `file` outside it, or a relative one that leaves it or does not exist under it, is a problem.
 //
 // `verdict` computes the merge verdict line from <runDir>/out/verify.json (checked against the
-// findings schema) and <runDir>/out/coverage.json: exit 0 and the line on stdout, also written
-// to <runDir>/out/verdict.txt, when a verdict is established, ready or not; exit 1 and
-// "Verdict not established: <why>" when an input is missing or invalid.
+// findings schema), <runDir>/out/coverage.json and, when it is sound, <runDir>/out/report.json: exit 0
+// and the line "<WORD> · <reason>" on stdout, also written to <runDir>/out/verdict.txt, when a verdict is
+// established, ready or not; exit 1 and "READINESS NOT ESTABLISHED · <why>" when an input is missing or
+// invalid. The unit counted is the merged finding, and report.mjs prints this same sentence in its
+// Verdict row (verdictOfRun, over verdict.mjs).
 //
 // `report` checks <runDir>/out/report.json (the merged findings the report is drawn from) against
 // its schema and against <runDir>/out/verify.json: every CONFIRMED or PARTIAL entry is in exactly
 // one `sources` list, a merged finding is never less severe than its sources, a nit never holds a
-// blocking or major entry, a finding is never older (pre-existing) than a source, and a question
+// critical or major entry, a finding is never older (pre-existing) than a source, and a question
 // is well formed. Exit 0 and "report ok", or exit 1 and one line per problem.
 
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -537,7 +539,7 @@ export function checkReport(verify, report) {
   report.nits.forEach((nit, i) => {
     const label = `nits/${String(i)}`;
     claim(nit.sources, label);
-    if (sourcesOf(nit).some((s) => SEVERITY_RANK[s.severity] < 2)) errors.push(`${label}: holds a blocking or major entry`);
+    if (sourcesOf(nit).some((s) => SEVERITY_RANK[s.severity] < 2)) errors.push(`${label}: holds a critical or major entry`);
   });
   entries.forEach((entry, index) => {
     if (isReal(entry) && !seen.has(index)) errors.push(`entry ${String(index)} (${oneLine(entry.claim).slice(0, 60)}) is in no finding, question or nit`);

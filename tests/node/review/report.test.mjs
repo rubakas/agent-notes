@@ -532,7 +532,7 @@ describe("check.mjs report", () => {
 
   it("fails when a nit holds a major entry or a finding hides a newer source as pre-existing", () => {
     const nit = checkReport(({ merged }) => { merged.nits[0].sources = [6]; merged.findings[1].sources = [7]; });
-    assert.match(nit.out, /nits\/0: holds a blocking or major entry/);
+    assert.match(nit.out, /nits\/0: holds a critical or major entry/);
     const old = checkReport(({ merged }) => { merged.findings[0].scope = "pre-existing"; });
     assert.match(old.out, /scope pre-existing, but a source is introduced/);
   });
