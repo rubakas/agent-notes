@@ -28,6 +28,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
@@ -219,7 +220,7 @@ function cliView(built) {
     assert.equal(result.status, 2, result.stdout);
     assert.equal(json.ok, false);
     assert.equal(
-      existsSync(join(built.repo, ".af-review")),
+      existsSync(join(built.repo, ".claude")),
       false,
       "a refused capture left a run directory behind"
     );

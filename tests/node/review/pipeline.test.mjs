@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(here, "..", "..", "fixtures", "review");
@@ -96,14 +97,14 @@ describe("branch mode on a fixture repository", () => {
     const { repo, first } = fixtureRepo();
     const meta = capture(repo);
     assert.equal(meta.baselineRule, "previous-commit");
-    assert.equal(meta.runDir, join(repo, ".af-review", meta.runId));
+    assert.equal(meta.runDir, join(repo, CAPTURE_DIR, meta.runId));
     for (const file of ["material.md", "diff.patch", "commits.txt", "changed-files.txt", "history.txt", "meta.json"]) {
       assert.ok(existsSync(join(meta.runDir, file)), `${file} missing`);
     }
     assert.equal(read(meta.runDir, "changed-files.txt"), "app/models/lot.rb\n");
     assert.ok(read(meta.runDir, "commits.txt").includes("extend the lot deadline"));
     assert.ok(read(meta.runDir, "diff.patch").includes("+  attr_reader :closes_at, :extended_until"));
-    assert.equal(read(join(repo, ".af-review"), ".gitignore").trim(), "*");
+    assert.equal(read(join(repo, CAPTURE_DIR), ".gitignore").trim(), "*");
     assert.equal(git(repo, "status", "--porcelain"), "");
     assert.equal(git(repo, "rev-parse", "HEAD"), first);
   });

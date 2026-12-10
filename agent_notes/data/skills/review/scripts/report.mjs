@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkReport } from "./check.mjs";
+import { CAPTURE_MARKER } from "./runDir.mjs";
 
 // "Needs validation" is printed between Findings and Checked and clean, only when a finding needs it.
 export const SECTIONS = ["Decisions needed", "Findings", "Checked and clean", "Dropped claims", "Follow-up"];
@@ -486,7 +487,7 @@ function scrubberFor(runDir, meta) {
     if (root.startsWith("/private/")) roots.add(root.slice("/private".length));
   };
   add(meta.root);
-  const marker = runDir.indexOf("/.af-review/");
+  const marker = runDir.indexOf(CAPTURE_MARKER);
   if (marker > 0) add(runDir.slice(0, marker));
   const ordered = [...roots].filter((r) => r.length > 1).sort((a, b) => b.length - a.length);
   const strip = (text) => ordered.reduce((out, root) => out.split(`${root}/`).join(""), text);

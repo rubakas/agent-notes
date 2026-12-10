@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { CAPTURE_DIR } from "../../../agent_notes/data/skills/review/scripts/runDir.mjs";
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review");
 const CAPTURE = join(SKILL, "scripts", "capture.mjs");
@@ -22,7 +23,7 @@ const ENGINE = vm.runInThisContext(
 );
 
 const ROOT = "/work/under review/repo";
-const RUN = "/work/under review/repo/.af-review/r1";
+const RUN = `${ROOT}/${CAPTURE_DIR}/r1`;
 const SCHEMA_STEPS = ["delivery", "verify", "writeup"];
 const PARTS = [
   { n: 1, files: ["a/x.py"], lines: 500 },

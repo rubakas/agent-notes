@@ -95,6 +95,19 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CASES_DIR = ROOT / "tests" / "eval" / "review" / "cases"
 SETS_FILE = ROOT / "tests" / "eval" / "review" / "sets.yaml"
+RUN_DIR_MODULE = ROOT / "agent_notes" / "data" / "skills" / "review" / "scripts" / "runDir.mjs"
+
+
+def _run_dir_constant(name):
+    """The string constant `name` of the skill's runDir.mjs, the one place the run directory is spelled."""
+    found = re.search(r"export const " + name + r' = "([^"]+)";', RUN_DIR_MODULE.read_text())
+    if not found:
+        raise SystemExit(f"review-eval: {name} not found in {RUN_DIR_MODULE}")
+    return found.group(1)
+
+
+# Where a review wrote, in this release and in the one before: a run may cite either as a path to strip.
+RUN_DIRS = (_run_dir_constant("CAPTURE_DIR"), _run_dir_constant("LEGACY_CAPTURE_DIR"))
 REAL_VERDICTS = {"CONFIRMED", "PARTIAL"}
 SEVERITY_RANK = {"blocking": 0, "critical": 0, "major": 1, "minor": 2, "nit": 3}
 VERDICTS = ("DO NOT MERGE", "FIX THEN MERGE", "MERGE", "READINESS NOT ESTABLISHED")
@@ -605,7 +618,7 @@ def relativise(data, case_id, cases_dir=CASES_DIR, root=None):
     prefixes = sorted({v + "/" for r in [*roots, str(ROOT)] for v in _variants(r)}, key=len, reverse=True)
 
     tops = case_tops(case_id, cases_dir)
-    other = re.compile(r"/(?:Users|home|private/tmp|var/folders)/[^\s\"'`]*?/(?=(?:" + "|".join(map(re.escape, [*tops, ".af-review"])) + r")/)")
+    other = re.compile(r"/(?:Users|home|private/tmp|var/folders)/[^\s\"'`]*?/(?=(?:" + "|".join(map(re.escape, [*tops, *RUN_DIRS])) + r")/)")
 
     def strip(text):
         for prefix in prefixes:

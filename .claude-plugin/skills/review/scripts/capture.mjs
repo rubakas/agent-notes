@@ -6,7 +6,7 @@
 // shipped here transpiled as ./lib/reviewCapture.mjs (scripts/build-af-review-capture.mjs).
 // Every git argv, the credential policy and the spec-source fetching live there. This
 // file is the plugin's side of it: the arguments, the input files, the run directory
-// under .af-review/, the working-tree snapshot and the exit codes.
+// under the run directory (runDir.mjs), the working-tree snapshot and the exit codes.
 //
 //   node capture.mjs [--base <rev>] [--spec <github-ref>]... [--spec-file <path>]...
 //                    [--plan-file <path>]
@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { CAPTURE_COMPONENTS, CAPTURE_DIR } from "./runDir.mjs";
 import { diffFileStats, needsParts, partitionFiles, renderPartMaterial, repositoryNote } from "./parts.mjs";
 import { MAX_READ_BYTES, deriveSurface } from "./profile.mjs";
 
@@ -66,8 +67,8 @@ export {
   rejectBaseline,
 };
 
-/** The directory (under the repo root) every capture is written into. */
-export const CAPTURE_DIR = ".af-review";
+// The directory (under the repo root) every capture is written into: ./runDir.mjs.
+export { CAPTURE_DIR };
 
 /** Attempts at drawing an unused run id before the capture gives up. */
 const MAX_RUN_DIR_ATTEMPTS = 5;
@@ -418,10 +419,12 @@ const lstatOrUndefined = (path) => {
 };
 
 /**
- * Makes sure `.af-review/` exists as a real directory of ours. A repository is
- * untrusted input: one that commits `.af-review` as a symlink, or tracks
- * `.af-review/.gitignore` as a link to a user file, would make a plain mkdir or
- * write land somewhere else. Returns `{error}` instead of writing through any of it.
+ * Makes sure the run directory (CAPTURE_DIR) exists as a real directory of ours. A repository is
+ * untrusted input: one that commits any part of that path as a symlink, or tracks
+ * its `.gitignore` as a link to a user file, would make a plain mkdir or
+ * write land somewhere else. Each component is checked with lstat, a missing one is created
+ * and an existing one (a repository may track `.claude/`) is never altered. Returns
+ * `{error}` instead of writing through any of it.
  */
 function prepareCaptureDir(root) {
   const tracked = gitHere(root, ["ls-files", "--", CAPTURE_DIR]);
@@ -434,14 +437,26 @@ function prepareCaptureDir(root) {
     };
   }
 
-  const dir = join(root, CAPTURE_DIR);
-  const stat = lstatOrUndefined(dir);
-  if (stat === undefined) mkdirSync(dir, { mode: 0o700 });
-  else if (!stat.isDirectory()) {
-    return {
-      error: `${CAPTURE_DIR} exists and is not a real directory (a symlink?) — refusing to write through it`,
+  for (const component of CAPTURE_COMPONENTS) {
+    const path = join(root, component);
+    const refusal = {
+      error: `${component} exists and is not a real directory (a symlink?) — refusing to write through it`,
     };
+    const stat = lstatOrUndefined(path);
+    if (stat !== undefined) {
+      if (!stat.isDirectory()) return refusal;
+      continue;
+    }
+    // Only the review's own directory is private; `.claude` and `.claude/tmp` are the user's.
+    const mode = component === CAPTURE_DIR ? 0o700 : 0o755;
+    try {
+      mkdirSync(path, { mode });
+    } catch (err) {
+      // Someone made it between the lstat and here: it must still be a real directory.
+      if (err?.code !== "EEXIST" || !lstatOrUndefined(path)?.isDirectory()) return refusal;
+    }
   }
+  const dir = join(root, CAPTURE_DIR);
 
   const ignore = join(dir, ".gitignore");
   const ignoreStat = lstatOrUndefined(ignore);
