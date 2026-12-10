@@ -110,6 +110,15 @@ Owner feedback after live runs (2026-12-10); requirements 18 to 20 in `spec.md`.
 - Legacy sweep: temp-dir prefixes, comments and headers reworded; the transpile-header notes in `reviewCapture.mjs` replaced by one provenance line; `THIRD_PARTY_SKILLS.yaml` holds the provenance; `docs/CLI_CAPABILITIES.md` `code-reviewer` is an OpenCode example and stays. No file of the skill directory was orphaned: every prompt, schema and reference is reached from `SKILL.md`, the engine build, a script or a test (reference-graph check; there is no `codex.md` and no synthesis prompt left).
 - Upgrade: the shared `~/.agents/skills` mirror kept a dead `code-review` link when a second global install (a profile) still listed it. A dead mirror link is now nobody's claim (`install_cleanup.is_claimed`), with a test in `test_upgrade_replaces_old_review.py` and one in `test_install_cleanup_stale.py`. `build` and `regenerate` alone never remove a dropped entry; the README says to reinstall.
 
+## The first live report, corrected, as built
+
+Requirement 21 in `spec.md`.
+
+- One verdict function: `verdictOfRun` (`scripts/check.mjs`) over `scripts/verdict.mjs` and `scripts/vocabulary.mjs`; `check.mjs verdict` and `report.mjs` print the same sentence; the engine inlines the vocabulary (`@@VOCABULARY@@`) and its last log line counts merged findings in the user's words.
+- `report.mjs`: fenced reproduction, evidence without duplicates, code before test, `Evidence` and `Run` rows, `0 nit`, the dropped-claims sentence, and `--usage`, `--pr-dir`, `--date`.
+- PR parity table (field, status): title, PR, Head, Base with the stack note, Mode, Checks with log paths: added. Computed verdict, Findings, Decisions: already there. Suite result with counts: the check's `detail` (the `Summary:` line) and its `log`. "Gates, owner questions": the `Decisions needed` section and `Follow-up`, in a different shape. `PR text`: missing, no step examines the title or description against the change.
+- Tests: `tests/node/review/liveRun.test.mjs` on `tests/node/review/fixtures/live-run/`; the older verdict, evidence, pipeline, confinement, parts, symlink, engine, prove and report tests follow the new words.
+
 ## Status after the gate rounds (rounds A to D, `proof/README.md`)
 
 Done: T01 to T09 and T14, and the follow-ups above (confinement, one verify per defect, external callers, parts thresholds, optional defects and adjudication in the scorer, per-step reads). The new engine's runs of rounds B to D have 0 reads outside the repository; the recorded results are in `proof/runs/round-*`.
