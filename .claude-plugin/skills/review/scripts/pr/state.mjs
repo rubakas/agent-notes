@@ -28,6 +28,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -175,12 +176,58 @@ export function normPr(raw) {
   };
 }
 
+/** `<owner>__<repo>.json` in the owner's config folder, named after the repository `gh` reports for <root>. */
+export function defaultConfigPath(root) {
+  const slug = String(ghJson(root, ["repo", "view", "--json", "nameWithOwner"]).nameWithOwner ?? "");
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) die(2, `gh repo view gave an unusable repository name: ${JSON.stringify(slug)}`);
+  return path.join(os.homedir(), ".config", "agent-notes", "review", "repos", `${slug.replace("/", "__")}.json`);
+}
+
+const TEMPLATE_FIELDS = ["setup", "suite", "lint"];
+
+/**
+ * Writes the starting config for this repository and prints where it is and what to fill in. Nothing in it is a
+ * guess at a command: setup, suite and lint start empty, and with them empty PR mode still runs, with the report's
+ * Checks row saying none are configured. An existing file is never touched.
+ */
+export function cmdInitConfig(root, opts) {
+  const file = opts.config ?? defaultConfigPath(root);
+  if (existsSync(file)) die(1, `config already exists, left as it is: ${file}`);
+  const ref = run("git", ["-C", root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], root);
+  const detected = ref.status === 0 ? ref.stdout.trim().replace(/^origin\//, "") : "";
+  const template = {
+    defaultBranch: detected || "main",
+    includeDrafts: false,
+    maxPerTick: 3,
+    runChecksOnForks: false,
+    setup: [],
+    suiteGuard: "",
+    suite: "",
+    lint: [],
+  };
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(template, null, 2)}\n`, { flag: "wx" });
+  return {
+    ok: true,
+    config: file,
+    created: true,
+    defaultBranch: { value: template.defaultBranch, detected: detected !== "" },
+    fill: TEMPLATE_FIELDS.map((field) => ({
+      field,
+      now: Array.isArray(template[field]) ? "[]" : '""',
+      meaning: {
+        setup: "commands that prepare a fresh worktree (install dependencies, build), run in order; {n} and {worktree} are substituted",
+        suite: "the one command that runs the test suite in the worktree",
+        lint: "commands that lint or type-check the worktree, one string each",
+      }[field],
+    })),
+    note: "Fill in setup, suite and lint, or leave them empty: the review still runs and its Checks row says none configured. Optional landmines go in the .landmines.md file beside this one.",
+  };
+}
+
 export function loadConfig(root, opts) {
-  const file = opts.config;
-  if (!file) {
-    die(2, "no config for this repository: pass --config <file>, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json");
-  }
-  if (!existsSync(file)) die(2, `no config for this repository: ${file}`);
+  const file = opts.config ?? defaultConfigPath(root);
+  if (!existsSync(file)) die(2, `no config for this repository: ${file} (create it with: node '${path.join(SCRIPT_DIR, "state.mjs")}' init-config --repo-root '${root}')`);
   let cfg;
   try {
     cfg = JSON.parse(readFileSync(file, "utf8"));
@@ -560,6 +607,7 @@ const SUBCOMMANDS = [
   ["fail", ["<n>", "<why>"], "record a failure and release the lock"],
   ["suite-pending", ["<n>"], "mark that the suite could not run yet"],
   ["index", [], "rewrite <repo-root>/tmp/pr-review/INDEX.md"],
+  ["init-config", [], "write the repository's config template (suite, lint, setup empty) and print its path and the fields to fill"],
 ];
 const arity = Object.fromEntries(SUBCOMMANDS.map(([name, args]) => [name, args.length]));
 
@@ -571,7 +619,7 @@ const USAGE = [
   "",
   "options:",
   "  --repo-root <dir>   the session's repository root (default: the current directory)",
-  "  --config <file>     the repository's config, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json",
+  "  --config <file>     the repository's config (default: ~/.config/agent-notes/review/repos/<owner>__<repo>.json, named after `gh repo view`)",
   "  --help              print this block and exit 0",
   "",
   "state: <repo-root>/tmp/pr-review/state.json. Every subcommand prints one JSON document on stdout.",
@@ -607,6 +655,8 @@ function main(argv) {
       return cmdFail(root, args[0], args[1]);
     case "suite-pending":
       return cmdSuitePending(root, args[0]);
+    case "init-config":
+      return cmdInitConfig(root, opts);
     default:
       return cmdIndex(root);
   }

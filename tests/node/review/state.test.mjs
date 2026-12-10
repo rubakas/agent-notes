@@ -109,6 +109,7 @@ function makeEnv(t, config = {}) {
   function envFor(extra) {
     return {
       ...process.env,
+      HOME: path.join(base, "home"),
       PATH: `${bin}:${process.env.PATH}`,
       STUB_DIR: stub,
       STUB_LOG: path.join(base, "calls"),
@@ -514,8 +515,39 @@ test("without a config for the repository the scan stops", (t) => {
   env.setList([]);
   const r = env.run(["scan", "--repo-root", env.root]);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /no config for this repository/);
-  assert.match(r.stderr, /~\/\.config\/agent-notes\/review\/repos\/<owner>__<repo>\.json/);
+  assert.match(r.stderr, /no config for this repository: .*\/home\/\.config\/agent-notes\/review\/repos\/o__r\.json/);
+  assert.match(r.stderr, /init-config --repo-root/, "names the command that creates it");
+});
+
+test("init-config writes the template at the default path, with suite, lint and setup empty, and no comments", (t) => {
+  const env = makeEnv(t);
+  const r = env.run(["init-config", "--repo-root", env.root]);
+  assert.equal(r.status, 0, r.stderr);
+  const file = path.join(env.base, "home", ".config", "agent-notes", "review", "repos", "o__r.json");
+  assert.equal(r.json.config, file);
+  const text = readFileSync(file, "utf8");
+  const cfg = JSON.parse(text);
+  assert.deepEqual([cfg.setup, cfg.suite, cfg.lint], [[], "", []]);
+  assert.deepEqual([cfg.includeDrafts, cfg.runChecksOnForks, cfg.maxPerTick], [false, false, 3]);
+  assert.deepEqual(r.json.defaultBranch, { value: "develop", detected: true });
+  assert.equal(cfg.defaultBranch, "develop");
+  assert.doesNotMatch(text, /\/\/|\/\*/);
+  assert.deepEqual(r.json.fill.map((f) => f.field), ["setup", "suite", "lint"]);
+  env.setList([]);
+  assert.equal(env.run(["scan", "--repo-root", env.root]).status, 0, "the template loads");
+});
+
+test("init-config never overwrites a config, and --config names another place", (t) => {
+  const env = makeEnv(t);
+  const mine = path.join(env.base, "mine.json");
+  writeFileSync(mine, '{"suite":"make test"}');
+  const refused = env.run(["init-config", "--repo-root", env.root, "--config", mine]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /already exists/);
+  assert.equal(readFileSync(mine, "utf8"), '{"suite":"make test"}');
+  const other = path.join(env.base, "elsewhere", "o__r.json");
+  assert.equal(env.run(["init-config", "--repo-root", env.root, "--config", other]).status, 0);
+  assert.ok(existsSync(other));
 });
 
 test("a config file that does not exist stops the scan and names its path", (t) => {
@@ -612,6 +644,13 @@ test("select needs the config too and stops without it", (t) => {
   const r = env.run(["select", "1", "--repo-root", env.root]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /no config for this repository/);
+});
+
+test("the config is found at the default path without --config", (t) => {
+  const env = makeEnv(t);
+  env.setList([]);
+  assert.equal(env.run(["init-config", "--repo-root", env.root]).status, 0);
+  assert.equal(env.run(["scan", "--repo-root", env.root]).status, 0);
 });
 
 test("only read commands reach gh and git", (t) => {

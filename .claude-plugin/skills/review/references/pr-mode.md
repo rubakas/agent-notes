@@ -32,10 +32,10 @@ Reviews pull requests of the repository the session is in, one throwaway worktre
 ## 1. Repository and config
 
 1. `gh repo view --json nameWithOwner`, from `<root>`.
-2. The config file is `~/.config/agent-notes/review/repos/<owner>__<repo>.json`. It is the owner's, it lives outside every repository, and it is never created or copied into a repository. If it does not exist, stop and say there is no config for this repository and which path was expected. Also read `<owner>__<repo>.landmines.md` beside it, if present.
+2. The config file is `~/.config/agent-notes/review/repos/<owner>__<repo>.json`. It is the owner's, it lives outside every repository, and it is never created or copied into a repository. If it does not exist, run `node <state> init-config --repo-root '<root>'` once: it writes the template there (`setup`, `suite` and `lint` empty, `defaultBranch` detected, plain JSON without comments), never overwrites a file, and prints the path and the three fields to fill. Show the user that path and those three fields (`setup`, `suite`, `lint`), say that leaving them empty is allowed (the review runs and the Checks row reads `none configured`), and stop; do not review until the user has run the command again. People who used an earlier PR-review setup copy their `<owner>__<repo>.json` and `<owner>__<repo>.landmines.md` into that folder instead. Also read `<owner>__<repo>.landmines.md` beside it, if present.
 3. With an argument, `SKILL.md` has already validated it. A link must name this repository, or stop and say it belongs to another repository.
 
-Config keys: `defaultBranch`, `includeDrafts`, `maxPerTick`, `setup` (array of strings; `{n}` and `{worktree}` are substituted), `suiteGuard` (string), `suite` (string), `lint` (array of strings), `runChecksOnForks` (boolean, default false), `schemaCheck` (`{"trigger": "<path prefix>", "commands": [...]}`, optional).
+`--config <file>` is optional on every command: without it the default path above is used. Config keys: `defaultBranch`, `includeDrafts`, `maxPerTick`, `setup` (array of strings; `{n}` and `{worktree}` are substituted), `suiteGuard` (string), `suite` (string), `lint` (array of strings), `runChecksOnForks` (boolean, default false), `schemaCheck` (`{"trigger": "<path prefix>", "commands": [...]}`, optional).
 
 ## 2. Scan or select
 

@@ -355,14 +355,14 @@ function renderNits(nits) {
   return [`### ${SEVERITY_DOT.nit} N-01 · nit · ${nits.origin} · style and naming, ${plural(nits.lines.length, "place")}`, block(shown)].join("\n");
 }
 
-function checksCell(checks) {
-  if (!checks.length) return "none run";
-  return checks
-    .map(({ name, state, detail, log }) => {
-      const notes = [oneLine(detail), oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
-      return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
-    })
-    .join(" · ");
+/** `unconfigured`: the repository's config names no setup, suite or lint command, so there is nothing of its own to run. */
+function checksCell(checks, unconfigured = false) {
+  if (!checks.length) return unconfigured ? "none configured" : "none run";
+  const lines = checks.map(({ name, state, detail, log }) => {
+    const notes = [oneLine(detail), oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
+    return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+  });
+  return [...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines].join(" · ");
 }
 
 function decisionsCell(questions) {
@@ -412,7 +412,7 @@ export function renderReport(data) {
       "Reviewed",
       cell(`\`${reviewed.base}..${reviewed.head}\` · ${plural(reviewed.commits, "commit")} · ${plural(reviewed.files, "file")} · +${reviewed.added}/−${reviewed.removed} · spec: ${reviewed.specs}`),
     ],
-    ["Checks", cell(checksCell(checks))],
+    ["Checks", cell(checksCell(checks, pr?.unconfigured === true))],
     ...(usage ? [["Run", cell(usageText(usage))]] : []),
   ];
 
@@ -567,7 +567,10 @@ function prInfo(prDir, date) {
     : from
       ? `reviewed from \`${from}\``
       : "";
+  const configured = plan.checksConfigured;
+  const unconfigured = configured !== undefined && configured.setup === 0 && configured.suite === false && configured.lint === 0;
   return {
+    unconfigured,
     title: `PR #${number} review: ${date}, head ${shown(head)}`,
     rows: [
       `#${number} · ${cut(pr.title ?? plan.title ?? "", 120)}${pr.url ? ` · ${pr.url}` : ""}`,

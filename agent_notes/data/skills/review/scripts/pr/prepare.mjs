@@ -2,13 +2,13 @@
 // Prepares one PR for review, the same way every time: takes the lock, fetches the PR head, creates or updates the
 // throwaway worktree, gathers the PR's data (GET only), and chooses where the review's files and report go.
 //
-//   node prepare.mjs <n> --repo-root <root> --config <file> [--date <YYYY-MM-DD>]
+//   node prepare.mjs <n> --repo-root <root> [--config <file>] [--date <YYYY-MM-DD>]
 //
 // Prints ONE line of JSON on stdout:
 //   {"ok":true,"n","head","base","headRef","title","mode","kind","fork","draft","reviewBase","mergeBase","previousHead",
 //    "previousReport","previousVerdict","worktree","reviewDir","report","stackedOn","runChecks","setup",
 //    "files":{"pr","comments","ci","conflicts","select","digest","tickets":[...]},"notes":[...]}
-// or {"ok":false,"reason":"..."} (with "configMissing":true and "initConfig" when the repository has no config).
+// or {"ok":false,"reason":"..."} (with "configMissing":true when the repository has no config; the reason names `state.mjs init-config`).
 // Exit codes: 0 ready, 1 bad input, 2 environment or a refusal (config, gh, git, a dirty worktree, a PR that moved),
 // 3 the PR is locked. A failure after the lock was taken releases it (`state.mjs fail`).
 //
@@ -52,7 +52,7 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE =
-  "usage: prepare.mjs <n> --repo-root <root> --config <file> [--date <YYYY-MM-DD>]  (one JSON line on stdout; exit 0 ready, 1 bad input, 2 refused or environment, 3 locked)\n";
+  "usage: prepare.mjs <n> --repo-root <root> [--config <file>] [--date <YYYY-MM-DD>]  (one JSON line on stdout; exit 0 ready, 1 bad input, 2 refused or environment, 3 locked)\n";
 const PR_VIEW_FIELDS = "number,title,body,url,author,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,commits";
 const TICKET_RE = /^[1-9][0-9]{0,6}$/;
 const SLUG_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;

@@ -257,6 +257,19 @@ describe("a pull request's report", () => {
     assert.equal(row(text, "Mode"), "full");
   });
 
+  it("reads `none configured` when the repository's config names no setup, suite or lint command", () => {
+    const none = { setup: 0, suite: false, lint: 0 };
+    const run = (checks, configured) => {
+      const dir = liveRun();
+      writeFileSync(join(dir, "out", "checks.json"), JSON.stringify(checks));
+      return row(render(dir, ["--pr-dir", prDir({ plan: { checksConfigured: configured } }), "--date", "2026-12-10"]), "Checks");
+    };
+    assert.equal(run([], none), "none configured");
+    assert.match(run([{ name: "CI", state: "PASS", detail: "1 check" }], none), /^setup, suite and lint: none configured · .*CI PASS/);
+    assert.equal(run([], { setup: 0, suite: true, lint: 0 }), "none run", "a configured suite that did not run is not 'none configured'");
+    assert.equal(run([], undefined), "none run");
+  });
+
   it("says incremental since the last reviewed head, rewritten, and re-review", () => {
     const previousHead = "fedcba9876543210fedcba9876543210fedcba98";
     assert.equal(row(renderPr({ plan: { mode: "delta", kind: "updated", previousHead, reviewBase: previousHead } }), "Mode"), "incremental since `fedcba98`");

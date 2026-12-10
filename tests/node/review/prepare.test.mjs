@@ -337,3 +337,27 @@ test("bad input: a missing or malformed number is refused before anything runs",
   }
   assert.equal(spawnSync(process.execPath, [PREPARE, "--help"], { encoding: "utf8" }).status, 0);
 });
+
+test("with setup, suite and lint empty the PR is still prepared, and select.json says nothing is configured", (t) => {
+  const env = makeEnv(t, { setup: [], suite: "", lint: [] });
+  openPr(env);
+  const r = env.prepare(7);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(r.json.files.select, "utf8")).checksConfigured, { setup: 0, suite: false, lint: 0 });
+  assert.equal(r.json.setup.skipped, null);
+});
+
+test("a missing config at the default path is reported as missing, naming init-config", (t) => {
+  const env = makeEnv(t);
+  openPr(env);
+  const home = path.join(env.base, "home");
+  const r = spawnSync(process.execPath, [PREPARE, "7", "--repo-root", env.root], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: home, PATH: `${path.join(env.base, "bin")}:${process.env.PATH}`, STUB_DIR: env.stub, STUB_LOG: path.join(env.base, "calls"), REAL_GIT },
+  });
+  assert.equal(r.status, 2);
+  const json = JSON.parse(r.stdout);
+  assert.equal(json.configMissing, true);
+  assert.ok(json.reason.includes(path.join(home, ".config", "agent-notes", "review", "repos", "acme__widgets.json")), json.reason);
+  assert.match(json.reason, /init-config/);
+});
