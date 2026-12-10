@@ -17,7 +17,7 @@ agent-notes doctor
 > No `pipx`? Use `uv tool install agent-notes` instead, or see **Troubleshooting: externally-managed-environment** below.
 
 **What's Included**
-- 20 specialized AI subagents (Opus reasons, Sonnet executes, Haiku explores); browser-tester is Claude Code only, OpenCode and Codex use the manual fallback
+- 22 subagents: 20 specialized ones (Opus reasons, Sonnet executes, Haiku explores) and the two internal steps of `/review`, `review-step` and `review-prove`; browser-tester is Claude Code only, OpenCode and Codex use the manual fallback
 - 27 on-demand skills (Rails, Docker, Git, Kamal, Process)
 - Global rules and guardrails (including a ban on AI self-attribution in commits/PRs)
 - Agent memory with 3 storage options (Local, Obsidian, Wiki)
@@ -80,6 +80,8 @@ With venv:
 source .venv/bin/activate
 agent-notes uninstall && pip uninstall agent-notes && pip install agent-notes && agent-notes install
 ```
+
+**Moving to the single `/review`.** Reinstalling is the whole upgrade: `agent-notes install` removes the `code-review` skill link and the old `commands/review.md` link it placed earlier, and installs the `review` skill with the `review-step` and `review-prove` agents. Afterwards `ls ~/.claude/commands` shows no `review.md` and `ls ~/.claude/skills` shows `review` and no `code-review`. A `review.md` command you wrote yourself, or an edited copy, is not touched; delete it by hand if it still shadows `/review`. Things agent-notes did not place stay yours to remove: hand-made links in `~/.claude/skills` or `~/.claude/agents` from an earlier private review setup (`branch-review`, `dual-review`, `pr-review`, `pr-review-loop`, `standards-review`, `spec-analyst`, `standards-reviewer`), and the separate `af` plugin, whose review is replaced by `/review` and can be uninstalled in Claude Code once `/review` works. Move any per-repository pull request config to `~/.config/agent-notes/review/repos/<owner>__<repo>.json`. Nothing outside your own machine needs to change.
 
 ### Reinstalling
 
@@ -259,6 +261,8 @@ Specialized subagents with hierarchical model strategy: **Opus 4.8 reasons (high
 | explorer | scout | haiku | Fast file discovery, pattern search |
 | analyst | scout | haiku | Requirements translation, acceptance criteria |
 | tech-writer | scout | haiku | READMEs, API docs, changelogs |
+| review-step | scout | haiku | One read-only step of `/review`; started by the skill, not by hand |
+| review-prove | worker | sonnet | Runs one reproduction for `/review` when the user asks to prove; started by the skill |
 
 **4 roles, 20 agents, 3 model tiers.** The tiered model strategy optimizes cost: Opus reasons ($5/$25 per 1M tokens in/out), Sonnet executes ($3/$15), Haiku scouts ($1/$5). A premium `fable` tier ($10/$50) is available for explicit pinning, but no role defaults to it.
 
@@ -390,6 +394,29 @@ The session context hook auto-generates a skill index from SKILL.md frontmatter 
 Use the rails-models skill to help with this association
 Load the docker-compose skill for multi-service setup
 ```
+
+### `/review`
+
+One command reviews a branch, a pull request or the changes since a ref. It only reads: it never edits code and never posts to GitHub.
+
+```
+/review                  # the current branch against its base
+/review 123              # pull request 123 of this repository (also its URL)
+/review since main       # the changes since a ref
+/review loop             # an hourly watcher over open pull requests (loop stop, loop status)
+```
+
+**What it does.** A brief of the change, then seven reviewers (correctness, security, blast radius, test falsifiability, delivery, standards, spec) work in parallel. The security step profiles the repository with a script and goes deep only on the attack classes that apply: an offline command-line tool gets no network or browser checks. A separate verifier then tries to refute every claim against the files, and the verdict line is computed by code from what survives, never written by a model. Delivery and spec run when a spec source is found (an issue named in a commit, a spec file under `docs/`, `specs/` or `.scratch/`). A very large change is reviewed in parts.
+
+**Reading the result.** The report is `<repo>/.af-review/<run>/report.md` and starts with the verdict: `MERGE`, `FIX THEN MERGE` (a new major finding or a blocking question), `DO NOT MERGE` (a new critical finding) or `READINESS NOT ESTABLISHED` (a step failed or a claim could not be verified; this is never read as clean). Findings that were there before the change do not set the verdict. Each finding names its evidence: `traced` (the path from entry to wrong outcome was read, with file and line), `run` (a reproduction was executed and its command is shown) or `needs-validation`. A finding that needs validation sets no verdict and is listed apart, with the command or experiment that would settle it. A dimension that did not run is "not examined", never "clean".
+
+**Cost and time.** Single recorded runs of the quality gate (one run per case, so a rough guide and not a benchmark): a small change with one defect took about 165,000 to 170,000 tokens and 4 minutes; a change with one or two defects in a medium-sized repository 330,000 to 420,000 tokens and 7 to 11 minutes; the largest recorded change (the brain work, reviewed whole) about 1.1 million tokens and 18 minutes. The verifier runs on the strongest model and is most of the cost.
+
+**Prove option.** Say "prove" or "reproduce" with the request (`/review since main, prove the findings`) and the review also runs a small reproduction of each blocking or major finding it introduced, up to five, one short agent each, one attempt of five minutes. A finding whose reproduction fails is kept and says so. The limits: the agents use Bash, which cannot be confined to a directory, so they are only told to work in a temporary copy outside the repository, to keep HOME and the network out of it, and the review's `Working tree` check reports a change to the repository afterwards; a write elsewhere is not detected. It runs only on the session's own repository, never on a pull request or a fork, and it needs the `review-prove` agent that `agent-notes install` places.
+
+**Pull requests.** `/review <n>` uses a throwaway worktree per pull request and the repository's config in `~/.config/agent-notes/review/repos/<owner>__<repo>.json` (setup, suite and lint commands, which run the pull request's own code, so on a fork they do not run unless the config says so). Reports stay on disk under `tmp/pr-review/`.
+
+It replaces the earlier `code-review` skill and the old `/review` command; `agent-notes install` removes both. The model does not start it by itself: type `/review`.
 
 ### Core skills addressing failure modes
 

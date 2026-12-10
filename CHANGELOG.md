@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **One `/review`.** The `review` skill reviews a branch, a pull request (`/review 123`) or the changes since a ref (`/review since main`), and watches open pull requests hourly (`/review loop`). It runs seven reviewers (correctness, security, blast radius, test falsifiability, delivery, standards, spec), verifies every claim against the files, and computes the verdict by code. The security step profiles the repository and skips the attack classes that do not apply. Every finding carries an evidence level (`traced`, `run` or `needs-validation`); a finding that needs validation is listed apart and sets no verdict. When you ask to prove or reproduce, up to five blocking or major findings are also run as small reproductions in a temporary directory. Two agents come with it, `review-step` and `review-prove`. Review only: it never edits code and never posts to GitHub. See the README, section `/review`.
+
+### Removed
+
+- **The `code-review` skill and the old `/review` command.** `/review` is now the skill above; `code-review`'s Standards and Spec axes are two of its steps. `agent-notes install` removes the old skill and command links it placed (and keeps a command or copy you edited or wrote yourself), so after reinstalling there is one `/review`. `rsi` and `refactoring-protocol` read the smell list from `review/SMELLS.md`. The review skill is no longer `stability: wip`.
+
 ### Changed
 
 - **The model catalog comes from the vendor documentation pages, not OpenRouter.** `agent-notes models refresh` reads the Claude models and deprecations pages and the Codex models and OpenAI pricing pages (no key needed). Scope is Claude (`anthropic`) and Codex (`openai`): every non-retired, non-limited-availability Claude model and the "Recommended models" under Codex. OpenAI models that Codex does not offer left the catalog (`gpt-5` through `gpt-5.6`, `gpt-6-sol`). If a page loses its heading or table, refresh prints the URL and the missing anchor, exits 1 and writes nothing; it no longer carries over a provider that returned no rows. Seed entries now hold `id`, `display_name`, `price_in`, `price_out`, `context_length` and `deprecated`.
