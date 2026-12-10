@@ -102,7 +102,7 @@ The worktree is at the head, detached; do not `checkout` or `pull` in it. Run th
   `check-tree` runs the same way. `references/capture.md` gives the rules for the arguments.
 - Find the standards files in the worktree (`references/standards-spec.md`) and start the engine as `references/engine.md` says, with `scriptPath` set to the `engineScript` of capture's output (`<root>/.worktrees/<n>/.claude/tmp/review/<run-id>/engine/review.js`: the worktree is under the session's repository, so the tool can read it; never a path under the skill directory), with the extra args `standards` (the file list), `"target": "#<n>"` and, `"noCommands": <the PR's fork>`, copied from its `fork` field. `noCommands` puts a line into the Standards brief: it runs no command at all, no linter and no tests, and reads files only. The Workflow `plan` arg is the plan text the brief reads; when `plan.md` is long, it may carry the plan's own sections inline, plus a closing line pointing to the run directory's `plan.md` for the PR body verbatim.
 - Never set `allowRun` in PR mode: the root is a worktree of the PR, not the session's own repository, and the prove step does not run there.
-- `references/engine.md` gives the `out/` files, the checks and the verdict. Verifying every claim is part of the engine; do not skip it.
+- `references/engine.md` (Finish) gives the `out/` files, the checks and the verdict; `finish.mjs` is run once, in step 8, after the suite and lint. Verifying every claim is part of the engine; do not skip it.
 - Several PRs may be reviewed side by side, one worktree each. Run the engines for all of them first.
 
 ## 7. Suite and lint
@@ -117,14 +117,18 @@ Only after every review has finished (a suite run writes files that would bury t
 
 ## 8. Write the PR report
 
-The PR report has the same fixed format as every other review (`references/output.md`), written by `report.mjs`. Before it runs:
+The PR report has the same fixed format as every other review (`references/output.md`). Write the two inputs into the review dir (never under `.claude/`):
 
-- `out/checks.json` lists the suite, each lint command, CI (`ci.txt`) and the merge-conflict check (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean.
-- `out/follow-up.json` lists the manual actions, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
+- `<review dir>/checks.json`: the suite, each lint command, CI (`ci.txt`) and the merge-conflict check (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean. Give every suite and lint entry a `log`: the path of its log under `<review dir>/checks/` (CI and the conflict check carry none).
+- `<review dir>/follow-up.json`: the manual actions, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
 
-Give every suite and lint entry of `checks.json` a `log`: the path of its log under `<review dir>/checks/` (CI and the conflict check carry none).
+Then `finish.mjs` renders it (`references/engine.md`, Finish; it also writes the run's output files and runs the checks, so run it once, here, after the suite and lint):
 
-Then run `node '<skill dir>/scripts/report.mjs' '<runDir>' --subject 'PR #<n> <title>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<report from prepare>' [--usage '<agents>,<tokens>,<seconds>']`, with the date from `date +%F`. `--out` is the `report` path prepare returned. `report.mjs` never overwrites or moves a report that exists: when the name is taken it writes `-2`, `-3`, ... (with its `.ids.json`) and prints the path it actually wrote. That printed path is the report: use it in the next step and in the answer. `--pr-dir` gives the report its PR title and the `PR`, `Head`, `Base` and `Mode` rows from `pr.json`, `select.json` and `<root>/tmp/pr-review/state.json`: a PR whose base branch is another open PR's head branch reads `stacked on PR #<x>, reviewed from <sha8> · merge after #<x>`. The verdict stays one of the four words; "ready after #<x>" is the `Base` row, and the answer says it. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
+```
+node '<skill dir>/scripts/finish.mjs' '<runDir>' --result '<result file>' --subject 'PR #<n> <title>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<report from prepare>' --checks '<review dir>/checks.json' --follow-up '<review dir>/follow-up.json' [--usage '<agents>,<tokens>,<seconds>'] [--previous '<previousReport>']
+```
+
+with the date from `date +%F`. `--out` is the `report` path prepare returned: `report.mjs` never overwrites or moves a report that exists. When the name is taken it writes `-2`, `-3`, ... (with its `.ids.json`), and `reportPath` in the JSON is the path it actually wrote: use that path in the next step and in the answer. `--pr-dir` gives the report its PR title and the `PR`, `Head`, `Base` and `Mode` rows from `pr.json`, `select.json` and `<root>/tmp/pr-review/state.json`: a PR whose base branch is another open PR's head branch reads `stacked on PR #<x>, reviewed from <sha8> · merge after #<x>`. The verdict stays one of the four words; "ready after #<x>" is the `Base` row, and the answer says so. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
 
 Mention `withheld` and `truncated` from capture in the answer.
 

@@ -1,0 +1,216 @@
+// finish.mjs: everything after the engine as one command, on a real captured run directory and the live-run fixture.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const SKILL = join(here, "..", "..", "..", "agent_notes", "data", "skills", "review");
+const FINISH = join(SKILL, "scripts", "finish.mjs");
+const CAPTURE = join(SKILL, "scripts", "capture.mjs");
+const FIXTURE = join(here, "fixtures", "live-run");
+const { engineResult } = await import(pathToFileURL(FINISH).href);
+
+const roots = [];
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+const git = (cwd, ...args) => {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: ENV });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+/** Files that are not part of the reviewed repository (a result file inside it would count as a change). */
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "review-finish-scratch-")));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const fixture = (name) => JSON.parse(readFileSync(join(FIXTURE, name), "utf8"));
+
+/** A repository holding the files the fixture's findings cite, captured on a feature branch. */
+function capturedRun() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "review-finish-")));
+  roots.push(root);
+  git(root, "init", "-q", "-b", "main");
+  for (const [k, v] of [["user.name", "T"], ["user.email", "t@example.invalid"], ["commit.gpgsign", "false"]]) git(root, "config", k, v);
+  writeFileSync(join(root, "README.md"), "base\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "checkout", "-q", "-b", "feature");
+  const verify = fixture("verify.json");
+  const cited = verify.codeReviewFindings.flatMap((entry) => [entry.file, ...entry.sites.map((site) => site.file)]);
+  for (const file of new Set(cited)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), "pass\n");
+  }
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "add search");
+  const r = spawnSync(process.execPath, [CAPTURE, "--base", "main"], { cwd: root, encoding: "utf8", env: ENV });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const meta = JSON.parse(r.stdout);
+  return { root, runDir: meta.runDir };
+}
+
+/** What the engine returns for the fixture. */
+const engineOutput = (mutate) => {
+  const value = { verify: fixture("verify.json"), coverage: fixture("coverage.json"), report: fixture("report.json") };
+  if (mutate) mutate(value);
+  return value;
+};
+
+function runFinish(run, value, args = [], shape = (v) => v) {
+  const file = join(scratch, `result-${Math.random().toString(36).slice(2)}.json`);
+  const body = typeof shape === "function" ? shape(value) : value;
+  writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body));
+  const r = spawnSync(process.execPath, [FINISH, run.runDir, "--result", file, "--subject", "add search", ...args], { cwd: run.root, encoding: "utf8", env: ENV });
+  const lines = r.stdout.split("\n").filter(Boolean);
+  assert.equal(lines.length, 1, `one line of JSON: ${r.stdout}${r.stderr}`);
+  return { ...r, json: JSON.parse(lines[0]) };
+}
+
+const out = (run, name) => join(run.runDir, "out", name);
+
+describe("the result's shapes", () => {
+  const value = { verify: { a: 1 }, coverage: { b: 2 } };
+  it("accepts the bare engine result, the task-output wrapper, and either as a JSON string", () => {
+    const bare = JSON.stringify(value);
+    assert.deepEqual(engineResult(bare), value);
+    assert.deepEqual(engineResult(JSON.stringify({ summary: "done", result: value, usage: {} })), value);
+    assert.deepEqual(engineResult(JSON.stringify({ summary: "done", result: bare })), value);
+    assert.deepEqual(engineResult(JSON.stringify(bare)), value);
+    assert.deepEqual(engineResult(JSON.stringify(JSON.stringify({ result: value }))), value);
+  });
+  it("refuses what is not an object", () => {
+    assert.throws(() => engineResult("[1]"), /not an object/);
+    assert.throws(() => engineResult("not json"));
+  });
+});
+
+describe("finish.mjs on the live-run fixture", () => {
+  it("writes the four files verbatim, runs every check, renders, and prints one JSON line", () => {
+    const run = capturedRun();
+    const value = engineOutput();
+    const r = runFinish(run, value);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(out(run, "verify.json"), "utf8")), value.verify);
+    assert.deepEqual(JSON.parse(readFileSync(out(run, "coverage.json"), "utf8")), value.coverage);
+    assert.deepEqual(JSON.parse(readFileSync(out(run, "report.json"), "utf8")), value.report);
+    assert.equal(existsSync(out(run, "delivery.json")), false, "no delivery in this result");
+    const j = r.json;
+    assert.equal(j.ok, true, JSON.stringify(j));
+    assert.equal(j.verdict, "DO NOT MERGE · 2 new critical findings must be fixed first");
+    assert.equal(readFileSync(out(run, "verdict.txt"), "utf8").trim(), j.verdict);
+    assert.equal(j.verdictEstablished, true);
+    assert.deepEqual(j.checks, { findings: "ok", delivery: "none", report: "ok", tree: "ok" });
+    assert.deepEqual(j.changed, []);
+    assert.equal(j.reportPath, join(run.runDir, "report.md"));
+    assert.equal(j.reportSource, "report.json");
+    assert.deepEqual(j.errors, []);
+    assert.match(readFileSync(j.reportPath, "utf8"), /^# Review: add search/);
+  });
+
+  it("takes the task-output wrapper and a result given as a JSON string", () => {
+    for (const shape of [(v) => ({ summary: "ok", result: v }), (v) => JSON.stringify({ summary: "ok", result: JSON.stringify(v) }), (v) => JSON.stringify(JSON.stringify(v))]) {
+      const run = capturedRun();
+      const r = runFinish(run, engineOutput(), [], shape);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.json.ok, true);
+    }
+  });
+
+  it("writes delivery.json and checks it when the result has one; a broken delivery fails the run", () => {
+    const run = capturedRun();
+    const delivery = { specSourcesProvided: false, entries: [{ nonsense: true }] };
+    const r = runFinish(run, engineOutput((v) => { v.delivery = delivery; }));
+    assert.equal(r.status, 1);
+    assert.equal(r.json.ok, false);
+    assert.equal(r.json.checks.delivery, "fail");
+    assert.ok(r.json.errors.some((e) => e.startsWith("delivery: ")), JSON.stringify(r.json.errors));
+    assert.deepEqual(JSON.parse(readFileSync(out(run, "delivery.json"), "utf8")), delivery);
+  });
+
+  it("a broken report.json: the report is drawn from the verifier entries, says so in a note, and the verdict stands", () => {
+    const run = capturedRun();
+    const r = runFinish(run, engineOutput((v) => { v.report.dropped.raised = 99; v.report.findings[0].title = "one two three four five six seven eight nine ten eleven"; }));
+    assert.equal(r.json.checks.report, "rejected");
+    assert.equal(r.json.reportSource, "verifier entries");
+    assert.equal(r.json.verdictEstablished, true, JSON.stringify(r.json));
+    assert.equal(r.status, 0, r.stdout);
+    assert.ok(r.json.warnings.some((w) => /broke its rules/.test(w)));
+    assert.equal(existsSync(out(run, "report.json")), false);
+    assert.equal(existsSync(out(run, "report.rejected.json")), true, "kept for inspection");
+    const text = readFileSync(r.json.reportPath, "utf8");
+    assert.match(text, /\*\*Note:\*\* the merged writeup broke its rules \(.*\), so findings are listed as the verifier raised them/);
+    assert.match(text, /Report data FAIL/);
+    assert.doesNotMatch(r.json.verdict, /^READINESS NOT ESTABLISHED/);
+  });
+
+  it("a result with no report object renders from the entries; one with no verify object is READINESS NOT ESTABLISHED", () => {
+    const missing = runFinish(capturedRun(), engineOutput((v) => { delete v.report; }));
+    assert.equal(missing.json.checks.report, "missing");
+    assert.equal(missing.json.ok, true);
+    const none = runFinish(capturedRun(), engineOutput((v) => { delete v.verify; }));
+    assert.equal(none.status, 1);
+    assert.equal(none.json.ok, false);
+    assert.equal(none.json.verdictEstablished, false);
+    assert.match(none.json.verdict, /^READINESS NOT ESTABLISHED · /);
+    assert.equal(none.json.reportPath, null);
+  });
+
+  it("a verify object that breaks its schema is not established, and the findings check says why", () => {
+    const run = capturedRun();
+    const r = runFinish(run, engineOutput((v) => { v.verify.codeReviewFindings[0].severity = "enormous"; }));
+    assert.equal(r.status, 1);
+    assert.equal(r.json.checks.findings, "fail");
+    assert.match(r.json.verdict, /^READINESS NOT ESTABLISHED · /);
+    assert.ok(r.json.errors.some((e) => e.startsWith("findings: ")));
+  });
+
+  it("a tree that changed during the review is reported, and the run is not ok", () => {
+    const run = capturedRun();
+    writeFileSync(join(run.root, "stray.txt"), "left behind");
+    const r = runFinish(run, engineOutput());
+    assert.equal(r.json.checks.tree, "fail");
+    assert.deepEqual(r.json.changed, ["stray.txt"]);
+    assert.equal(r.json.ok, false);
+    assert.equal(r.status, 1);
+  });
+
+  it("--checks and --follow-up become the report's Checks row and follow-up section; --no-render writes no report", () => {
+    const run = capturedRun();
+    const checks = join(scratch, "my-checks.json");
+    const followUp = join(scratch, "my-follow-up.json");
+    writeFileSync(checks, JSON.stringify([{ name: "Suite", state: "PASS", detail: "12 passed", log: "tmp/suite.log" }]));
+    writeFileSync(followUp, JSON.stringify(["run `make smoke`"]));
+    const r = runFinish(run, engineOutput(), ["--checks", checks, "--follow-up", followUp]);
+    assert.equal(r.status, 0, r.stdout);
+    const text = readFileSync(r.json.reportPath, "utf8");
+    assert.match(text, /Findings schema PASS .*Suite PASS \(12 passed; log tmp\/suite\.log\)/);
+    assert.match(text, /Working tree PASS/);
+    assert.match(text, /run `make smoke`/);
+    const bare = runFinish(capturedRun(), engineOutput(), ["--no-render"]);
+    assert.equal(bare.status, 0);
+    assert.equal(bare.json.reportPath, null);
+  });
+
+  it("is rerunnable: nothing of an earlier attempt survives, and --out never overwrites a report", () => {
+    const run = capturedRun();
+    const target = join(scratch, "reports", "r.md");
+    const first = runFinish(run, engineOutput(), ["--out", target]);
+    const second = runFinish(run, engineOutput(), ["--out", target]);
+    assert.equal(first.json.reportPath, target);
+    assert.equal(second.json.reportPath, join(scratch, "reports", "r-2.md"));
+  });
+
+  it("usage errors and an unreadable result exit 2 without touching the run", () => {
+    const run = capturedRun();
+    assert.equal(spawnSync(process.execPath, [FINISH], { encoding: "utf8" }).status, 2);
+    assert.equal(spawnSync(process.execPath, [FINISH, run.runDir], { encoding: "utf8" }).status, 2);
+    const r = spawnSync(process.execPath, [FINISH, run.runDir, "--result", join(scratch, "missing.json")], { encoding: "utf8" });
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).ok, false);
+    assert.equal(existsSync(out(run, "verify.json")), false);
+  });
+});

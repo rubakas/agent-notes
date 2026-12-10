@@ -626,7 +626,17 @@ function buildData(runDir, subject, previousFile, extra = {}) {
     }
   } else {
     reportState = { name: "Report data", state: "FAIL", detail: UNMERGED };
-    if (shaped.defects.length + shaped.unproven.length + shaped.nits.length + shaped.decisions.length > 0) {
+    const rejectedFile = join(out, "report.rejected.json");
+    if (existsSync(rejectedFile)) {
+      // finish.mjs set a writeup aside that broke its rules; the verdict and this report come from the verifier's entries.
+      let problems;
+      try {
+        problems = checkReport(rawVerify, readJson(rejectedFile));
+      } catch (error) {
+        problems = [error instanceof Error ? error.message : String(error)];
+      }
+      note = `the merged writeup broke its rules (${oneLine(problems[0] ?? "it could not be read")}${problems.length > 1 ? ` and ${problems.length - 1} more` : ""}), so findings are listed as the verifier raised them, one per entry, and duplicates are not merged.`;
+    } else if (shaped.defects.length + shaped.unproven.length + shaped.nits.length + shaped.decisions.length > 0) {
       note = "out/report.json is missing, so findings are listed as raised and duplicates are not merged.";
     }
   }
