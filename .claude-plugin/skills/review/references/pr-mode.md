@@ -144,3 +144,11 @@ Mention `withheld` and `truncated` from capture in the answer.
 - Branch and range mode do not use `<root>/tmp/`: their report is `<root>/.claude/tmp/review/<run-id>/report.md`.
 
 On any failure: `node <state> fail <n> "<why>"`, then `index`, so the lock never sticks and the problem shows in INDEX.md.
+
+## Several PRs
+
+`/review <n> <m> ...` (and a `loop tick` that has several PRs to review) is PR mode once per PR, in this order, with nothing shared between the PRs but the state file:
+
+1. `node '<skill dir>/scripts/pr/batch.mjs' plan <n> <m> ... --repo-root '<root>'` prints one line of JSON: `order`, `waves`, `stacked` (`{<stacked PR>: <its base PR>}`), `startedAt`. Repeated numbers are dropped; a PR whose base branch is another listed PR's head branch comes in a later wave than that PR, so the base PR is reviewed first; PRs that are each other's base are refused.
+2. Take the waves in order. In a wave run the PRs together, at most 2 at a time (the `waves` already hold at most 2): for each, steps 3 to 9 above, one engine run, one report, one `done`. A PR that fails (`prepare` refused, a failed review) does not stop the others; its row says why. When a base PR of a stacked PR failed, still review the stacked PR and say its base was not reviewed.
+3. After the last wave: `node '<skill dir>/scripts/pr/batch.mjs' summary <n> <m> ... --since '<startedAt>' --repo-root '<root>'`. Its `table` is the Markdown table `| PR | Verdict | Report |` with the verdict sentence `done` recorded and the report path, one row per PR in plan's order; a PR with no review finished in this run says why instead (`failed: ...`, `still in progress`, `not reviewed in this run`). Print that table as the answer's last block, after each PR's own manual actions. One notification for the whole batch, listing the numbers.

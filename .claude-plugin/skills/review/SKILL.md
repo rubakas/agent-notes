@@ -1,7 +1,7 @@
 ---
 name: review
 description: "Reviews a branch, a PR or the changes since a ref, with verified findings and a computed verdict. Use when the user says /review, 'code review', 'review this branch or PR' or 'review since X'. Review only; for a quick pass use the `reviewer` agent."
-argument-hint: "[<PR number or URL> | since <ref> | loop [stop|status]]"
+argument-hint: "[<PR number or URL> ... | since <ref> | loop [stop|status]]"
 group: process
 disable-model-invocation: true
 ---
@@ -23,6 +23,7 @@ Split the argument on spaces. Quoted arguments are not supported.
 | empty | branch | the current branch against its base; capture derives the base |
 | `^[1-9][0-9]*$` | PR | that PR number in this session's repository |
 | `https://github.com/<o>/<r>/pull/<n>` | PR | that PR; `<o>/<r>` must equal this repository, or stop and name the other one |
+| two or more of the two rows above, separated by spaces | PR, several | each PR in turn as PR mode, one report each, one table at the end (`references/pr-mode.md`, Several PRs) |
 | `since <ref>` | range | the diff `<ref>...HEAD` |
 | `loop` | loop | start the hourly watcher over open PRs, and run one tick now |
 | `loop stop` | loop | cancel the watcher |
@@ -33,6 +34,7 @@ Split the argument on spaces. Quoted arguments are not supported.
 Rules that settle the ambiguous inputs:
 
 - A bare word other than `since` or `loop` stops with "did you mean `/review since <word>`?". A bare word is never read as a branch.
+- A list is all PR numbers or PR links of this repository; a list that mixes in `since`, `loop` or anything else is refused. Repeated numbers count once.
 - A bare integer is always a PR number, even when a branch of that name exists.
 - `#123` is refused: it may be an issue or a PR. An issue link (`/issues/`) and a link to another host are refused.
 - `since` with no ref, or with more than one ref, is refused. A ref must match `^[A-Za-z0-9._/#:~^@+-]+$` and must not start with `-`; otherwise stop and ask for a different one.
@@ -59,7 +61,7 @@ Output stays under `<repo>/.claude/tmp/review/<run-id>/`; that folder holds its 
 
 ## PR mode
 
-Follow `references/pr-mode.md` for the PR number. It covers the per-repository config, the worktree, the PR's comments and tickets, the same engine and checks, the suite and lint, and the PR report. Config lives outside the repository, in `~/.config/agent-notes/review/repos/`, and the run stops when it is missing.
+Follow `references/pr-mode.md` for the PR number, or for each of the PR numbers when there are several (its section Several PRs: at most 2 at a time, a stacked PR after its base PR, a summary table at the end). It covers the per-repository config, the worktree, the PR's comments and tickets, the same engine and checks, the suite and lint, and the PR report. Config lives outside the repository, in `~/.config/agent-notes/review/repos/`, and the run stops when it is missing.
 
 On a fork PR, or when the PR's origin is unknown, `setup`, `suite` and `lint` do not run unless the config sets `runChecksOnForks: true`, and the Standards and Spec steps run read-only. `scripts/pr/state.mjs` marks the PR and `scripts/pr/run-checks.sh` enforces it; do not decide it yourself. The report says what was skipped and why.
 
