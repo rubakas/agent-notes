@@ -550,11 +550,45 @@ function parseArgs(argv) {
   return { positional, opts };
 }
 
+// Every subcommand, once: its arguments, whether it reads the config, and what it does. The usage block and the
+// argument count are made from this table.
+const SUBCOMMANDS = [
+  ["scan", [], "list the open PRs to review this tick (needs --config)"],
+  ["select", ["<n>"], "plan the review of PR <n> now: mode, range, runChecks argv (needs --config)"],
+  ["begin", ["<n>", "<head>"], "take the lock for PR <n> at the 40-hex head; exit 3 when it is locked"],
+  ["done", ["<n>", "<head>", "<report>", "<verdict>"], "record the finished review: report path and the one-line verdict; releases the lock"],
+  ["fail", ["<n>", "<why>"], "record a failure and release the lock"],
+  ["suite-pending", ["<n>"], "mark that the suite could not run yet"],
+  ["index", [], "rewrite <repo-root>/tmp/pr-review/INDEX.md"],
+];
+const arity = Object.fromEntries(SUBCOMMANDS.map(([name, args]) => [name, args.length]));
+
+const USAGE = [
+  "usage: state.mjs <subcommand> [arguments] [--repo-root <dir>] [--config <file>]",
+  "",
+  "subcommands:",
+  ...SUBCOMMANDS.map(([name, args, about]) => `  ${[name, ...args].join(" ").padEnd(36)}${about}`),
+  "",
+  "options:",
+  "  --repo-root <dir>   the session's repository root (default: the current directory)",
+  "  --config <file>     the repository's config, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json",
+  "  --help              print this block and exit 0",
+  "",
+  "state: <repo-root>/tmp/pr-review/state.json. Every subcommand prints one JSON document on stdout.",
+  "exit codes: 0 ok, 1 bad input, 2 environment (config, gh, git, corrupt state) or an unknown subcommand, 3 lock conflict.",
+].join("\n");
+
 function main(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(`${USAGE}\n`);
+    process.exit(0);
+  }
   const { positional, opts } = parseArgs(argv);
   const [command, ...args] = positional;
-  const arity = { scan: 0, select: 1, begin: 2, done: 4, fail: 2, "suite-pending": 1, index: 0 };
-  if (!(command in arity)) die(1, `usage: state.mjs scan|select|begin|done|fail|suite-pending|index (got ${command ?? "nothing"})`);
+  if (command === undefined || !Object.hasOwn(arity, command)) {
+    process.stderr.write(`${command === undefined ? "" : `unknown subcommand: ${JSON.stringify(command)}\n`}${USAGE}\n`);
+    process.exit(2);
+  }
   if (args.length !== arity[command]) die(1, `${command} takes ${arity[command]} argument(s), got ${args.length}`);
   const rootArg = opts.repoRoot ?? process.cwd();
   if (!existsSync(rootArg) || !statSync(rootArg).isDirectory()) die(1, `repo root is not a directory: ${rootArg}`);

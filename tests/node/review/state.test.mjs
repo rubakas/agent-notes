@@ -445,7 +445,6 @@ test("invalid input is refused before anything is written or run", (t) => {
     ["fail", "1x", "why"],
     ["suite-pending", "../2"],
     ["select", "12abc"],
-    ["bogus"],
     ["begin", "1"],
   ];
   for (const args of bad) {

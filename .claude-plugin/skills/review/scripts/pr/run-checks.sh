@@ -11,7 +11,8 @@
 
 setopt extendedglob
 
-usage="usage: run-checks.sh (--fork|--same-repo) <worktree> <logdir> <config.json> [setup|suite|lint]"
+usage="usage: run-checks.sh (--fork|--same-repo) <worktree> <logdir> <config.json> [setup|suite|lint]  (logs in <logdir>, each ending in EXIT=<code>; exit 2 on bad input)"
+[[ ${1:-} == (--help|-h) ]] && { print "$usage"; exit 0 }
 origin=${1:-}
 [[ $origin == (--fork|--same-repo) ]] || { print -u2 "$usage"; exit 2 }
 shift
