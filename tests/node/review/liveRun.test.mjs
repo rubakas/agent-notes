@@ -289,6 +289,23 @@ describe("a pull request's report", () => {
     );
   });
 
+  it("the procedure says where each mode writes, passes the run's totals, and prints the path on its own line", () => {
+    const skill = join(scripts, "..");
+    const doc = (name) => readFileSync(join(skill, name), "utf8");
+    const skillDoc = doc("SKILL.md");
+    const output = doc("references/output.md");
+    const prMode = doc("references/pr-mode.md");
+    assert.match(skillDoc, /--usage '<agents>,<tokens>,<seconds>'/);
+    assert.match(skillDoc, /absolute path of `report\.md` on a line of its own/);
+    assert.match(skillDoc, /<repo>\/tmp\/<n>-review\/report-<date>-<head8>\.md/);
+    assert.match(output, /Branch and range mode: `<runDir>\/report\.md`/);
+    assert.match(output, /PR mode: `<root>\/tmp\/<n>-review\/report-<YYYY-MM-DD>-<head8>\.md`/);
+    assert.match(output, /\| `blocking` \| `critical` \|/);
+    assert.match(prMode, /--pr-dir '<review dir>'/);
+    assert.match(prMode, /### Where PR mode writes/);
+    assert.match(prMode, /absolute report path on a line of its own/);
+  });
+
   it("a branch report has none of the PR rows or title", () => {
     const text = render(liveRun());
     assert.match(text.split("\n")[0], /^# Review: /);

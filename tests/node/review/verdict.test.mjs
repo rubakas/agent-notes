@@ -646,7 +646,7 @@ describe("the procedure runs the verdict", () => {
   it("the output step writes the checks and the follow-up, then runs the report script", () => {
     const output = between(outputDoc, "## Write the output file", "## Answer");
     inOrder(output, ["out/checks.json", "out/follow-up.json", "scripts/report.mjs"]);
-    assert.match(output, /exactly five header rows/);
+    assert.match(output, /Header rows: `Verdict`.*`Findings`.*`Evidence`.*`Decisions`.*`Reviewed`.*`Checks`/s);
     assert.match(output, /READINESS NOT ESTABLISHED/);
   });
 
