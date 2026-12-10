@@ -159,7 +159,8 @@ describe("capture.mjs: happy path", () => {
       history: false,
     });
     assert.deepEqual(meta.withheld, []);
-    assert.deepEqual(JSON.parse(read(runDir, "meta.json")), meta);
+    const { args, ...printed } = meta;
+    assert.deepEqual(JSON.parse(read(runDir, "meta.json")), printed, "meta.json is what capture printed, less the engine args");
 
     const material = read(runDir, "material.md");
     assert.ok(material.includes(`## baseline\n${base}\nsupplied by the caller`));
@@ -179,11 +180,13 @@ describe("capture.mjs: happy path", () => {
     assert.equal(sh(repo, ["status", "--porcelain"]), "");
   });
 
-  it("prints exactly the meta.json it wrote, on one line", () => {
+  it("prints the meta.json it wrote plus the engine args, on one line", () => {
     const { repo, base } = twoCommitRepo();
     const result = cli(repo, ["--base", base]);
     assert.equal(result.stdout.trim().split("\n").length, 1);
-    assert.deepEqual(result.json, JSON.parse(read(result.json.runDir, "meta.json")));
+    const { args, ...printed } = result.json;
+    assert.deepEqual(printed, JSON.parse(read(result.json.runDir, "meta.json")));
+    assert.equal(args.runDir, printed.runDir);
   });
 });
 

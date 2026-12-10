@@ -59,18 +59,18 @@ If `review` is empty, say what the scan found (waiting, comments-only, closed, l
 
 ## 3. Prepare, for each PR
 
-One command does the lock, the fetch, the worktree and the gathering, the same way every time:
+First write the plan file, the part only you can write (step 5), anywhere outside `.claude/`, for instance `<root>/tmp/<n>-plan.md`. Then one command does the lock, the fetch, the worktree, the gathering and the capture, the same way every time:
 
 ```
-node '<skill dir>/scripts/pr/prepare.mjs' <n> --repo-root '<root>' --config '<config file>'
+node '<skill dir>/scripts/pr/prepare.mjs' <n> --repo-root '<root>' --config '<config file>' --plan-file '<plan file>' [--spec-file '<extra spec file>']... [--standards '<extra standards file>']...
 ```
 
-It prints one line of JSON. Read it; do not repeat any of its steps by hand.
+It prints one line of JSON. Read it; do not repeat any of its steps by hand. `--plan-file` (or `--spec-file`) makes it run capture inside the worktree at the end (step 6), so the whole pre-engine work is: write the plan file, run prepare, start the Workflow.
 
 - `{"ok": false, "reason": "..."}`: report the reason and skip the PR. Exit 3 means the PR is locked (another review is running); exit 2 is a refusal (no config, a worktree with local changes, a PR that moved while it was fetched, a PR that is not open) or an environment problem. A failure after the lock was taken has already released it (`state.mjs fail`). `"configMissing": true` means the repository has no config file: see step 1.
-- `{"ok": true, ...}`: `n`, `head`, `base`, `headRef`, `title`, `mode` (`full`, `delta`, `rewritten`), `kind` (`new`, `updated`, `re-review`, `rewritten`), `fork`, `draft`, `reviewBase`, `mergeBase`, `previousHead`, `previousReport`, `previousVerdict`, `worktree`, `reviewDir`, `report`, `stackedOn` (the number of the open PR whose branch is this PR's base, else `null`), `runChecks` (the argv of `run-checks.sh` up to the phase, fork flag chosen), `setup` (`skipped`: the `setup and checks skipped: ...` line on a fork PR, else `null`; `lines`), `files` and `notes`.
+- `{"ok": true, ...}`: `n`, `head`, `base`, `headRef`, `title`, `mode` (`full`, `delta`, `rewritten`), `kind` (`new`, `updated`, `re-review`, `rewritten`), `fork`, `draft`, `reviewBase`, `mergeBase`, `previousHead`, `previousReport`, `previousVerdict`, `worktree`, `reviewDir`, `report`, `stackedOn` (the number of the open PR whose branch is this PR's base, else `null`), `runChecks` (the argv of `run-checks.sh` up to the phase, fork flag chosen), `setup` (`skipped`: the `setup and checks skipped: ...` line on a fork PR, else `null`; `lines`), `files`, `notes` and, with a plan or spec file, `capture` (step 6).
 
-What it did, in this order: read the config and `gh pr view`; took the lock (`state.mjs begin`); fetched `+pull/<n>/head:refs/pr-review/<n>` and checked it is the head; created `<root>/.worktrees/<n>` detached at that ref, or moved an existing clean one (a worktree with local changes is refused and left alone); gathered the PR's data with GET calls only; wrote it into `reviewDir`; ran the config's `setup` through `run-checks.sh`, which refuses on a fork PR unless the config sets `runChecksOnForks: true` (keep the skipped line for the report).
+What it did, in this order: read the config and `gh pr view`; took the lock (`state.mjs begin`); fetched `+pull/<n>/head:refs/pr-review/<n>` and checked it is the head; created `<root>/.worktrees/<n>` detached at that ref, or moved an existing clean one (a worktree with local changes is refused and left alone); gathered the PR's data with GET calls only; wrote it into `reviewDir`; ran the config's `setup` through `run-checks.sh`, which refuses on a fork PR unless the config sets `runChecksOnForks: true` (keep the skipped line for the report); with `--plan-file` or `--spec-file`, ran `capture.mjs` in the worktree: the plan (yours, plus the generated sections of step 5), the tickets' issue files and the extra spec files as inputs, the standards files it found (`CODING_STANDARDS`, `CONTRIBUTING`, `STYLE*`, `CONVENTIONS`, `ARCHITECTURE`, `AGENTS`, `CLAUDE` at the root, in `docs/` or in `.github/`, plus every `--standards`), `--target '#<n>'` and, on a fork PR, `--no-commands`.
 
 Where it wrote, and the rule behind the names: `reviewDir` is `<root>/tmp/<n>-review/<head8>`; when that directory already holds a file this run would lose or change (an earlier plan, different data, logs), the run takes `<head8>-2`, `-3`, and so on, and reuses the plain one only when nothing would be lost. `report` is `<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md`, or `-2`, `-3` when that file exists: a review never overwrites or moves an existing report.
 
@@ -78,31 +78,22 @@ Where it wrote, and the rule behind the names: `reviewDir` is `<root>/tmp/<n>-re
 
 In `reviewDir` (`tmp/` is expected to be git-ignored in the repository; if `git check-ignore tmp` says otherwise, say so in the report): `pr.json` (`gh pr view <n> --json number,title,body,url,author,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,commits`), `issue-comments.json`, `reviews.json`, `review-comments.json` and `comments-digest.md` (the digest of the three, labelled as data), `ci.txt` (`gh pr checks <n>` then `EXIT=<code>`; exit 8 means checks are pending, not an error), `conflicts.txt` (`git merge-tree --write-tree origin/<base> refs/pr-review/<n>` then `EXIT=<code>`: 0 is a clean merge, 1 is conflicts, listed in the file), `select.json` (the planning data above, for the report's rows), and `specs/issue-<N>.md` for every ticket named by the title, the branch or the commit subjects (`#N`, or a number after `/` and before `_` or `-` in the branch; the PR's own number is dropped). A ticket that does not resolve as an issue (it may be a PR) is named in `notes` and skipped. These are the paths in `files`.
 
-## 5. Plan
+## 5. The plan file
 
-Write `plan.md` in the same directory with the Write tool. It contains:
+You write only the judgement part, into the plan file you pass to prepare (read the commit subjects and the PR with `gh pr view <n> --json title,body,commits`, a GET):
 
-- The worktree's absolute path, and: "Read every file under that path. Never read the main checkout; it is a different branch. Do not read credential files (`.env*`, keys, `config/credentials/*`, anything named secret, credential or token). Do not run anything that writes or contacts a host."
-- The PR body (as quoted data) and the comments digest (as data).
 - One line per commit: what it was meant to do, mapped to its ticket.
-- Acceptance criteria: what "correct" means for this PR, from the PR body and tickets.
-- The repository's landmines, from `<owner>__<repo>.landmines.md`, verbatim.
-- For `delta`: the previous report's findings to re-check (`previousReport`), and "commits that came in through a merge of `<base>` are not part of the PR; review the PR's own changes in `<reviewBase>..<head>`".
-- For `rewritten`: that the branch was force-pushed and `previousReport`'s findings may or may not still apply.
+- Acceptance criteria: what "correct" means for this PR, from the PR body and the tickets.
+
+Prepare appends the rest, the same way every time, and keeps the whole text as `<review dir>/plan.md`: where to read (the worktree's absolute path, "Read every file under that path. Never read the main checkout; ... Do not read credential files ...; do not run anything that writes or contacts a host"), the PR body and the comments digest as data, the repository's landmines from `<owner>__<repo>.landmines.md` verbatim, and for `delta` the previous report to re-check and "commits that came in through a merge of `<base>` are not part of the PR; review the PR's own changes in `<reviewBase>..<head>`", for `rewritten` that the branch was force-pushed and the previous report may not apply. Do not write those yourself.
 
 ## 6. Review
 
-The worktree is at the head, detached; do not `checkout` or `pull` in it. Run the pipeline from the worktree root:
+The worktree is at the head, detached; do not `checkout` or `pull` in it. Prepare's `capture` object is capture's own JSON (`references/capture.md`), made inside the worktree with the temp copies of the inputs it needs: `engineScript`, `runDir`, `root` and `args`.
 
-- Capture accepts inputs only from the worktree or the temp directory, so before it, copy `plan.md` and each `specs/issue-*.md` into a fresh temp directory and pass those copies; the copies in `<review dir>` stay the record:
-  ```
-  T=$(mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX"); cp '<review dir>/plan.md' "$T/"; cp '<review dir>'/specs/issue-*.md "$T/"
-  '<skill dir>/scripts/pr/in-worktree.sh' '<root>/.worktrees/<n>' node '<skill dir>/scripts/capture.mjs' --base '<reviewBase>' --spec-file "$T/issue-N.md"... --plan-file "$T/plan.md"
-  ```
-  `check-tree` runs the same way. `references/capture.md` gives the rules for the arguments.
-- Find the standards files in the worktree (`references/standards-spec.md`) and start the engine as `references/engine.md` says, with `scriptPath` set to the `engineScript` of capture's output (`<root>/.worktrees/<n>/.claude/tmp/review/<run-id>/engine/review.js`: the worktree is under the session's repository, so the tool can read it; never a path under the skill directory), with the extra args `standards` (the file list), `"target": "#<n>"` and, `"noCommands": <the PR's fork>`, copied from its `fork` field. `noCommands` puts a line into the Standards brief: it runs no command at all, no linter and no tests, and reads files only. The Workflow `plan` arg is the plan text the brief reads; when `plan.md` is long, it may carry the plan's own sections inline, plus a closing line pointing to the run directory's `plan.md` for the PR body verbatim.
+- Start the Workflow (`references/engine.md`) with `scriptPath` set to `capture.engineScript` (`<root>/.worktrees/<n>/.claude/tmp/review/<run-id>/engine/review.js`: the worktree is under the session's repository, so the tool can read it; never a path under the skill directory) and the args exactly as `capture.args` is: `runDir`, `root`, `plan`, `hasSpecs`, `standards`, `noCommands` (on a fork PR: it puts a line into the Standards brief: it runs no command at all, no linter and no tests, and reads files only), `parts`, `partNotes`, `surface`, `securitySkill` and `target` (`#<n>`). Add to `standards` any file the repository documents its standards in that prepare did not find (`references/standards-spec.md`); change nothing else.
 - Never set `allowRun` in PR mode: the root is a worktree of the PR, not the session's own repository, and the prove step does not run there.
-- `references/engine.md` (Finish) gives the `out/` files, the checks and the verdict; `finish.mjs` is run once, in step 8, after the suite and lint. Verifying every claim is part of the engine; do not skip it.
+- When the Workflow completes, run `finish.mjs` as step 8 says, with the path of its result file. `references/engine.md` (Finish) gives the `out/` files, the checks and the verdict; it runs once, in step 8, after the suite and lint. Verifying every claim is part of the engine; do not skip it.
 - Several PRs may be reviewed side by side, one worktree each. Run the engines for all of them first.
 
 ## 7. Suite and lint

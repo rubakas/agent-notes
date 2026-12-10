@@ -294,11 +294,17 @@ function utcStamp(date) {
 }
 
 function parseArgs(argv) {
-  const options = { base: undefined, specs: [], planFile: undefined };
+  const options = { base: undefined, specs: [], planFile: undefined, standards: [], target: undefined, noCommands: false, allowRun: false };
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i];
     const value = argv[i + 1];
-    if (!["--base", "--spec", "--spec-file", "--plan-file"].includes(flag)) {
+    // Two switches take no value; they are what the engine's noCommands and allowRun args come from.
+    if (flag === "--no-commands" || flag === "--allow-run") {
+      options[flag === "--no-commands" ? "noCommands" : "allowRun"] = true;
+      i -= 1;
+      continue;
+    }
+    if (!["--base", "--spec", "--spec-file", "--plan-file", "--standards", "--target"].includes(flag)) {
       return { error: `unknown argument ${JSON.stringify(flag)}` };
     }
     // The value is taken verbatim even when it starts with "-": rejecting a
@@ -307,6 +313,8 @@ function parseArgs(argv) {
     if (flag === "--base") options.base = value;
     else if (flag === "--plan-file") options.planFile = value;
     else if (flag === "--spec-file") options.specs.push({ kind: "file", value });
+    else if (flag === "--standards") options.standards.push(value);
+    else if (flag === "--target") options.target = value;
     else {
       // Free text never travels on the command line: the caller is a chat model
       // and a shell would parse whatever a user typed. Literal text goes in a file.
@@ -493,10 +501,25 @@ export function targetOf(root, head) {
 export function runCapture(argv, cwd, gh) {
   const parsed = parseArgs(argv);
   if (parsed.error !== undefined) return refuse(parsed.error);
-  const { base, specs, planFile } = parsed.options;
+  const { base, specs, planFile, standards, target, noCommands, allowRun } = parsed.options;
 
   const root = repoRoot(cwd);
   if (root === undefined) return refuse("not inside a git work tree");
+
+  // The standards files the engine's Standards step reads: absolute, regular files inside the repository under review.
+  const standardsFiles = [];
+  for (const value of standards) {
+    const full = resolve(cwd, value);
+    let real;
+    try {
+      real = realpathSync(full);
+      if (!statSync(real).isFile()) throw new Error("not a file");
+    } catch {
+      return refuse(`--standards: ${value} is not a readable file`);
+    }
+    if (!real.startsWith(realpathSync(root) + sep)) return refuse(`--standards: ${value} is outside the repository under review`);
+    if (!standardsFiles.includes(full)) standardsFiles.push(full);
+  }
 
   let planBody;
   if (planFile !== undefined) {
@@ -621,7 +644,23 @@ export function runCapture(argv, cwd, gh) {
     ...(securitySkill === undefined ? {} : { securitySkill }),
   };
   writePrivate(join(runDir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
-  return { code: 0, out: meta };
+  // The args the engine is started with, ready to pass as they are: everything the capture knows, plus what the
+  // caller gave it (--plan-file, --standards, --target, --no-commands, --allow-run).
+  const args = {
+    runDir,
+    root: meta.root,
+    ...(planBody === undefined ? {} : { plan: planBody }),
+    hasSpecs: meta.hasSpecs,
+    standards: standardsFiles,
+    ...(noCommands ? { noCommands: true } : {}),
+    parts,
+    partNotes,
+    ...(surface === undefined ? {} : { surface }),
+    ...(securitySkill === undefined ? {} : { securitySkill }),
+    ...(allowRun ? { allowRun: true } : {}),
+    target: target === undefined ? meta.target : target,
+  };
+  return { code: 0, out: { ...meta, args } };
 }
 
 /**
