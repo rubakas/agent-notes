@@ -1,9 +1,8 @@
-// The review capture core inside the skill (ported from agent-flows spec 047 FR-14).
-// scripts/lib/ holds the capture core and its one dependency as plain .mjs, copied
-// byte-for-byte from agent-flows at d746331. This file pins their constraints: nothing to
-// import but node:* and their own siblings, and no API newer than the Node the plugin
-// promised. The generator that made them, and the tests that compared them with it, are not
-// part of this folder.
+// The review capture core inside the skill.
+// scripts/lib/ holds the capture core and its one dependency as plain .mjs. They were
+// ported from an earlier project (THIRD_PARTY_SKILLS.yaml) and are maintained here, by
+// hand. This file pins their constraints: nothing to import but node:* and their own
+// siblings, and no API newer than the Node the plugin promised.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

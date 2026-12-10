@@ -236,6 +236,8 @@ skills:
     local_modifications:
       - "replaces the code-review skill and the /review command; SMELLS.md carried over unedited and the Standards and Spec procedure moved into references/standards-spec.md"
       - "the review engine (brief, correctness, security, blast radius, test falsifiability, delivery, verify, synthesis, the capture and check scripts, the PR state scripts and their tests) comes from the owner's agent-flows port (commit d746331, plugin 0.2.3), not from the upstream skill; the engine text moved here, renamed review, with the output path engine/review.js"
+      - "scripts/lib/reviewCapture.mjs and scripts/lib/credentialPatterns.mjs are the same port's capture module (commit d746331, transpiled there from TypeScript): maintained by hand here and no longer regenerated, with no generator in this repository; the header of credentialPatterns.mjs still carries the old 'generated, do not edit' note"
+      - "the review engine's progress labels and log lines, the run directory under .claude/tmp/review, the evidence levels and the prove step are additions made here; the port's equivalence test and its copy of the original engine were removed once the engine had grown past it"
       - "Standards and Spec are two further workflow steps run by the reviewer and analyst agents and verified like the other dimensions"
       - "per-repository PR config read from ~/.config/agent-notes/review/repos/; fork PRs skip the repository's suite and lint commands unless the config sets runChecksOnForks"
       - "group: and argument-hint: frontmatter fields added; disable-model-invocation: true"

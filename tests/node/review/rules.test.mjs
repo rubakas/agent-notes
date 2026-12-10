@@ -1,4 +1,4 @@
-// Rule parity (agent-flows spec 046 FR-6). The eight cross-field rules live in the JSON
+// Rule parity. The eight cross-field rules live in the JSON
 // schemas as if/then and pattern. check.mjs is the validator that enforces them here, so
 // every case below must be accepted or rejected by it exactly as marked.
 
@@ -326,7 +326,7 @@ describe("check.mjs", () => {
   });
 
   describe("CLI", () => {
-    const dir = mkdtempSync(join(tmpdir(), "af-check-"));
+    const dir = mkdtempSync(join(tmpdir(), "review-check-"));
 
     function run(...args) {
       return spawnSync(process.execPath, [checkScript, ...args], { encoding: "utf8" });

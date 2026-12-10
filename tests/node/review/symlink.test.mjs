@@ -16,7 +16,7 @@ let linkSkill;
 let missingDir;
 
 before(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "af-symlink-")));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "review-symlink-")));
   mkdirSync(join(root, "skills"));
   linkSkill = join(root, "skills", "review");
   symlinkSync(realSkill, linkSkill);

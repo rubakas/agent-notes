@@ -65,7 +65,7 @@ const validDelivery = { specSourcesProvided: true, codeReviewDelivery: [] };
 const ESC = String.fromCharCode(27);
 
 describe("check.mjs verdict (spec 049)", () => {
-  const root = mkdtempSync(join(tmpdir(), "af-verdict-"));
+  const root = mkdtempSync(join(tmpdir(), "review-verdict-"));
   after(() => rmSync(root, { recursive: true, force: true }));
   let counter = 0;
 

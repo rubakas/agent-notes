@@ -7,7 +7,7 @@
 - If `report` is missing, say so: the report is then drawn from the verifier's entries. If the result has no `coverage`, say so in the report: there is nothing to write to `coverage.json`, so the verdict will refuse.
 - Without a `Workflow` tool, stop and tell the user that workflows must be enabled in Claude Code. Do not review inline.
 
-Never start the engine through the agent-flows MCP tools: those run on a daemon that Claude Code cannot see.
+Start the engine only with the `Workflow` tool, never through an MCP workflow server: those run on a daemon that Claude Code cannot see.
 
 ## Check
 

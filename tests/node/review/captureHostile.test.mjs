@@ -1,4 +1,4 @@
-// One hostile-repository table for the review capture (agent-flows spec 047 FR-14).
+// One hostile-repository table for the review capture.
 //
 // The capture reaches a reviewer two ways here: as the core (scripts/lib/reviewCapture.mjs)
 // and through the CLI (scripts/capture.mjs). Every fixture below is run through both and
@@ -60,7 +60,7 @@ after(() => {
 });
 
 function scratch(label) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `af-hostile-${label}-`)));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `review-hostile-${label}-`)));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

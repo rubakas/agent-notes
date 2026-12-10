@@ -951,7 +951,7 @@ def compare(results_dir, cases_dir=CASES_DIR, only=None, against=None):
 
     `only` restricts it to a list of case ids; `against` is the runs of the previous revision of the new engine."""
     lines = [
-        "Review quality gate: old (af:review) against new (/review)",
+        "Review quality gate: the earlier engine against new (/review)",
         f"Noise rule: {NOISE_RULE}",
         "Gate: FAIL when the new engine's union recall is below the old one's on a case, when it reports more decoys,",
         "  when it finds a defect only two or more levels below its expected severity that the old engine found at expected",
