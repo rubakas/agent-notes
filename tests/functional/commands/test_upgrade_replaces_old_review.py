@@ -102,3 +102,22 @@ def test_an_edited_copy_of_the_old_command_is_kept(world):
 
     assert (claude / "commands" / "review.md").read_text() == OLD_COMMAND + "my addition\n"
     assert not (claude / "skills" / "code-review").exists()
+
+
+def test_an_upgrade_removes_the_dead_mirror_link_a_second_global_install_still_lists(world):
+    """Two global installs share ~/.agents/skills. The second one (a profile) still lists the dropped
+    skill in its manifest, but its link is dead once the new release no longer ships the skill: it is
+    nobody's, so reinstalling the first one removes it (while the live shared entries stay)."""
+    world.use("owner")
+    _previous_release(world)
+    world.wizard()
+    world.wizard(profile="work", folder_overrides={"claude": ".claude-work"}, global_home=str(world.home / ".claude-work"))
+    mirror = world.paths("owner")["agents"] / "skills"
+    assert (mirror / "code-review").is_symlink()
+
+    _this_release(world)
+    world.wizard()
+
+    assert not (mirror / "code-review").is_symlink() and not (mirror / "code-review").exists()
+    assert (mirror / "review").is_symlink() and (mirror / "review").exists()
+    assert dangling(world.paths("owner")["agents"]) == []
