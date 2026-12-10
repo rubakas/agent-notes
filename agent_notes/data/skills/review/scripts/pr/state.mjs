@@ -29,38 +29,38 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NUM_RE = /^[1-9][0-9]{0,8}$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
-const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
+export const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
+export const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
 const PR_LIST_LIMIT = 100;
-const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,isCrossRepository,title,author,updatedAt";
+export const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,isCrossRepository,title,author,updatedAt";
 
-class Fail extends Error {
+export class Fail extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
 }
-const die = (code, message) => {
+export const die = (code, message) => {
   throw new Fail(code, message);
 };
 
 const now = () => new Date().toISOString();
-const short = (sha) => (sha ? sha.slice(0, 8) : "");
+export const short = (sha) => (sha ? sha.slice(0, 8) : "");
 const shq = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
-function run(cmd, args, cwd, timeout = 120_000) {
+export function run(cmd, args, cwd, timeout = 120_000) {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
   if (r.error) die(2, `${cmd} could not run: ${r.error.message}`);
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
-const git = (root, args) => run("git", ["-C", root, ...args], root);
+export const git = (root, args) => run("git", ["-C", root, ...args], root);
 
-function ghJson(root, args) {
+export function ghJson(root, args) {
   const r = run("gh", args, root, 60_000);
   if (r.status !== 0) die(2, `gh ${args.slice(0, 2).join(" ")} failed: ${r.stderr.trim()}`);
   try {
@@ -70,7 +70,7 @@ function ghJson(root, args) {
   }
 }
 
-function checkNumber(value) {
+export function checkNumber(value) {
   if (!NUM_RE.test(String(value))) die(1, `invalid PR number: ${JSON.stringify(value)}`);
   return String(value);
 }
@@ -89,7 +89,7 @@ function checkText(value, what) {
 // ---- state file ----
 
 const stateDir = (root) => path.join(root, "tmp", "pr-review");
-const statePath = (root) => path.join(stateDir(root), "state.json");
+export const statePath = (root) => path.join(stateDir(root), "state.json");
 
 function writeAtomic(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
@@ -97,7 +97,7 @@ function writeAtomic(file, text) {
   renameSync(tmp, file);
 }
 
-function readState(root) {
+export function readState(root) {
   const file = statePath(root);
   if (!existsSync(file)) return { version: 1, prs: {} };
   let state;
@@ -113,7 +113,7 @@ function readState(root) {
 }
 
 // Read-modify-write under an exclusive lock file, so parallel `done` calls do not lose updates.
-function mutate(root, fn) {
+export function mutate(root, fn) {
   const dir = stateDir(root);
   mkdirSync(dir, { recursive: true });
   const lock = path.join(dir, "state.lock");
@@ -152,7 +152,7 @@ function mutate(root, fn) {
 
 // ---- gh data ----
 
-function normPr(raw) {
+export function normPr(raw) {
   if (raw === null || typeof raw !== "object") return null;
   const number = String(raw.number);
   if (!NUM_RE.test(number)) return null;
@@ -175,7 +175,7 @@ function normPr(raw) {
   };
 }
 
-function loadConfig(root, opts) {
+export function loadConfig(root, opts) {
   const file = opts.config;
   if (!file) {
     die(2, "no config for this repository: pass --config <file>, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json");
@@ -201,26 +201,26 @@ function loadConfig(root, opts) {
     if (key in cfg && !valid(cfg[key])) die(2, `${file}: "${key}" must be ${expected}`);
   }
   const max = Number.isInteger(cfg.maxPerTick) && cfg.maxPerTick >= 1 ? cfg.maxPerTick : 3;
-  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, file };
+  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, file, setup: cfg.setup ?? [], suite: cfg.suite ?? "", lint: cfg.lint ?? [] };
 }
 
 // The argv for run-checks.sh up to the phase. The fork flag is decided here, never by the caller.
-function runChecksArgv(root, pr, cfg) {
+export function runChecksArgv(root, pr, cfg, reviewDir) {
   return [
     path.join(SCRIPT_DIR, "run-checks.sh"),
     pr.fork ? "--fork" : "--same-repo",
     worktreeDir(root, pr.number),
-    path.join(root, "tmp", `${pr.number}-review`, short(pr.head), "checks"),
+    path.join(reviewDir ?? path.join(root, "tmp", `${pr.number}-review`, short(pr.head)), "checks"),
     cfg.file,
   ];
 }
 
 // ---- classification ----
 
-const lockAge = (entry) => Date.now() - Date.parse(entry.lock.startedAt);
+export const lockAge = (entry) => Date.now() - Date.parse(entry.lock.startedAt);
 
 // Fetches the PR head and decides the review range. Returns {error} when it cannot.
-function plan(root, pr, entry) {
+export function plan(root, pr, entry) {
   const fetchHead = git(root, ["fetch", "--quiet", "origin", `pull/${pr.number}/head`]);
   if (fetchHead.status !== 0) return { error: `fetch of pull/${pr.number}/head failed: ${fetchHead.stderr.trim()}` };
   const fetchBase = git(root, ["fetch", "--quiet", "origin", `+refs/heads/${pr.base}:refs/remotes/origin/${pr.base}`]);
@@ -292,7 +292,7 @@ function lockedInfo(pr, entry) {
 }
 
 // Applies what a scan/select observed. Runs under the state lock, on a fresh read.
-function observe(root, pr, patch) {
+export function observe(root, pr, patch) {
   mutate(root, (state) => {
     const entry = (state.prs[pr.number] ??= { status: "new" });
     entry.title = pr.title;
@@ -302,7 +302,7 @@ function observe(root, pr, patch) {
   });
 }
 
-function worktreeDir(root, number) {
+export function worktreeDir(root, number) {
   return path.join(root, ".worktrees", number);
 }
 
@@ -424,7 +424,7 @@ function cmdSelect(root, number, opts) {
 
 // ---- lock and result commands ----
 
-function cmdBegin(root, number, head) {
+export function cmdBegin(root, number, head) {
   const n = checkNumber(number);
   const sha = checkSha(head);
   return mutate(root, (state) => {
@@ -468,7 +468,7 @@ function cmdDone(root, number, head, report, verdict) {
   });
 }
 
-function cmdFail(root, number, why) {
+export function cmdFail(root, number, why) {
   const n = checkNumber(number);
   const reason = checkText(why, "why");
   return mutate(root, (state) => {
@@ -612,12 +612,14 @@ function main(argv) {
   }
 }
 
-try {
-  process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)), null, 2)}\n`);
-} catch (error) {
-  if (error instanceof Fail) {
-    process.stderr.write(`error: ${error.message}\n`);
-    process.exit(error.code);
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  try {
+    process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)), null, 2)}\n`);
+  } catch (error) {
+    if (error instanceof Fail) {
+      process.stderr.write(`error: ${error.message}\n`);
+      process.exit(error.code);
+    }
+    throw error;
   }
-  throw error;
 }

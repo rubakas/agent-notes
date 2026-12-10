@@ -5,8 +5,8 @@
 - [Never](#never)
 - [1. Repository and config](#1-repository-and-config)
 - [2. Scan or select](#2-scan-or-select)
-- [3. Lock and worktree, for each PR](#3-lock-and-worktree-for-each-pr)
-- [4. Gather (GET only)](#4-gather-get-only)
+- [3. Prepare, for each PR](#3-prepare-for-each-pr)
+- [4. What prepare gathered](#4-what-prepare-gathered)
 - [5. Plan](#5-plan)
 - [6. Review](#6-review)
 - [7. Suite and lint](#7-suite-and-lint)
@@ -57,24 +57,26 @@ It prints JSON:
 
 If `review` is empty, say what the scan found (waiting, comments-only, closed, locked) and run step 9's `index`; nothing else. For `select`, `locked` or `staleLocks` means the PR is busy: report that and stop.
 
-## 3. Lock and worktree, for each PR
+## 3. Prepare, for each PR
 
-1. `node <state> begin <n> <head> --repo-root '<root>'`. Exit 3 means it is locked: skip the PR. From here on, any failure for this PR ends with `node <state> fail <n> "<why>"` so the lock never sticks.
-2. `git -C '<root>' fetch origin +pull/<n>/head:refs/pr-review/<n>` (the leading `+` matters: after a force-push the ref is not a fast-forward). Then `git -C '<root>' rev-parse refs/pr-review/<n>` must equal `<head>`; if the PR moved meanwhile, `fail` it (the next tick takes the new head).
-3. If `<root>/.worktrees/<n>` does not exist: `git -C '<root>' worktree add --detach '<root>/.worktrees/<n>' refs/pr-review/<n>`.
-4. If it exists, `git -C '<root>/.worktrees/<n>' status --porcelain`: empty, then `git -C '<root>/.worktrees/<n>' checkout --detach refs/pr-review/<n>`. Not empty, then `fail <n> "worktree has local changes"`, add a manual action with the path to the report, and skip the PR.
-5. Run the PR's `runChecks` argv with `setup` appended. The script fills in `{n}` and `{worktree}`, and on a fork PR without `runChecksOnForks: true` it runs nothing and prints `setup and checks skipped: ...` with the reason; keep that line for the report.
+One command does the lock, the fetch, the worktree and the gathering, the same way every time:
 
-## 4. Gather (GET only)
+```
+node '<skill dir>/scripts/pr/prepare.mjs' <n> --repo-root '<root>' --config '<config file>'
+```
 
-`mkdir -p '<root>/tmp/<n>-review/<head8>'` and write everything there (`<head8>` is the first 8 characters of `<head>`; this directory is `<review dir>`). `tmp/` is expected to be git-ignored in the repository; if `git check-ignore tmp` says otherwise, say so in the report.
+It prints one line of JSON. Read it; do not repeat any of its steps by hand.
 
-- `gh pr view <n> --json number,title,body,url,author,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,commits > pr.json`
-- The PR's item from `select` (the object with `mode`, `kind`, `reviewBase`, `previousHead`), written with the Write tool as `select.json`. The report's `Mode` and `Base` rows read it.
-- `gh api --paginate --slurp repos/<o>/<r>/issues/<n>/comments > issue-comments.json`, and the same for `.../pulls/<n>/reviews` (`reviews.json`) and `.../pulls/<n>/comments` (`review-comments.json`). Then `node '<skill dir>/scripts/pr/comments-digest.mjs' issue-comments.json reviews.json review-comments.json > comments-digest.md` (absolute paths for all five).
-- `gh pr checks <n> > ci.txt 2>&1; echo "EXIT=$?" >> ci.txt` (exit 8 means checks are pending, not an error).
-- `git -C '<root>' fetch origin <defaultBranch>`, then `git -C '<root>' merge-tree --write-tree origin/<defaultBranch> refs/pr-review/<n> > conflicts.txt 2>&1; echo "EXIT=$?" >> conflicts.txt`. Exit 0 is a clean merge with the default branch, 1 is conflicts (the file lists them).
-- Tickets: collect every `#<digits>` from the PR title, the branch name and the commit subjects (`messageHeadline` in `pr.json`), plus a number right after a `/` in the branch name and before `_` or `-`. Drop the PR's own number and duplicates; each must match `^[1-9][0-9]{0,6}$`. For each: `gh issue view <N> --json number,title,state,body > specs/issue-<N>.md`. If one does not resolve (it may be a PR), skip it and say so.
+- `{"ok": false, "reason": "..."}`: report the reason and skip the PR. Exit 3 means the PR is locked (another review is running); exit 2 is a refusal (no config, a worktree with local changes, a PR that moved while it was fetched, a PR that is not open) or an environment problem. A failure after the lock was taken has already released it (`state.mjs fail`). `"configMissing": true` means the repository has no config file: see step 1.
+- `{"ok": true, ...}`: `n`, `head`, `base`, `headRef`, `title`, `mode` (`full`, `delta`, `rewritten`), `kind` (`new`, `updated`, `re-review`, `rewritten`), `fork`, `draft`, `reviewBase`, `mergeBase`, `previousHead`, `previousReport`, `previousVerdict`, `worktree`, `reviewDir`, `report`, `stackedOn` (the number of the open PR whose branch is this PR's base, else `null`), `runChecks` (the argv of `run-checks.sh` up to the phase, fork flag chosen), `setup` (`skipped`: the `setup and checks skipped: ...` line on a fork PR, else `null`; `lines`), `files` and `notes`.
+
+What it did, in this order: read the config and `gh pr view`; took the lock (`state.mjs begin`); fetched `+pull/<n>/head:refs/pr-review/<n>` and checked it is the head; created `<root>/.worktrees/<n>` detached at that ref, or moved an existing clean one (a worktree with local changes is refused and left alone); gathered the PR's data with GET calls only; wrote it into `reviewDir`; ran the config's `setup` through `run-checks.sh`, which refuses on a fork PR unless the config sets `runChecksOnForks: true` (keep the skipped line for the report).
+
+Where it wrote, and the rule behind the names: `reviewDir` is `<root>/tmp/<n>-review/<head8>`; when that directory already holds a file this run would lose or change (an earlier plan, different data, logs), the run takes `<head8>-2`, `-3`, and so on, and reuses the plain one only when nothing would be lost. `report` is `<root>/tmp/<n>-review/report-<YYYY-MM-DD>-<head8>.md`, or `-2`, `-3` when that file exists: a review never overwrites or moves an existing report.
+
+## 4. What prepare gathered
+
+In `reviewDir` (`tmp/` is expected to be git-ignored in the repository; if `git check-ignore tmp` says otherwise, say so in the report): `pr.json` (`gh pr view <n> --json number,title,body,url,author,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,commits`), `issue-comments.json`, `reviews.json`, `review-comments.json` and `comments-digest.md` (the digest of the three, labelled as data), `ci.txt` (`gh pr checks <n>` then `EXIT=<code>`; exit 8 means checks are pending, not an error), `conflicts.txt` (`git merge-tree --write-tree origin/<base> refs/pr-review/<n>` then `EXIT=<code>`: 0 is a clean merge, 1 is conflicts, listed in the file), `select.json` (the planning data above, for the report's rows), and `specs/issue-<N>.md` for every ticket named by the title, the branch or the commit subjects (`#N`, or a number after `/` and before `_` or `-` in the branch; the PR's own number is dropped). A ticket that does not resolve as an issue (it may be a PR) is named in `notes` and skipped. These are the paths in `files`.
 
 ## 5. Plan
 
