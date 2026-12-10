@@ -19,7 +19,7 @@ Do it inline for a small refactor. When delegating to `refactorer`, paste this p
 
 ## Code smells worth addressing
 
-Work from the smell baseline in `code-review/SMELLS.md` (sibling skill directory); pick one smell from it and address only that. Sub-agents don't inherit skills, so paste its content into any sub-agent brief.
+Work from the smell baseline in `review/SMELLS.md` (sibling skill directory); pick one smell from it and address only that. Sub-agents don't inherit skills, so paste its content into any sub-agent brief.
 
 ## Process
 

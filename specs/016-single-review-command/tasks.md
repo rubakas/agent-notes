@@ -71,16 +71,16 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase D — Removal, docs and migration (T11–T13)
 
-- [ ] **T11 Remove the old entries in the repo** (Req 9, 13d, 13e, 14)
+- [x] **T11 Remove the old entries in the repo** (Req 9, 13d, 13e, 14). Built (spec 16r): the old skill and command are deleted, `rsi`, `refactoring-protocol`, the plugin list, the plugin README, the provenance file and the eval prompts are repointed, `.claude-plugin/skills/` is regenerated, and the review skill is stable. `tests/functional/commands/test_upgrade_replaces_old_review.py` proves the upgrade leaves one `/review`.
   - Files: delete `agent_notes/data/skills/code-review/` (after T02 moved `SMELLS.md`) and `agent_notes/data/commands/review.md`. Edit `agent_notes/data/plugin/claude.yaml` (line 6), `agent_notes/data/skills/rsi/SKILL.md` (lines 32, 43), `agent_notes/data/skills/refactoring-protocol/SKILL.md` (line 22), `.claude-plugin/README.md` (line 26, by hand). Regenerate `.claude-plugin/skills/` with `scripts/build-claude-plugin.sh`.
   - Acceptance: SC-005 returns no hits outside the allowed paths. `test_every_skill_has_a_provenance_decision` passes. `.claude-plugin/skills/code-review/` does not exist. `agent-notes build` and `validate` pass.
 
-- [ ] **T12 Docs and changelog** (Req 13)
+- [x] **T12 Docs and changelog** (Req 13). Built: README section `/review`, counts from the list commands (27 skills, 22 agents including `review-step` and `review-prove`), the agent table rows, the CHANGELOG entry under Unreleased.
   - Files: `README.md` (line 3, 20 becomes 21 subagents; lines 21 and 369, skill count checked; agent table row for `review-step`, lines 236-290); `CHANGELOG.md` (new entry under `## [Unreleased]`, line 5).
   - Changes: counts come from `agent-notes list skills` and `agent-notes list agents`. The CHANGELOG entry names the removed entries and points to Req 15. Historical entries and `docs/PLAN-1.2.0.md` are not edited.
   - Acceptance: README counts match the list commands.
 
-- [ ] **T13 Owner migration and final verification** (Req 15; SC-001, SC-006, SC-010)
+- [ ] **T13 Owner migration and final verification** (Req 15; SC-001, SC-006, SC-010). Agent part built: the upgrade section in the README and the SC-010 test (a previous layout upgraded in a temporary HOME: one `/review`, no dangling link). Open: the owner part, SC-001 in a new session, and SC-006, which needs the owner's list outside the repo.
   - Files: none in the repo.
   - Agent part: prepare the SC-010 sandbox upgrade test (pre-change release into a temporary HOME, upgrade, list dangling links under `~/.claude`; harness TBD (verify) against spec 007). Run the SC-006 client-name gate against the owner's list, which stays outside the repo.
   - Owner part (Req 15, steps 2 to 10): install the release and check one `/review` entry (SC-001); remove the hand skill and agent links in the exact list; uninstall the `af` plugin; move the per-repository config files; archive `~/code/claude/` (not delete) once steps 2 and 3 pass.
@@ -107,7 +107,7 @@ Done: T01 to T09 and T14, and the follow-ups above (confinement, one verify per 
 Not done, in the order the owner works through them:
 
 - [ ] **T10 Verification before removal.** Open ticket above. The gate should show: branch, range, PR and loop modes each print their verdict line on a fixture, and the Q1 precedence result and the run cost are written in the ticket note.
-- [ ] **T11 to T13** (removal of the old entries, docs and changelog, owner migration). Open tickets above. They start after T10; the gate should show `compare` PASS on the quick set against the old engine's runs before T11.
+- [ ] **T11 to T13** (removal of the old entries, docs and changelog, owner migration). T11 and T12 are built (spec 16r), T13's agent part is built, its owner part and SC-006 are open. T10 (the live checks: precedence of `/review`, each mode on a fixture, the run cost) is not built.
 - [ ] **T15 Evidence levels and the prove step.** Built (spec 16q); round E recorded one run per case, `proved` is still 0 (the prove agent could not be launched), so the criterion stays open. The verifier sets `evidence: run` only when it executed something; no recorded run has any (`proved` is 0 in every round). The gate should show: on the cases with a reproducible defect, `proved` above 0 with the command and its result named, and the union recall not lower.
 - [ ] **T16 Adaptive security auditor** (the Cloudflare skill's approach). Built (spec 16p); round E recorded one run per case at expected severity, tokens within spread; the criterion stays open until three runs per case exist. The security step today reads one prompt for every change. The gate should show: a security-relevant case (todo-auth-bypass, todo-injection) found at expected severity at equal or lower tokens than the current step, and no decoy charged on the case with none.
 - [ ] **T17 Depth tiers and budgets.** The cost of one review ranges from about 330k tokens (one small defect) to about 1.1M (the brain change, whole). The gate should show: a small change costs less than today's median for its case, a large one does not lose a defect it finds today, and `compare --against` passes the cost rule.

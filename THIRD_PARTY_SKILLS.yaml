@@ -229,19 +229,6 @@ skills:
       - "'Decisions-so-far' respelled 'Decisions so far' throughout"
       - "SKILL.md: description rewritten; delete changed to close with a confirm (never delete); local-markdown fallback layout stated; emphatic Never/Always rules reworded; the repeated allowlist wording at the Notes-skills step shortened; final period added (spec 011 Req 7: WF-1, WF-3 to WF-7)"
 
-  - name: code-review
-    upstream_path: skills/engineering/code-review
-    upstream_applied:
-      - "3da8c01 (search for every standards file, CODING_STANDARDS.md and CONTRIBUTING.md mandatory; sub-agents in the foreground; the tracker-doc wording hunks not applied)"
-    local_modifications:
-      - "group: frontmatter field added"
-      - "argument-hint added; description rewritten (third person + Use when; points at the `reviewer` agent for a quick pass) (spec 009)"
-      - "/setup-matt-pocock-skills reference replaced by: ask the user to run /setup-agent-tracker if docs/agents/issue-tracker.md is missing"
-      - "untrusted-content clause added (spec 009)"
-      - "\"Use the general-purpose subagent for both.\" changed to \"Use the reviewer subagent for the Standards axis and the analyst subagent for the Spec axis.\""
-      - "standards-file search and foreground sub-agent wording hand-applied from upstream 3da8c01 (spec 011)"
-      - "SKILL.md: the diff is written to a mktemp -d file and its path passed to both sub-agents; the tracker doc is read only when a spec is fetched; argument-hint takes an optional spec path; tool names for both backends; smell list moved to the new SMELLS.md and pasted into the Standards brief; emphasis lowercased; committed-work-only note (spec 011 Req 7: CR-1 to CR-7)"
-
   - name: review
     upstream_path: skills/engineering/code-review
     upstream_applied:

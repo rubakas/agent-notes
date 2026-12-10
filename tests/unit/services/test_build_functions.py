@@ -74,7 +74,7 @@ def test_no_shipped_skill_is_wip_by_accident(monkeypatch):
 
     monkeypatch.delenv("AGENT_NOTES_ENABLE_WIP", raising=False)
     hidden = sorted(d.name for d in find_skill_dirs() if not _build_mod._skill_is_visible(d))
-    assert hidden == ["review"]
+    assert hidden == [], "a skill left at stability: wip is not built or installed by default"
 
 
 def test_copy_global_files_returns_list_of_paths(tmp_path):
