@@ -254,7 +254,7 @@ describe("a pull request's report", () => {
     assert.equal(row(text, "PR"), "#42 · Add search \\| to the todo list · https://example.test/o/r/pull/42");
     assert.equal(row(text, "Head"), "`a119e9f5` · feat/search");
     assert.equal(row(text, "Base"), "main · reviewed from `01234567`");
-    assert.equal(row(text, "Mode"), "full");
+    assert.equal(row(text, "Mode"), "full · first review by this tool of this head");
   });
 
   it("reads `none configured` when the repository's config names no setup, suite or lint command", () => {
@@ -272,9 +272,25 @@ describe("a pull request's report", () => {
 
   it("says incremental since the last reviewed head, rewritten, and re-review", () => {
     const previousHead = "fedcba9876543210fedcba9876543210fedcba98";
-    assert.equal(row(renderPr({ plan: { mode: "delta", kind: "updated", previousHead, reviewBase: previousHead } }), "Mode"), "incremental since `fedcba98`");
-    assert.match(row(renderPr({ plan: { mode: "rewritten", kind: "rewritten", previousHead } }), "Mode"), /^full \(the branch was rewritten; last reviewed head `fedcba98`\)$/);
-    assert.equal(row(renderPr({ plan: { kind: "re-review", previousHead: HEAD } }), "Mode"), "full (same head as the last review)");
+    assert.equal(row(renderPr({ plan: { mode: "delta", kind: "updated", previousHead, reviewBase: previousHead } }), "Mode"), "incremental · since `fedcba98`");
+    assert.equal(row(renderPr({ plan: { mode: "rewritten", kind: "rewritten", previousHead } }), "Mode"), "full · head changed since the last review (`fedcba98`), incremental not possible because the branch was rewritten");
+    assert.equal(
+      row(renderPr({ plan: { mode: "rewritten", kind: "rewritten", previousHead, note: "previous head fedcba98 is not in the repository; treated as rewritten" } }), "Mode"),
+      "full · head changed since the last review (`fedcba98`), incremental not possible because that head is no longer in the repository"
+    );
+    assert.equal(
+      row(renderPr({ plan: { kind: "re-review", previousHead: HEAD } }), "Mode"),
+      "full · head unchanged since the last review (`a119e9f5`), so there is no increment to review; reviewed again from the merge base"
+    );
+  });
+
+  it("never prints `full` without its reason, nor `same head as the last review` beside it", () => {
+    for (const plan of [{}, { kind: "re-review", previousHead: HEAD }, { mode: "rewritten", kind: "rewritten", previousHead: HEAD }, { mode: "delta", kind: "updated", previousHead: HEAD }]) {
+      const mode = row(renderPr({ plan }), "Mode");
+      assert.doesNotMatch(mode, /^full$/);
+      assert.doesNotMatch(mode, /same head as the last review/);
+      assert.match(mode, /^(full|incremental) · /);
+    }
   });
 
   it("names the PR a stacked one sits on, from where it was reviewed, and says to merge after it", () => {
@@ -285,7 +301,7 @@ describe("a pull request's report", () => {
     assert.ok(VERDICT_WORDS.some((word) => verdictRow(text).startsWith(`${word} · `)));
   });
 
-  it("lists each check with its state and the path of its log", () => {
+  it("lists each check with its state, and names a log only for a check that did not pass", () => {
     const dir = liveRun();
     writeFileSync(
       join(dir, "out", "checks.json"),
@@ -298,8 +314,56 @@ describe("a pull request's report", () => {
     const text = render(dir);
     assert.equal(
       row(text, "Checks"),
-      "✅ Suite PASS (Summary: 214 examples, 0 failures; log tmp/42-review/a119e9f5/checks/suite.log) · ❌ Lint FAIL (2 offenses; log tmp/42-review/a119e9f5/checks/lint-01.log) · ⬜ CI NOT RUN"
+      "✅ Suite PASS (Summary: 214 examples, 0 failures) · ❌ Lint FAIL (2 offenses; log tmp/42-review/a119e9f5/checks/lint-01.log) · ⬜ CI NOT RUN"
     );
+  });
+
+  it("prints a log path relative to the repository root, never the absolute one", () => {
+    const dir = liveRun();
+    const pr = prDir();
+    const root = join(pr, "..", "..", "..");
+    writeFileSync(
+      join(dir, "out", "checks.json"),
+      JSON.stringify([
+        { name: "Suite", state: "FAIL", detail: `3 failures (see ${join(pr, "checks", "suite.log")})`, log: join(pr, "checks", "suite.log") },
+        { name: "Lint", state: "PASS", detail: "clean", log: join(pr, "checks", "lint-01.log") },
+      ])
+    );
+    const checks = row(render(dir, ["--pr-dir", pr, "--date", "2026-12-10"]), "Checks");
+    assert.doesNotMatch(checks, new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(checks, /^❌ Suite FAIL \(3 failures \(see tmp\/42-review\/a119e9f5\/checks\/suite\.log\); log tmp\/42-review\/a119e9f5\/checks\/suite\.log\) · ✅ Lint PASS \(clean\)/);
+  });
+
+  describe("CI is read from ci.txt", () => {
+    const ci = (text) => {
+      const pr = prDir();
+      writeFileSync(join(pr, "ci.txt"), text);
+      const dir = liveRun();
+      writeFileSync(join(dir, "out", "checks.json"), JSON.stringify([{ name: "Suite", state: "PASS", detail: "ok" }, { name: "CI", state: "NOT RUN" }]));
+      const text2 = render(dir, ["--pr-dir", pr, "--date", "2026-12-10"]);
+      return { checks: row(text2, "Checks"), verdict: verdictRow(text2) };
+    };
+
+    it("a PR GitHub has no checks for reads `no checks configured`, which is neither a failure nor pending, and leaves the verdict alone", () => {
+      const none = ci("no checks reported on the 'feat/search' branch\nEXIT=1\n");
+      assert.match(none.checks, /➖ CI: no checks configured for this PR on GitHub$/);
+      assert.doesNotMatch(none.checks, /CI NOT RUN|CI FAIL/);
+      const empty = ci("EXIT=0\n");
+      assert.match(empty.checks, /➖ CI: no checks configured for this PR on GitHub$/);
+      assert.equal(none.verdict, ci("build\tpass\t1m\thttps://example.test/1\nEXIT=0\n").verdict, "the verdict does not depend on CI");
+    });
+
+    it("keeps pending and failed distinct: pending is NOT RUN with its count, failed is FAIL with the names", () => {
+      assert.match(ci("build\tpass\t1m\nlint\tpending\t0\nEXIT=8\n").checks, /⬜ CI NOT RUN \(1 of 2 checks still pending on GitHub\)$/);
+      assert.match(ci("build\tfail\t1m\nlint\tpass\t1m\nEXIT=1\n").checks, /❌ CI FAIL \(1 of 2 checks failed: build\)$/);
+      assert.match(ci("build\tpass\t1m\nlint\tpass\t1m\nEXIT=0\n").checks, /✅ CI PASS \(2 checks\)$/);
+    });
+  });
+
+  it("prints no `Decisions needed` section when the header says none", () => {
+    const text = render(liveRun(({ verify, merged }) => { merged.questions = []; }), []);
+    assert.equal(row(text, "Decisions"), "none");
+    assert.doesNotMatch(text, /## Decisions needed/);
   });
 
   it("the procedure says where each mode writes, passes the run's totals, and prints the path on its own line", () => {

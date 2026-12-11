@@ -61,8 +61,8 @@ export const HEADER_LABELS = ["Verdict", "Findings", "Evidence", "Decisions", "R
 export const PR_LABELS = ["PR", "Head", "Base", "Mode"];
 /** Lines of a reproduction kept in the report. */
 export const REPRO_LINES = 40;
-export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED"];
-const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭" };
+export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED", "NONE"];
+const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭", NONE: "➖" };
 const SEVERITY_DOT = { critical: "🔴", major: "🟠", minor: "🟡", nit: "⚪" };
 const VERDICT_DOT = Object.fromEntries(VERDICT_WORDS.map((word, i) => [word, ["🟢", "🟠", "🔴", "⬜"][i]]));
 const QUESTION_DOT = "🟣";
@@ -359,7 +359,10 @@ function renderNits(nits) {
 function checksCell(checks, unconfigured = false) {
   if (!checks.length) return unconfigured ? "none configured" : "none run";
   const lines = checks.map(({ name, state, detail, log }) => {
-    const notes = [oneLine(detail), oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
+    // A check that found nothing to run is not a failure and not "not run": it says so in its own words.
+    if (state === "NONE") return `${CHECK_ICON.NONE} ${name}: ${oneLine(detail) || "nothing configured"}`;
+    // A passing check shows its counts only; the log is named for a check that did not pass.
+    const notes = [oneLine(detail), state !== "PASS" && oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
     return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
   });
   return [...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines].join(" · ");
@@ -431,10 +434,7 @@ export function renderReport(data) {
     "|---|---|",
     ...rows.map(([label, value]) => `| **${label}** | ${value} |`),
     "",
-    "## Decisions needed",
-    "",
-    decisions.length > 0 ? decisions.map((question, i) => renderQuestion(question, i + 1)).join("\n\n") : "None.",
-    "",
+    ...(decisions.length > 0 ? ["## Decisions needed", "", decisions.map((question, i) => renderQuestion(question, i + 1)).join("\n\n"), ""] : []),
     "## Findings",
     "",
     ...(note ? [`**Note:** ${note}`, ""] : []),
@@ -542,6 +542,40 @@ function engineChecks(runDir, meta, ready, reportState) {
   return checks;
 }
 
+/**
+ * CI as `gh pr checks` printed it into ci.txt (the output, then EXIT=<code>). A PR that GitHub runs no checks for is
+ * NONE, which is neither a failure nor "not run" nor pending; pending checks are NOT RUN and say so; a failed one fails.
+ */
+export function ciCheck(text) {
+  const rows = text.split("\n").filter((line) => line.trim() !== "" && !/^EXIT=\d+$/.test(line));
+  const exit = Number(/^EXIT=(\d+)$/m.exec(text)?.[1] ?? NaN);
+  if (rows.length === 0 || rows.some((line) => /no checks reported/i.test(line))) {
+    return { name: "CI", state: "NONE", detail: "no checks configured for this PR on GitHub" };
+  }
+  const status = (line) => (line.split("\t")[1] ?? "").trim().toLowerCase();
+  const failed = rows.filter((line) => status(line) === "fail").map((line) => line.split("\t")[0].trim());
+  const pending = rows.filter((line) => status(line) === "pending").length;
+  const passed = rows.filter((line) => status(line) === "pass").length;
+  if (failed.length > 0) return { name: "CI", state: "FAIL", detail: `${failed.length} of ${rows.length} checks failed: ${failed.join(", ")}` };
+  if (pending > 0 || exit === 8) return { name: "CI", state: "NOT RUN", detail: `${pending || "some"} of ${rows.length} checks still pending on GitHub` };
+  if (passed > 0) return { name: "CI", state: "PASS", detail: `${passed} check${passed === 1 ? "" : "s"}` };
+  return { name: "CI", state: "NOT RUN", detail: "GitHub's checks could not be read" };
+}
+
+/** The checks as the Checks row shows them: log paths relative to the repository root, CI computed from ci.txt in PR mode. */
+function checksOf(checks, prDir) {
+  if (!prDir) return checks;
+  const dir = resolve(prDir);
+  const roots = [resolve(dir, "..", "..", "..")];
+  if (existsSync(roots[0])) roots.push(realpathSync(roots[0]));
+  const rel = (text) => roots.reduce((out, root) => String(out ?? "").split(`${root}/`).join(""), text);
+  const ci = join(dir, "ci.txt");
+  const entry = existsSync(ci) ? ciCheck(readFileSync(ci, "utf8")) : undefined;
+  // CI is computed from ci.txt, replacing the skill's own entry in its place, or added at the end when it listed none.
+  const listed = entry === undefined ? checks : checks.some((check) => check.name === "CI") ? checks.map((check) => (check.name === "CI" ? entry : check)) : [...checks, entry];
+  return listed.map((check) => ({ ...check, detail: rel(check.detail), ...(check.log === undefined ? {} : { log: rel(check.log) }) }));
+}
+
 /** The pull request's rows from its review directory: pr.json, select.json and, for the stack, the state file. */
 function prInfo(prDir, date) {
   const dir = resolve(prDir);
@@ -554,14 +588,15 @@ function prInfo(prDir, date) {
   const headRef = String(pr.headRefName ?? plan.headRef ?? "?");
   const below = Object.entries(state.prs ?? {}).find(([n, entry]) => n !== String(number) && entry?.headRef === base);
   const from = plan.reviewBase ? shown(plan.reviewBase) : "";
+  // Always the word and the reason: a full review says why it is not incremental.
   const mode =
     plan.mode === "delta"
-      ? `incremental since \`${shown(plan.previousHead ?? plan.reviewBase)}\``
+      ? `incremental · since \`${shown(plan.previousHead ?? plan.reviewBase)}\``
       : plan.mode === "rewritten"
-        ? `full (the branch was rewritten; last reviewed head \`${shown(plan.previousHead)}\`)`
+        ? `full · head changed since the last review (\`${shown(plan.previousHead)}\`), incremental not possible because ${/not in the repository/.test(String(plan.note ?? "")) ? "that head is no longer in the repository" : "the branch was rewritten"}`
         : plan.kind === "re-review"
-          ? "full (same head as the last review)"
-          : "full";
+          ? `full · head unchanged since the last review (\`${shown(plan.previousHead ?? head)}\`), so there is no increment to review; reviewed again from the merge base`
+          : "full · first review by this tool of this head";
   const stack = below
     ? `stacked on PR #${below[0]}, reviewed from \`${from || "?"}\` · merge after #${below[0]}`
     : from
@@ -700,7 +735,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
       removed: stats.removed,
       specs: specIds.length > 0 ? specIds.join(", ") : "none",
     },
-    checks: existsSync(checksFile) ? readJson(checksFile) : engineChecks(runDir, meta, ready.ok, reportState),
+    checks: checksOf(existsSync(checksFile) ? readJson(checksFile) : engineChecks(runDir, meta, ready.ok, reportState), extra.prDir),
     clean,
     followUp: readOptional(join(out, "follow-up.json"), []),
     previous: loadPrevious(previousFile),

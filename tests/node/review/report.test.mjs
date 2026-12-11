@@ -83,10 +83,12 @@ function assertLayout(text) {
   const lines = text.split("\n");
   assert.match(lines[0], /^# Review: .{1,60}$/);
   assert.doesNotMatch(lines[0], /MERGE|READINESS/);
-  const rows = lines.slice(1, lines.indexOf("## Decisions needed")).filter((line) => /^\| \*\*/.test(line));
+  const rows = lines.slice(1, lines.findIndex((line) => line.startsWith("## "))).filter((line) => /^\| \*\*/.test(line));
   assert.equal(rows.length, LABELS.length);
   LABELS.forEach((label, i) => assert.ok(rows[i].startsWith(`| **${label}** |`), `${label} row out of order`));
-  assert.deepEqual(lines.filter((line) => line.startsWith("## ")), HEADINGS);
+  // The Decisions section exists only when there is a decision: the header says `none` and nothing follows.
+  const noDecisions = /\| \*\*Decisions\*\* \| none \|/.test(text);
+  assert.deepEqual(lines.filter((line) => line.startsWith("## ")), HEADINGS.filter((heading) => !(noDecisions && heading === "## Decisions needed")));
   assert.ok(!lines.some((line) => line.startsWith(">") || line.startsWith("- ")), "a quote or bullet line");
   assert.ok(!text.includes("[!"), "an alert marker");
   for (const line of lines.filter((l) => l.startsWith("**"))) assert.match(line, /^\*\*[A-Z][a-z]+:\*\*/);
@@ -117,9 +119,10 @@ describe("the report layout", () => {
 
   it("reads None. for an empty section and lists every check with its state", () => {
     const text = render(runDir([], { checks: [{ name: "lint", state: "SKIPPED", detail: "fork PR" }, { name: "tests", state: "NOT RUN" }] }));
-    for (const section of ["Decisions needed", "Findings", "Follow-up"]) {
+    for (const section of ["Findings", "Follow-up"]) {
       assert.match(text, new RegExp(`## ${section}\\n\\nNone\\.`));
     }
+    assert.doesNotMatch(text, /## Decisions needed/, "no empty section when there is no decision");
     const nothingRan = render(runDir([], { coverage: { ran: [], failed: [], skipped: [] } }));
     assert.match(nothingRan, /## Checked and clean\n\nNone\./);
     assert.match(text, /\| \*\*Checks\*\* \| ⏭ lint SKIPPED \(fork PR\) · ⬜ tests NOT RUN \|/u);

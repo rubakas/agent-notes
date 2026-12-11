@@ -110,7 +110,7 @@ Only after every review has finished (a suite run writes files that would bury t
 
 The PR report has the same fixed format as every other review (`references/output.md`). Write the two inputs into the review dir (never under `.claude/`):
 
-- `<review dir>/checks.json`: the suite, each lint command, CI (`ci.txt`) and the merge-conflict check (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean. Give every suite and lint entry a `log`: the path of its log under `<review dir>/checks/` (CI and the conflict check carry none).
+- `<review dir>/checks.json`: the suite, each lint command, the merge-conflict check (CI is added by the report from `ci.txt`) (`conflicts.txt`), each with its state and real detail. A fork skip from step 7 is `SKIPPED` with its reason. An unrun check is `NOT RUN`, never clean. Give every suite and lint entry a `log`: the path of its log under `<review dir>/checks/` (CI and the conflict check carry none).
 - `<review dir>/follow-up.json`: the manual actions, each with its full copy-paste command: browser checks; read-only production checks as snippets for the user to run; the schema commands when step 7 asks for them; `gh pr review <n> --comment --body-file '<file>'` for the user if they want to post (you do not run it, and you write the body file); merge order; `git -C '<root>' worktree remove '<root>/.worktrees/<n>'` once the PR has merged; the `closed` cleanup commands from the scan; a worktree with local changes, by path.
 
 Then `finish.mjs` renders it (`references/engine.md`, Finish; it also writes the run's output files and runs the checks, so run it once, here, after the suite and lint):

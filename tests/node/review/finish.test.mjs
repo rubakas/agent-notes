@@ -187,7 +187,7 @@ describe("finish.mjs on the live-run fixture", () => {
     const r = runFinish(run, engineOutput(), ["--checks", checks, "--follow-up", followUp]);
     assert.equal(r.status, 0, r.stdout);
     const text = readFileSync(r.json.reportPath, "utf8");
-    assert.match(text, /Findings schema PASS .*Suite PASS \(12 passed; log tmp\/suite\.log\)/);
+    assert.match(text, /Findings schema PASS .*Suite PASS \(12 passed\)/);
     assert.match(text, /Working tree PASS/);
     assert.match(text, /run `make smoke`/);
     const bare = runFinish(capturedRun(), engineOutput(), ["--no-render"]);
