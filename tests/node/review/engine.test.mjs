@@ -193,7 +193,7 @@ describe("progress: agent labels", () => {
     // planned 8 (one verify call) until the chunks were counted: the two verify calls and the writeup say 9
     assert.deepEqual(ordinals(labels.slice(0, 6)).map(([, n]) => n), [8, 8, 8, 8, 8, 8]);
     assert.deepEqual(ordinals(labels.slice(6)).map(([, n]) => n), [9, 9, 9]);
-    assert.ok(logs.some((line) => /^#12: 30 findings merged into \d+, verifying in 2 calls$/.test(line)), logs.join("\n"));
+    assert.ok(logs.some((line) => /^#12: 30 findings grouped into \d+ places?, verifying in 2 calls$/.test(line)), logs.join("\n"));
   });
 
   it("counts the proofs once they are chosen", async () => {
@@ -246,7 +246,7 @@ describe("progress: log lines", () => {
         ? index(["FINDING 1 | a.py:10-14 | code | major | The handler drops the guard", "FINDING 2 | a.py:11-13 | code | major | The handler drops the guard again"])
         : ["security", "falsifiability", "standards"].includes(step) ? index([]) : good;
     const { logs } = await run({ ...ARGS_NO_SPECS, target: "feat/x" }, answer);
-    assert.ok(logs.some((line) => /^feat\/x: 2 findings merged into \d+, verifying in 1 call$/.test(line)), logs.join("\n"));
+    assert.ok(logs.some((line) => /^feat\/x: 2 findings grouped into \d+ places?, verifying in 1 call$/.test(line)), logs.join("\n"));
   });
 
   it("counts the verified defects in the user's words when there is no writeup", async () => {

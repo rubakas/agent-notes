@@ -16,7 +16,7 @@ Return one JSON object with `findings`, `questions` and `nits`.
 
 **Where each real entry goes.** An entry whose `kind` is `defect` goes to `findings`, unless its `severity` is `nit`, which goes to `nits`. An entry whose `kind` is `business-decision` or `external-confirmation` goes to `questions`. Never put an entry of severity `blocking` or `major` in `nits`, and never put a question's entry in a finding.
 
-**One concern per finding.** Entries that name the same defect in the same place are one finding, whichever dimension raised them: list all their indexes in `sources`. A defect and the missing test for it are two findings. Do not merge entries that merely share a file.
+**One concern per finding.** Entries that name the same defect in the same place are one finding, whichever dimension raised them: list all their indexes in `sources`. A defect and the missing test for it are two findings. Do not merge entries that merely share a file or a function. Two entries with the same `group` were judged two different defects by the verifier (different cause, failure scenario or fix): never put them in one finding, even when they sit on the same lines. Write one finding per entry there, each with its own title, `what`, `why` and `fix`, and keep its severity: a neighbouring defect's severity is not yours to copy.
 
 **Findings** have these fields, written for a reader who has not seen the review:
 - `title`: at most eight words, counted by spaces, naming the problem. Count them before you answer: nine is a failure. Not a sentence from the claim.

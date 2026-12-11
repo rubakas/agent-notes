@@ -71,6 +71,15 @@ export function reportRuleErrors(entries, report) {
       errors.push(`${label}: scope pre-existing, but a source is ${sources.find((s) => s.scope !== "pre-existing").scope}`);
     }
     if (sources.some((s) => s.kind !== "defect")) errors.push(`${label}: holds a business-decision or external-confirmation entry; that is a question`);
+    // Two entries of one place are two defects by the verifier's own judgement (one entry per distinct defect); a finding
+    // absorbs true duplicates only, and the places are a batching device, not a defect.
+    const byPlace = new Map();
+    for (const index of ruleList(finding.sources)) {
+      const place = entries[index]?.group;
+      if (!Number.isInteger(place)) continue;
+      if (byPlace.has(place)) errors.push(`${label}: entries ${String(byPlace.get(place))} and ${String(index)} are different defects in the same place (group ${String(place)}); write one finding per entry`);
+      else byPlace.set(place, index);
+    }
     const words = titleWordCount(finding.title);
     if (words > TITLE_MAX_WORDS) errors.push(`${label}: title is longer than eight words (${String(words)}: ${ruleLine(finding.title)})`);
     for (const field of ["title", "what", "why", "fix", "trace"]) {

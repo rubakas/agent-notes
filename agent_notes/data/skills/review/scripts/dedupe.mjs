@@ -63,13 +63,16 @@ export function parseIndex(text, root) {
 }
 
 const normal = (claim) => claim.toLowerCase().replace(/\s+/g, " ").trim();
+const CLAIM_CLIP = 240;
 const clip = (claim, length) => (claim.length > length ? `${claim.slice(0, length - 1)}…` : claim);
 
 /**
- * Groups entries that report the same defect: same file, same kind (a finding about a test is never merged
+ * Groups entries that are about the same place: same file, same kind (a finding about a test is never grouped
  * with a finding about code), line ranges overlapping or within `gap` lines. An entry with no line number is
- * a group of its own. A group carries the longest claim as `claim`, the others as short `alsoReported` lines,
- * the highest proposed severity, and `sources`: the `id` of every entry it holds.
+ * a group of its own. A group is a batching device for verification, never one defect: one function can hold
+ * several defects with different causes and fixes, so the verifier is shown every claim (`claimLines`, each with
+ * its ids and its own proposed severity) and settles each one. A group carries the longest claim as `claim`, the
+ * other wordings as `alsoReported`, the highest proposed severity, and `sources`: the `id` of every entry it holds.
  * @param {{id: number, origin?: string, file: string, start?: number, end?: number, kind: string, severity?: string, claim: string}[]} entries
  * @returns {{id: number, file: string, start?: number, end?: number, kind: string, severity: string, claim: string, origin?: string, alsoReported: string[], sources: number[]}[]}
  */
@@ -98,13 +101,21 @@ export function dedupeEntries(entries, gap = DEDUPE_LINE_GAP) {
   const groups = clusters.map((cluster) => {
     const members = [...cluster.members].sort((a, b) => b.claim.length - a.claim.length || a.id - b.id);
     const [primary] = members;
-    const seen = new Set([normal(primary.claim)]);
-    const alsoReported = [];
+    // The same words from two steps are one claim with two ids; any other wording stays its own line.
+    const claimLines = [{ ids: [primary.id], severity: primary.severity ?? "minor", text: primary.claim }];
+    const lineOf = new Map([[normal(primary.claim), claimLines[0]]]);
     for (const member of members.slice(1)) {
-      if (seen.has(normal(member.claim))) continue;
-      seen.add(normal(member.claim));
-      alsoReported.push(clip(member.claim, 160));
+      const known = lineOf.get(normal(member.claim));
+      if (known) {
+        known.ids.push(member.id);
+        continue;
+      }
+      const line = { ids: [member.id], severity: member.severity ?? "minor", text: clip(member.claim, CLAIM_CLIP) };
+      lineOf.set(normal(member.claim), line);
+      claimLines.push(line);
     }
+    for (const line of claimLines) line.ids.sort((a, b) => a - b);
+    const alsoReported = claimLines.slice(1).map((line) => line.text);
     return {
       file: primary.file,
       start: cluster.start,
@@ -115,6 +126,7 @@ export function dedupeEntries(entries, gap = DEDUPE_LINE_GAP) {
       origin: primary.origin,
       dim: primary.dim,
       alsoReported,
+      claimLines,
       sources: members.map((m) => m.id).sort((a, b) => a - b),
     };
   });
@@ -151,13 +163,18 @@ export function chunkGroups(groups, size = VERIFY_CHUNK_ENTRIES) {
   return chunks.length > 0 ? chunks : [[]];
 }
 
-/** The groups as the verifier reads them: one numbered entry each, the duplicates as short lines under it. */
+/**
+ * The groups as the verifier reads them: one numbered place each, with every claim raised about it tagged `[c<k> <severity>]`
+ * (k is the claim's id; a second step's identical words share the tag), so the verifier can account for each one.
+ */
 export function renderGroups(groups) {
+  const tag = ({ ids, severity }) => `[${ids.map((id) => `c${String(id)}`).join(",")} ${severity}]`;
   return groups
     .map((group) => {
       const where = group.start === undefined ? group.file : `${group.file}:${group.start}${group.end !== group.start ? `-${group.end}` : ""}`;
-      const head = `[g${group.id}] ${where} | ${group.kind === "test" ? "about a test" : "about code"} | proposed ${group.severity} | ${group.claim}`;
-      return [head, ...group.alsoReported.map((line) => `    also reported: ${line}`)].join("\n");
+      const [first, ...others] = group.claimLines;
+      const head = `[g${group.id}] ${where} | ${group.kind === "test" ? "about a test" : "about code"} | highest proposed ${group.severity} | ${tag(first)} ${first.text}`;
+      return [head, ...others.map((line) => `    other claim: ${tag(line)} ${line.text}`)].join("\n");
     })
     .join("\n");
 }

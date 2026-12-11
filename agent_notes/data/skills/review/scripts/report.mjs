@@ -425,6 +425,7 @@ export function findingsRow(counts) {
 function droppedLine(counts) {
   const parts = [`${plural(counts.raised, "claim")} raised by the steps`, `${counts.merged} merged as duplicates`, `${counts.declined} declined by verification`];
   if (counts.unverifiable > 0) parts.push(`${counts.unverifiable} could not be verified`);
+  if (counts.unaccounted > 0) parts.push(`${counts.unaccounted} not accounted for by the verifier`);
   return parts.join(" · ");
 }
 
@@ -663,16 +664,44 @@ function prInfo(prDir, date) {
   };
 }
 
-/** The claims the steps raised and where each went, from the dedupe note in coverage and the verified entries. */
-function claimCounts(coverage, entries, itemCount) {
-  const found = (coverage.notes ?? []).map(String).map((line) => line.match(/^(\d+) reported finding\(s\) merged into (\d+) entr/)).find(Boolean);
+/**
+ * The claims the steps raised and where each went, from the dedupe note in coverage and the verified entries. When the
+ * verifier named the claims each entry settles (`claimIds`, against the places in out/dedupe.json), every claim is counted
+ * under the entry that lists it: raised = merged + declined + unverifiable + findings + unaccounted. Without them (an
+ * older run, a parts run) an entry stands for one claim and the places' duplicates are the difference.
+ */
+function claimCounts(coverage, entries, itemCount, groups = new Map()) {
+  const found = (coverage.notes ?? [])
+    .map(String)
+    .map((line) => line.match(/^(\d+) reported finding\(s\) (?:merged into (\d+) entr|grouped into (\d+) place)/))
+    .find(Boolean);
   const raised = found ? Number(found[1]) : entries.length;
-  const deduped = found ? Number(found[2]) : entries.length;
+  const places = found ? Number(found[2] ?? found[3]) : entries.length;
+  if (groups.size === 0 || !entries.some((entry) => Array.isArray(entry.claimIds))) {
+    return {
+      raised,
+      merged: raised - places + (entries.filter(real).length - itemCount),
+      declined: entries.filter((entry) => entry.verdict === "DECLINED").length,
+      unverifiable: entries.filter((entry) => entry.verdict === "UNVERIFIABLE").length,
+      unaccounted: 0,
+    };
+  }
+  const taken = new Set();
+  const claimsOf = (entry) => {
+    const place = groups.get(entry.group);
+    if (!place || !Array.isArray(entry.claimIds)) return 1;
+    const own = [...new Set(entry.claimIds)].filter((id) => place.sources?.includes(id) && !taken.has(id));
+    for (const id of own) taken.add(id);
+    return Math.max(own.length, 1);
+  };
+  const per = entries.map((entry) => ({ entry, n: claimsOf(entry) }));
+  const sum = (test) => per.filter(({ entry }) => test(entry)).reduce((total, { n }) => total + n, 0);
   return {
     raised,
-    merged: raised - deduped + (entries.filter(real).length - itemCount),
-    declined: entries.filter((entry) => entry.verdict === "DECLINED").length,
-    unverifiable: entries.filter((entry) => entry.verdict === "UNVERIFIABLE").length,
+    merged: sum(real) - itemCount,
+    declined: sum((entry) => entry.verdict === "DECLINED"),
+    unverifiable: sum((entry) => entry.verdict === "UNVERIFIABLE"),
+    unaccounted: Math.max(0, raised - per.reduce((total, { n }) => total + n, 0)),
   };
 }
 
@@ -767,8 +796,14 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   const dedupe = readOptional(join(out, "dedupe.json"), undefined);
   const groups = new Map((Array.isArray(dedupe?.groups) ? dedupe.groups : []).map((group) => [group.id, group]));
   const fromAdded = (finding) => prefixed("standards", finding) || prefixed("spec", finding);
+  const dimsOf = (finding) => {
+    const place = groups.get(finding.group);
+    if (place === undefined) return undefined;
+    const own = Array.isArray(finding.claimIds) && place.claimDims ? finding.claimIds.map((id) => place.claimDims[String(id)]).filter(Boolean) : [];
+    return own.length > 0 ? own : place.dims;
+  };
   const contributes = (axis, finding) => {
-    const dims = groups.get(finding.group)?.dims;
+    const dims = dimsOf(finding);
     if (Array.isArray(dims)) return dims.includes(axis);
     if (fromAdded(finding)) return prefixed(axis, finding);
     return dedupe !== undefined || (axis !== "standards" && axis !== "spec");
@@ -789,7 +824,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
     nits,
     decisions,
     note,
-    counts: claimCounts(coverage, entries, defects.length + unproven.length + nits.lines.length + decisions.length),
+    counts: claimCounts(coverage, entries, defects.length + unproven.length + nits.lines.length + decisions.length, groups),
     usage: extra.usage,
     pr: extra.prDir ? prInfo(extra.prDir, extra.date) : undefined,
     reviewed: {
