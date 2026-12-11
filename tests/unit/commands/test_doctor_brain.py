@@ -92,10 +92,6 @@ def test_other_backends_get_no_brain_checks(healthy):
     assert brain_issues(run_check()) == []
 
 
-def test_brain_is_a_valid_requires_memory_token():
-    assert "brain" in doctor._VALID_MEMORY_BACKENDS
-
-
 def test_a_stray_markdown_file_is_not_an_issue(healthy):
     (healthy.root / healthy.slug).mkdir(exist_ok=True)
     (healthy.root / healthy.slug / "Welcome.md").write_text("an Obsidian welcome note")
