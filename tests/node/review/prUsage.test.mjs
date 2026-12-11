@@ -18,7 +18,7 @@ describe("state.mjs usage", () => {
     assert.equal(result.status, 0);
     for (const name of SUBCOMMANDS) assert.match(result.stdout, new RegExp(`^  ${name}\\b`, "m"), name);
     assert.match(result.stdout, /^  begin <n> <head>\s/m);
-    assert.match(result.stdout, /^  done <n> <head> <report> <verdict>\s/m);
+    assert.match(result.stdout, /^  done <n> <head>\s/m);
     assert.match(result.stdout, /--repo-root <dir>/);
     assert.match(result.stdout, /exit codes: 0 ok, 1 bad input, 2 environment/);
   });

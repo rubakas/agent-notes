@@ -49,11 +49,11 @@ It prints JSON:
 
 - `review`: PRs to review, each `{number, head, base, headRef, title, fork, mode, kind, reviewBase, mergeBase, previousHead, previousReport, previousVerdict, note?}`. `mode` is `full`, `delta` or `rewritten`. `delta` starts at the previously reviewed head (`reviewBase`); `full` and `rewritten` start at the merge-base with `origin/<base>`. `reviewBase` is the base for the review. `fork` is true unless GitHub says the head repository is the base repository; an unknown origin counts as a fork. `runChecks` is the argv of `run-checks.sh` up to the phase, with the origin flag (`--fork` or `--same-repo`) already chosen: append the phase and run it as is. Never choose the flag yourself. The config is validated by the script: a key of the wrong type stops the run and names the key.
 - `waiting`: PRs over `maxPerTick`. Say which ones waited; the next tick takes them.
-- `suitePending`: reviewed PRs whose suite could not run, each with its own `fork` and `runChecks`. For each, run only step 7 (begin, guard, `run-checks.sh`, update the existing report's suite row and table, `done` with the same report path).
+- `suitePending`: reviewed PRs whose suite could not run, each with its own `fork`, `runChecks` and `runDir` (the run directory of the review). For each, run only step 7 (begin, guard, `run-checks.sh`), rewrite `<review dir>/checks.json`, run `finish.mjs` again on that `runDir` with the same result file (it rewrites the same report, never a `-2`), then `done` with `--run-dir` as in step 9.
 - `commentsOnly`: new comments, same head. Recorded, not reviewed; mention them.
 - `closed`: closed or merged PRs that still have a worktree, each with a `cleanup` command. List them under manual actions; never remove a worktree yourself.
 - `locked`: PRs locked in progress, skipped.
-- `staleLocks`: a lock older than 3 hours. Not taken over. Tell the user, who decides: if nothing is running, `node <state> fail <n> "stale lock" --repo-root '<root>'` releases it.
+- `staleLocks`: a lock older than 3 hours. Not taken over. Tell the user, who decides: if nothing is running, `node <state> fail <n> stale-lock --repo-root '<root>'` releases it.
 - `skipped`: drafts (unless `includeDrafts`), bad data, fetch failures, each with a reason.
 
 If `review` is empty, say what the scan found (waiting, comments-only, closed, locked) and run step 9's `index`; nothing else. For `select`, `locked` or `staleLocks` means the PR is busy: report that and stop.
@@ -117,7 +117,7 @@ The PR report has the same fixed format as every other review (`references/outpu
 Then `finish.mjs` renders it (`references/engine.md`, Finish; it also writes the run's output files and runs the checks, so run it once, here, after the suite and lint):
 
 ```
-node '<skill dir>/scripts/finish.mjs' '<runDir>' --result '<result file>' --subject 'PR #<n> <title>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<report from prepare>' --checks '<review dir>/checks.json' --follow-up '<review dir>/follow-up.json' [--usage '<agents>,<tokens>,<seconds>'] [--previous '<previousReport>']
+node '<skill dir>/scripts/finish.mjs' '<runDir>' --result '<result file>' --pr-dir '<review dir>' --date <YYYY-MM-DD> --out '<report from prepare>' --checks '<review dir>/checks.json' --follow-up '<review dir>/follow-up.json' [--usage '<agents>,<tokens>,<seconds>'] [--previous '<previousReport>']
 ```
 
 with the date from `date +%F`. `--out` is the `report` path prepare returned: `report.mjs` never overwrites or moves a report that exists. When the name is taken it writes `-2`, `-3`, ... (with its `.ids.json`), and `reportPath` in the JSON is the path it actually wrote: use that path in the next step and in the answer. `--pr-dir` gives the report its PR title and the `PR`, `Head`, `Base` and `Mode` rows from `pr.json`, `select.json` and `<root>/tmp/pr-review/state.json`: a PR whose base branch is another open PR's head branch reads `stacked on PR #<x>, reviewed from <sha8> · merge after #<x>`. The verdict stays one of the four words; "ready after #<x>" is the `Base` row, and the answer says so. For a `delta` review add `--previous '<previousReport>'`: the report then marks each finding `open`, `fixed` or `new` by its id.
@@ -126,7 +126,7 @@ Mention `withheld` and `truncated` from capture in the answer.
 
 ## 9. Finish
 
-1. `node <state> done <n> <head> '<report path report.mjs printed>' '<verdict line>' --repo-root '<root>'`. The verdict line is the line `check.mjs verdict` printed (`<WORD> · <reason>`, `READINESS NOT ESTABLISHED · <why>` when it refused).
+1. `node <state> done <n> <head> --run-dir '<runDir>' --repo-root '<root>'`. It reads the report path from `<runDir>/out/report-path.txt` and the verdict line from `<runDir>/out/verdict.txt`, both written by `finish.mjs`; you type neither.
 2. `node <state> index --repo-root '<root>'` rewrites `<root>/tmp/pr-review/INDEX.md`: one row per PR with the last reviewed head, verdict, report, pending items and the cleanup command for closed PRs.
 3. Send a PushNotification of at most 200 characters: `PR #<n> reviewed: <verdict short>; report tmp/<n>-review/<file>`. For a tick over several PRs, one notification that lists the numbers.
 4. Answer with the computed verdict, the absolute report path on a line of its own, and the manual actions. For a stacked PR add `merge after #<x>`.
@@ -139,7 +139,7 @@ Mention `withheld` and `truncated` from capture in the answer.
 - The engine's run directory (`out/`, `material.md`, ...): `<root>/.worktrees/<n>/.claude/tmp/review/<run-id>/`.
 - Branch and range mode do not use `<root>/tmp/`: their report is `<root>/.claude/tmp/review/<run-id>/report.md`.
 
-On any failure: `node <state> fail <n> "<why>" --repo-root '<root>'`, then `index`, so the lock never sticks and the problem shows in INDEX.md.
+On any failure: `node <state> fail <n> <code> --repo-root '<root>'`, where `<code>` is one short word-with-dashes (`prepare-failed`, `engine-failed`, `checks-failed`, `finish-failed`; never free text), then `index`, so the lock never sticks and the problem shows in INDEX.md.
 
 ## Several PRs
 

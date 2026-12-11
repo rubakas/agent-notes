@@ -64,7 +64,7 @@ function runFinish(run, value, args = [], shape = (v) => v) {
   const file = join(scratch, `result-${Math.random().toString(36).slice(2)}.json`);
   const body = typeof shape === "function" ? shape(value) : value;
   writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body));
-  const r = spawnSync(process.execPath, [FINISH, run.runDir, "--result", file, "--subject", "add search", ...args], { cwd: run.root, encoding: "utf8", env: ENV });
+  const r = spawnSync(process.execPath, [FINISH, run.runDir, "--result", file, ...args], { cwd: run.root, encoding: "utf8", env: ENV });
   const lines = r.stdout.split("\n").filter(Boolean);
   assert.equal(lines.length, 1, `one line of JSON: ${r.stdout}${r.stderr}`);
   return { ...r, json: JSON.parse(lines[0]) };
@@ -108,7 +108,7 @@ describe("finish.mjs on the live-run fixture", () => {
     assert.equal(j.reportPath, join(run.runDir, "report.md"));
     assert.equal(j.reportSource, "report.json");
     assert.deepEqual(j.errors, []);
-    assert.match(readFileSync(j.reportPath, "utf8"), /^# Review: add search/);
+    assert.match(readFileSync(j.reportPath, "utf8"), /^# Review: feature/);
   });
 
   it("takes the task-output wrapper and a result given as a JSON string", () => {
@@ -195,13 +195,35 @@ describe("finish.mjs on the live-run fixture", () => {
     assert.equal(bare.json.reportPath, null);
   });
 
-  it("is rerunnable: nothing of an earlier attempt survives, and --out never overwrites a report", () => {
+  it("is idempotent per run directory: a re-run rewrites the report it wrote, and records its path", () => {
     const run = capturedRun();
     const target = join(scratch, "reports", "r.md");
     const first = runFinish(run, engineOutput(), ["--out", target]);
-    const second = runFinish(run, engineOutput(), ["--out", target]);
     assert.equal(first.json.reportPath, target);
-    assert.equal(second.json.reportPath, join(scratch, "reports", "r-2.md"));
+    assert.equal(readFileSync(out(run, "report-path.txt"), "utf8"), `${target}\n`);
+    const second = runFinish(run, engineOutput(), ["--out", target]);
+    assert.equal(second.json.reportPath, target, "the same file, not r-2.md");
+    assert.equal(existsSync(join(scratch, "reports", "r-2.md")), false);
+    // Even when the second run names a different --out: the run's own report is the one rewritten.
+    const third = runFinish(run, engineOutput(), ["--out", join(scratch, "reports", "other.md")]);
+    assert.equal(third.json.reportPath, target);
+  });
+
+  it("a report that exists is never overwritten by a different run: the next one is -2", () => {
+    const target = join(scratch, "reports", "shared.md");
+    const one = runFinish(capturedRun(), engineOutput(), ["--out", target]);
+    const two = runFinish(capturedRun(), engineOutput(), ["--out", target]);
+    assert.equal(one.json.reportPath, target);
+    assert.equal(two.json.reportPath, join(scratch, "reports", "shared-2.md"));
+  });
+
+  it("takes no free text: the branch run's title comes from the run's own data", () => {
+    const run = capturedRun();
+    const r = runFinish(run, engineOutput());
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(readFileSync(r.json.reportPath, "utf8"), /^# Review: feature\n/);
+    const bad = spawnSync(process.execPath, [FINISH, run.runDir, "--result", "x", "--subject", "it's"], { encoding: "utf8" });
+    assert.equal(bad.status, 2, "--subject is not an option of finish.mjs");
   });
 
   it("one count everywhere: 2 pre-existing majors and 0 new read the same in the verdict sentence, the report row, the JSON and the table", async () => {

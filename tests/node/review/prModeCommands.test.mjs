@@ -65,7 +65,7 @@ for (const line of found) {
       const [sub, ...args] = positional;
       assert.ok(sub in STATE_ARITY, `${sub} is not a state.mjs subcommand`);
       assert.equal(args.length, STATE_ARITY[sub], `${sub} takes ${STATE_ARITY[sub]} arguments, the document gives ${args.length}: ${line}`);
-      for (const flag of flags) assert.ok(["--repo-root", "--config"].includes(flag), `${flag} is not a state.mjs option`);
+      for (const flag of flags) assert.ok(["--repo-root", "--config", "--run-dir"].includes(flag), `${flag} is not a state.mjs option`);
       assert.ok(flags.includes("--repo-root"), `names no --repo-root: ${line}`);
       return;
     }
@@ -93,6 +93,29 @@ for (const line of found) {
     }
   });
 }
+
+// Text from a PR or from the user (a title, a verdict, a reason, a description) never goes on a command line: a quote in
+// it would end the argument. Every such input is a file the lead writes, or something a script wrote.
+test("no documented command takes free text in quotes: every free-text input is a file", () => {
+  const FREE = /<[^>]*\b(title|verdict|reason|why|description|body|text|subject|comment|message)\b[^>]*>/i;
+  const docs = ["SKILL.md", "references/pr-mode.md", "references/engine.md", "references/capture.md", "references/output.md", "references/loop-mode.md"];
+  const offenders = [];
+  for (const name of docs) {
+    for (const line of commands(read(name))) {
+      for (const m of line.matchAll(/'([^']*)'|"([^"]*)"/g)) {
+        if (FREE.test(m[1] ?? m[2])) offenders.push(`${name}: ${line.slice(0, 120)}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("the commands that took a title or a verdict now take a run directory or a code", () => {
+  assert.doesNotMatch(read("references/pr-mode.md"), /--subject/);
+  assert.doesNotMatch(read("references/engine.md"), /--subject/);
+  assert.match(read("references/pr-mode.md"), /done <n> <head> --run-dir '<runDir>' --repo-root '<root>'/);
+  assert.match(read("references/pr-mode.md"), /fail <n> <code> --repo-root/);
+});
 
 test("the PR-mode steps name the script each one runs, so no step is left to prose", () => {
   for (const script of ["prepare.mjs", "finish.mjs", "batch.mjs", "run-checks.sh"]) {

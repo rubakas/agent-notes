@@ -6,8 +6,8 @@
 //   node state.mjs scan --config <file> [--repo-root <dir>]
 //   node state.mjs select <n> --config <file> [--repo-root <dir>]
 //   node state.mjs begin <n> <head>
-//   node state.mjs done <n> <head> <report> <verdict>
-//   node state.mjs fail <n> <why>
+//   node state.mjs done <n> <head> --run-dir <dir>
+//   node state.mjs fail <n> <code>
 //   node state.mjs suite-pending <n>
 //   node state.mjs index
 //
@@ -394,6 +394,7 @@ function cmdScan(root, opts) {
         number: pr.number,
         head: pr.head,
         report: entry.report ?? null,
+        runDir: entry.runDir ?? null,
         fork: pr.fork,
         runChecks: runChecksArgv(root, pr, cfg),
       });
@@ -495,11 +496,22 @@ export function cmdBegin(root, number, head) {
   });
 }
 
-function cmdDone(root, number, head, report, verdict) {
+/** One line of a file the review's own scripts wrote into the run directory; nothing from a command line. */
+function runDirLine(runDir, name) {
+  const file = path.join(runDir, "out", name);
+  if (!existsSync(file)) die(1, `${file} does not exist: run finish.mjs on that run directory first`);
+  return checkText(readFileSync(file, "utf8").split("\n")[0] ?? "", name);
+}
+
+function cmdDone(root, number, head, runDirArg) {
   const n = checkNumber(number);
   const sha = checkSha(head);
-  const reportPath = checkText(report, "report");
-  const line = checkText(verdict, "verdict");
+  if (runDirArg === undefined) die(1, "done needs --run-dir <the run directory finish.mjs wrote the report for>");
+  const runDir = path.resolve(runDirArg);
+  if (!existsSync(runDir) || !statSync(runDir).isDirectory()) die(1, `--run-dir is not a directory: ${runDirArg}`);
+  // The verdict line and the report path are what finish.mjs and check.mjs wrote; the lead types neither.
+  const reportPath = runDirLine(runDir, "report-path.txt");
+  const line = runDirLine(runDir, "verdict.txt");
   return mutate(root, (state) => {
     const entry = state.prs[n];
     if (!entry?.lock) die(3, `PR ${n} has no lock; call begin first`);
@@ -507,6 +519,7 @@ function cmdDone(root, number, head, report, verdict) {
     entry.lastReviewedHead = sha;
     entry.reviewedAt = now();
     entry.report = reportPath;
+    entry.runDir = runDir;
     entry.verdict = line;
     entry.seenUpdatedAt = entry.observed?.updatedAt ?? entry.seenUpdatedAt ?? null;
     delete entry.commentsOnlyAt;
@@ -588,9 +601,9 @@ function parseArgs(argv) {
   const positional = [];
   const opts = {};
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--repo-root" || argv[i] === "--config") {
+    if (argv[i] === "--repo-root" || argv[i] === "--config" || argv[i] === "--run-dir") {
       if (i + 1 >= argv.length) die(1, `${argv[i]} needs a value`);
-      opts[argv[i] === "--config" ? "config" : "repoRoot"] = argv[i + 1];
+      opts[argv[i] === "--config" ? "config" : argv[i] === "--run-dir" ? "runDir" : "repoRoot"] = argv[i + 1];
       i += 1;
     } else {
       positional.push(argv[i]);
@@ -605,8 +618,8 @@ const SUBCOMMANDS = [
   ["scan", [], "list the open PRs to review this tick (needs --config)"],
   ["select", ["<n>"], "plan the review of PR <n> now: mode, range, runChecks argv (needs --config)"],
   ["begin", ["<n>", "<head>"], "take the lock for PR <n> at the 40-hex head; exit 3 when it is locked"],
-  ["done", ["<n>", "<head>", "<report>", "<verdict>"], "record the finished review: report path and the one-line verdict; releases the lock"],
-  ["fail", ["<n>", "<why>"], "record a failure and release the lock"],
+  ["done", ["<n>", "<head>"], "record the finished review from --run-dir (its out/report-path.txt and out/verdict.txt); releases the lock"],
+  ["fail", ["<n>", "<code>"], "record a failure and release the lock; <code> is one short word-with-dashes such as prepare-failed, never free text"],
   ["suite-pending", ["<n>"], "mark that the suite could not run yet"],
   ["index", [], "rewrite <repo-root>/tmp/pr-review/INDEX.md"],
   ["init-config", [], "write the repository's config template (suite, lint, setup empty) and print its path and the fields to fill"],
@@ -621,6 +634,7 @@ const USAGE = [
   "",
   "options:",
   "  --repo-root <dir>   the session's repository root (default: the current directory)",
+  "  --run-dir <dir>     (done) the review's run directory, where finish.mjs wrote out/verdict.txt and out/report-path.txt",
   "  --config <file>     the repository's config (default: ~/.config/agent-notes/review/repos/<owner>__<repo>.json, named after `gh repo view`)",
   "  --help              print this block and exit 0",
   "",
@@ -652,8 +666,9 @@ function main(argv) {
     case "begin":
       return cmdBegin(root, args[0], args[1]);
     case "done":
-      return cmdDone(root, args[0], args[1], args[2], args[3]);
+      return cmdDone(root, args[0], args[1], opts.runDir);
     case "fail":
+      if (!/^[a-z][a-z0-9-]{1,39}$/.test(args[1])) die(1, "fail takes a short code such as prepare-failed (lowercase words joined by dashes), never free text");
       return cmdFail(root, args[0], args[1]);
     case "suite-pending":
       return cmdSuitePending(root, args[0]);

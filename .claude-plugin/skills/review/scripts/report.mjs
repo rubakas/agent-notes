@@ -741,7 +741,9 @@ function buildData(runDir, subject, previousFile, extra = {}) {
     .map((axis) => ({ area: AXIS_LABEL[axis], what: "examined by its step, no finding survived verification" }));
   const checksFile = join(out, "checks.json");
   return {
-    subject: subject || `changes ${shown(meta.baseline)}..${shown(meta.head)}`,
+    // Free text from the user or a PR never reaches a command line: the title of a PR report comes from pr.json, the
+    // subject of any other from the run's own meta.json (the branch name capture cut to a safe alphabet).
+    subject: subject || (/^[A-Za-z0-9._/#@+-]+$/.test(String(meta.target ?? "")) ? meta.target : `changes ${shown(meta.baseline)}..${shown(meta.head)}`),
     verdict,
     tally,
     defects,
@@ -814,7 +816,7 @@ function loadPrevious(file) {
 }
 
 const USAGE =
-  "usage: report.mjs <runDir> [--subject <text>] [--out <file>] [--previous <report.md>] [--usage <agents>,<tokens>,<seconds>] [--pr-dir <review dir>] [--date <YYYY-MM-DD>]\n";
+  "usage: report.mjs <runDir> [--subject <text>] [--out <file> [--overwrite]] [--previous <report.md>] [--usage <agents>,<tokens>,<seconds>] [--pr-dir <review dir>] [--date <YYYY-MM-DD>]\n";
 
 /** `--usage 12,480000,300` as {agents, tokens, seconds}; undefined when it is not three non-negative numbers. */
 function parseUsage(text) {
@@ -825,7 +827,10 @@ function parseUsage(text) {
 }
 
 function main(argv) {
-  const [runDirArg, ...rest] = argv;
+  const [runDirArg, ...args] = argv;
+  // --overwrite: write the report to the --out name even when it exists (finish.mjs, rendering the same run again).
+  const overwrite = args.includes("--overwrite");
+  const rest = args.filter((arg) => arg !== "--overwrite");
   const options = {};
   for (let i = 0; i < rest.length; i += 2) {
     if (!["--subject", "--out", "--previous", "--usage", "--pr-dir", "--date"].includes(rest[i]) || rest[i + 1] === undefined) {
@@ -866,7 +871,7 @@ function main(argv) {
   }
   // A report named with --out is never overwritten: a name that is taken (or whose sidecar is) gets -2, -3, ...
   // The default <runDir>/report.md belongs to its run directory and is rewritten when the run is rendered again.
-  const target = options.out === undefined ? resolve(runDir, "report.md") : freeReportPath(resolve(options.out));
+  const target = options.out === undefined ? resolve(runDir, "report.md") : overwrite ? resolve(options.out) : freeReportPath(resolve(options.out));
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, text);
   writeFileSync(sidecarOf(target), `${JSON.stringify(sidecar, null, 2)}\n`);

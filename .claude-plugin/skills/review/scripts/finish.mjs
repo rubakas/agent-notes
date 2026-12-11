@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Everything that happens after the engine, as one command, so that no model writes into the run directory.
 //
-//   node finish.mjs <runDir> --result <file> [--subject <text>] [--usage <agents>,<tokens>,<seconds>]
+//   node finish.mjs <runDir> --result <file> [--usage <agents>,<tokens>,<seconds>]
 //                   [--pr-dir <review dir> --date <YYYY-MM-DD>] [--previous <report.md>] [--out <file>]
 //                   [--checks <file>] [--follow-up <file>] [--no-render]
 //
@@ -34,8 +34,8 @@ import { verdictOfRun } from "./check.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
-  "usage: finish.mjs <runDir> --result <file> [--subject <text>] [--usage <agents>,<tokens>,<seconds>] [--pr-dir <dir> --date <YYYY-MM-DD>] [--previous <report.md>] [--out <file>] [--checks <file>] [--follow-up <file>] [--no-render]\n";
-const VALUE_FLAGS = ["--result", "--subject", "--usage", "--pr-dir", "--date", "--previous", "--out", "--checks", "--follow-up"];
+  "usage: finish.mjs <runDir> --result <file> [--usage <agents>,<tokens>,<seconds>] [--pr-dir <dir> --date <YYYY-MM-DD>] [--previous <report.md>] [--out <file>] [--checks <file>] [--follow-up <file>] [--no-render]\n";
+const VALUE_FLAGS = ["--result", "--usage", "--pr-dir", "--date", "--previous", "--out", "--checks", "--follow-up"];
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -198,12 +198,24 @@ export function finish(runDir, opts) {
 
   // 5. The report.
   let reportPath = null;
+  const recorded = join(out, "report-path.txt");
   if (opts.render && isObject(result.verify)) {
     const args = [runDir];
-    for (const flag of ["subject", "usage", "pr-dir", "date", "previous", "out"]) if (opts[flag] !== undefined) args.push(`--${flag}`, opts[flag]);
+    for (const flag of ["usage", "pr-dir", "date", "previous", "out"]) if (opts[flag] !== undefined) args.push(`--${flag}`, opts[flag]);
+    // Idempotent per run directory: a report this run already wrote is rewritten in place, not repeated as -2.
+    const earlier = existsSync(recorded) ? readFileSync(recorded, "utf8").split("\n")[0].trim() : "";
+    if (earlier !== "" && existsSync(earlier)) {
+      const at = args.indexOf("--out");
+      if (at >= 0) args.splice(at, 2);
+      args.push("--out", earlier, "--overwrite");
+    }
     const rendered = node("report.mjs", args, runDir);
-    if (rendered.status === 0) reportPath = rendered.stdout.split("\n").pop();
-    else errors.push(`report: ${oneLine(rendered.stderr || rendered.stdout)}`);
+    if (rendered.status === 0) {
+      reportPath = rendered.stdout.split("\n").pop();
+      writeFileSync(recorded, `${reportPath}\n`);
+    } else {
+      errors.push(`report: ${oneLine(rendered.stderr || rendered.stdout)}`);
+    }
   }
 
   const failedChecks = checks.findings !== "ok" || checks.delivery === "fail" || checks.tree !== "ok";

@@ -16,7 +16,7 @@ Start the engine only with the `Workflow` tool, never through an MCP workflow se
 One command does everything after the engine:
 
 ```
-node '<skill dir>/scripts/finish.mjs' '<runDir>' --result '<the result file path the Workflow tool gave>' --subject '<branch name or PR title>' [--usage '<agents>,<tokens>,<seconds>'] [--out '<file>'] [--previous '<earlier report.md>'] [--pr-dir '<review dir>' --date '<YYYY-MM-DD>'] [--checks '<file>'] [--follow-up '<file>'] [--no-render]
+node '<skill dir>/scripts/finish.mjs' '<runDir>' --result '<the result file path the Workflow tool gave>' [--usage '<agents>,<tokens>,<seconds>'] [--out '<file>'] [--previous '<earlier report.md>'] [--pr-dir '<review dir>' --date '<YYYY-MM-DD>'] [--checks '<file>'] [--follow-up '<file>'] [--no-render]
 ```
 
 `--result` may be the engine's result object, the task-output wrapper around it (`{summary, result, ...}`) or either as a JSON string. In this order it:
