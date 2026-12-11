@@ -126,7 +126,8 @@ export function planText(lead, { worktree, pr, planned, cfg, prJson, digest, sta
   } catch {
     // the PR body is context, not a requirement
   }
-  const landminesFile = cfg.file.replace(/\.json$/, ".landmines.md");
+  // Beside the config, never the config itself: `x.json` -> `x.landmines.md`, any other name gets the suffix appended.
+  const landminesFile = cfg.file.endsWith(".json") ? `${cfg.file.slice(0, -".json".length)}.landmines.md` : `${cfg.file}.landmines.md`;
   const landmines = existsSync(landminesFile) ? readFileSync(landminesFile, "utf8").trim() : "";
   const sections = [
     lead.trimEnd(),

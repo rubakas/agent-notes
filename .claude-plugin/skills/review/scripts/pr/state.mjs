@@ -225,7 +225,7 @@ export function cmdInitConfig(root, opts) {
 }
 
 export function loadConfig(root, opts) {
-  const file = opts.config ?? defaultConfigPath(root);
+  const file = path.resolve(opts.config ?? defaultConfigPath(root));
   if (!existsSync(file)) die(2, `no config for this repository: ${file} (create it with: node '${path.join(SCRIPT_DIR, "state.mjs")}' init-config --repo-root '${root}')`);
   let cfg;
   try {

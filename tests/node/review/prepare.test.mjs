@@ -494,6 +494,26 @@ test("a plan file that is missing is refused before the lock is taken or anythin
   assert.equal(existsSync(path.join(env.root, ".worktrees", "7")), false);
 });
 
+test("a config whose name does not end in .json is never read as the landmines file: the plan holds none of it", (t) => {
+  const env = makeEnv(t, { setup: ["echo SENTINEL-CONFIG-TEXT"] });
+  const odd = path.join(env.base, "repo-config");
+  writeFileSync(odd, readFileSync(env.cfgFile, "utf8"));
+  writeFileSync(`${odd}.landmines.md`, "Mind the cache.\n");
+  openPr(env, 7);
+  const planFile = path.join(env.base, "plan.md");
+  writeFileSync(planFile, "Lead part.\n");
+  const r = env.prepare(7, ["--plan-file", planFile, "--config", odd]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const plan = r.json.capture.args.plan;
+  assert.doesNotMatch(plan, /SENTINEL-CONFIG-TEXT/);
+  assert.match(plan, /## The repository's landmines\n\nMind the cache\./);
+  const bare = path.join(env.base, "bare-config");
+  writeFileSync(bare, readFileSync(env.cfgFile, "utf8"));
+  openPr(env, 8);
+  const again = env.prepare(8, ["--plan-file", planFile, "--config", bare]);
+  assert.doesNotMatch(again.json.capture.args.plan, /SENTINEL-CONFIG-TEXT|landmines/, "no landmines file beside it: none, and never the config");
+});
+
 test("the generated plan sections: landmines verbatim, and the delta instruction with the previous report", (t) => {
   const env = makeEnv(t);
   writeFileSync(env.cfgFile.replace(/\.json$/, ".landmines.md"), "Never run the suite twice at once.\n");
