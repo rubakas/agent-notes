@@ -133,7 +133,7 @@ describe("the report layout", () => {
     const text = render(runDir([entry()]), ["--subject", "x".repeat(90)]);
     assert.match(text, /^# Review: x{59}…\n/u);
     assert.match(text, /\| \*\*Reviewed\*\* \| `1111111a\.\.2222222b` · 2 commits · 2 files · \+2\/−1 · spec: issue-7 \|/u);
-    assert.match(text, /0 critical · .* 1 major · .* 0 minor · .* 0 nit \(new 1 · pre-existing 0\)/u);
+    assert.match(text, /\| \*\*Findings\*\* \| new: 🔴 0 critical · 🟠 1 major · 🟡 0 minor · ⚪ 0 nit \|/u);
   });
 
   it("renders a finding with bold labels joined by hard breaks and no mention of how the review ran", () => {
@@ -180,9 +180,9 @@ describe("the report layout", () => {
 
   it("counts findings in the Findings row, each once, and each nit line as one", () => {
     const text = render(runDir([entry({ severity: "blocking" }), entry({ severity: "minor", file: "s.js", claim: "M" }), ...[1, 2, 3].map((i) => entry({ severity: "nit", file: `n${i}.js`, claim: `Nit ${i}` }))]));
-    assert.match(text, /1 critical · .* 0 major · .* 1 minor · .* 3 nit \(new 5 · pre-existing 0\)/u);
+    assert.match(text, /\| \*\*Findings\*\* \| new: 🔴 1 critical · 🟠 0 major · 🟡 1 minor · ⚪ 3 nit \|/u);
     const old = render(runDir([entry({ scope: "pre-existing" }), entry({ severity: "nit", scope: "pre-existing", file: "n.js", claim: "N" })]));
-    assert.match(old, /\(new 0 · pre-existing 2\)/);
+    assert.match(old, /\| \*\*Findings\*\* \| new: 🔴 0 critical · 🟠 0 major · 🟡 0 minor · ⚪ 0 nit · pre-existing: 🟠 1 major · ⚪ 1 nit \|/u);
   });
 
   it("keeps ids stable between two renders of the same finding, and orders by severity, newness, path", () => {
@@ -215,7 +215,7 @@ describe("the report layout", () => {
     assert.equal(body.length, 6);
     assert.equal(body.filter((line) => line.startsWith("`")).length, 5);
     assert.match(body[5], /^\+1 more of the same kind$/);
-    assert.match(text, /6 nit \(new 6 · pre-existing 0\)/);
+    assert.match(text, /⚪ 6 nit \|/);
   });
 
   it("renders a question with context, options, a default with its reason, and what it blocks", () => {
@@ -625,7 +625,7 @@ describe("the Needs validation section", () => {
     assert.match(traced, /\*\*Verdict\*\* \| .*DO NOT MERGE/);
     const text = render(fixtureRun({ mutate: unproveSql }));
     assert.doesNotMatch(text, /DO NOT MERGE/);
-    assert.match(text, /\| \*\*Findings\*\* \| 🔴 0 critical/u);
+    assert.match(text, /\| \*\*Findings\*\* \| new: 🔴 0 critical/u);
   });
 
   it("is listed when the report is drawn from the verifier entries too, and a proved repro is shown under its finding", () => {

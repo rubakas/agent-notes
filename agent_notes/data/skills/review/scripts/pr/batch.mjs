@@ -9,13 +9,19 @@
 // A PR whose base branch is the head branch of another PR in the list is stacked on it and comes in a later wave
 // than that PR; a wave holds at most 2 PRs, the most that are reviewed at the same time. The lead runs each wave's
 // PRs together and the waves one after the other.
-// summary: reads <root>/tmp/pr-review/state.json after the reviews and prints the table, one row per PR in plan's
-// order: PR, the verdict line `done` recorded, and the report path. A PR with no review finished since --since
-// (the plan's startedAt) says so; an earlier review's verdict is never shown for this run.
+// summary: reads <root>/tmp/pr-review/state.json after the reviews and prints, as one JSON line, `text`: the table
+// (one row per PR in plan's order: PR, the verdict line `done` recorded, the NEW findings per severity, the
+// pre-existing ones, the ones that need validation), a line saying what the severity columns count, and the grouped
+// summary of summary.mjs (evidence, fix before merging, already in the code, before you merge or deploy, questions,
+// report paths). All of it is built from the <report>.summary.json that report.mjs wrote, never from model text.
+// The lead prints `text` as it is. A PR with no review finished since --since (the plan's startedAt) says so; an
+// earlier review's verdict is never shown for this run.
 // Exit codes: 0 ok, 1 bad input, 2 environment (gh, git, corrupt state).
 
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { TABLE_NOTE, groupsOf, readSummary, tableOf } from "../summary.mjs";
 import { Fail, PR_FIELDS, checkNumber, die, ghJson, normPr, readState } from "./state.mjs";
 
 export const MAX_PARALLEL = 2;
@@ -26,7 +32,7 @@ const USAGE = [
   "       batch.mjs summary <n> [<n> ...] --since <ISO time> --repo-root <root>",
   "",
   "plan     the order and the waves (at most 2 PRs at a time; a stacked PR after its base PR), one JSON line",
-  "summary  the table of verdicts and report paths for those PRs since the plan's startedAt, one JSON line",
+  "summary  the table (verdict, new findings per severity, pre-existing, needs validation) and the grouped summary for those PRs since the plan's startedAt, one JSON line whose `text` is printed as it is",
   "",
 ].join("\n");
 
@@ -66,8 +72,6 @@ export function plan(root, numbers) {
   return { ok: true, order: ordered.flat(), waves: ordered, stacked, startedAt: new Date().toISOString(), notes };
 }
 
-const cell = (text) => String(text ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
-
 export function summary(root, numbers, since) {
   const list = [...new Set(numbers.map(checkNumber))];
   if (list.length === 0) die(1, "give at least one PR number");
@@ -77,13 +81,17 @@ export function summary(root, numbers, since) {
   const rows = list.map((n) => {
     const entry = state.prs[n];
     if (entry && entry.reviewedAt && Date.parse(entry.reviewedAt) >= from && entry.verdict && entry.report) {
-      return { pr: n, verdict: entry.verdict, report: entry.report };
+      return { pr: n, verdict: entry.verdict, report: isAbsolute(entry.report) ? entry.report : resolve(root, entry.report) };
     }
     const why = entry?.status === "failed" ? `failed: ${entry.error ?? "unknown"}` : entry?.status === "in-progress" ? "still in progress" : "not reviewed in this run";
     return { pr: n, verdict: why, report: "none" };
   });
-  const table = ["| PR | Verdict | Report |", "| --- | --- | --- |", ...rows.map((row) => `| #${row.pr} | ${cell(row.verdict)} | ${cell(row.report)} |`)].join("\n");
-  return { ok: true, rows, table };
+  // The counts and the groups come from the summary report.mjs wrote beside each report, never from model text.
+  const shown = rows.map((row) => ({ label: `#${row.pr}`, verdict: row.verdict, report: row.report, summary: row.report === "none" ? undefined : readSummary(row.report) }));
+  const table = tableOf(shown);
+  const groups = groupsOf(shown).join("\n");
+  const text = [table, "", TABLE_NOTE, ...(groups ? ["", groups] : [])].join("\n");
+  return { ok: true, rows: rows.map((row, i) => ({ ...row, counts: shown[i].summary?.counts ?? null })), table, note: TABLE_NOTE, groups, text };
 }
 
 function main(argv) {

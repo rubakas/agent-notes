@@ -204,6 +204,43 @@ describe("finish.mjs on the live-run fixture", () => {
     assert.equal(second.json.reportPath, join(scratch, "reports", "r-2.md"));
   });
 
+  it("one count everywhere: 2 pre-existing majors and 0 new read the same in the verdict sentence, the report row, the JSON and the table", async () => {
+    const { tableOf, readSummary } = await import(pathToFileURL(join(SKILL, "scripts", "summary.mjs")).href);
+    const run = capturedRun();
+    const older = (value) => {
+      const entries = value.verify.codeReviewFindings;
+      for (const [i, entry] of entries.entries()) {
+        entry.scope = "pre-existing";
+        entry.severity = i === 1 ? "minor" : "major";
+      }
+      for (const merged of value.report.findings) {
+        merged.scope = "pre-existing";
+        merged.severity = merged.sources.includes(1) ? "minor" : "major";
+      }
+    };
+    const r = runFinish(run, engineOutput(older));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const j = r.json;
+    // The expectation is written out, not read back from any of the four.
+    const expected = { new: { critical: 0, major: 0, minor: 0, nit: 0 }, preExisting: { critical: 0, major: 2, minor: 1, nit: 0 }, needsValidation: 0 };
+    assert.deepEqual(j.counts, expected);
+    assert.match(j.verdict, /^MERGE · no new critical or major finding.*; 2 pre-existing critical or major findings not introduced by this change/);
+    const report = readFileSync(j.reportPath, "utf8");
+    assert.match(report, /\| \*\*Findings\*\* \| new: 🔴 0 critical · 🟠 0 major · 🟡 0 minor · ⚪ 0 nit · pre-existing: 🟠 2 major · 🟡 1 minor \|/u);
+    const summary = readSummary(j.reportPath);
+    assert.deepEqual(summary.counts, expected);
+    assert.equal(summary.verdict, j.verdict);
+    const row = tableOf([{ label: "#7", verdict: j.verdict, summary }]).split("\n")[2];
+    assert.ok(row.endsWith("| 0 | 0 | 0 | 0 | 2 major, 1 minor | 0 |"), row);
+    // The same groups for a single review: the verdict line, what is already in the code, and the report path.
+    const alone = spawnSync(process.execPath, [join(SKILL, "scripts", "summary.mjs"), j.reportPath], { encoding: "utf8" });
+    assert.equal(alone.status, 0, alone.stderr);
+    assert.ok(alone.stdout.startsWith(`${j.verdict}\n`), alone.stdout);
+    assert.match(alone.stdout, /\*\*Already in the code\*\*\n- F-0\d: .* \(`.*:[\d-]+`\)\n- F-0\d: /);
+    assert.doesNotMatch(alone.stdout, /Fix before merging/);
+    assert.ok(alone.stdout.trimEnd().endsWith(`**Reports**\n- ${j.reportPath}`), alone.stdout);
+  });
+
   it("usage errors and an unreadable result exit 2 without touching the run", () => {
     const run = capturedRun();
     assert.equal(spawnSync(process.execPath, [FINISH], { encoding: "utf8" }).status, 2);

@@ -81,7 +81,7 @@ describe("one number, one sentence, one vocabulary", () => {
   it("counts merged findings everywhere: 2 critical in the verdict, the Findings row and the headings", () => {
     const dir = liveRun();
     const text = render(dir);
-    assert.match(row(text, "Findings"), /2 critical · .* 0 major · .* 1 minor · .* 0 nit \(new 3 · pre-existing 0\)/u);
+    assert.equal(row(text, "Findings"), "new: 🔴 2 critical · 🟠 0 major · 🟡 1 minor · ⚪ 0 nit");
     assert.equal(findings(text).filter((line) => /· critical ·/.test(line)).length, 2);
     // The verifier raised three entries at its top severity; they are two findings, and the user is told two.
     assert.equal(readFixture("verify.json").codeReviewFindings.filter((entry) => entry.severity === "blocking").length, 3);

@@ -429,7 +429,7 @@ export function verdictOfRun(runDir) {
       const more = problems.length > 1 ? ` and ${String(problems.length - 1)} more` : "";
       return refuse(`out/report.json breaks its rules (${oneLine(problems[0])})${more}`);
     }
-    units = shapeMerged(merged);
+    units = shapeMerged(merged, entries);
   } else {
     units = shapeFindings(entries);
   }
@@ -441,6 +441,8 @@ export function verdictOfRun(runDir) {
   const verdict = verdictOf({
     defects: units.defects,
     decisions: units.decisions,
+    unproven: units.unproven,
+    nits: units.nits,
     coverage: { ...coverage, failed: safe(coverage.failed), skipped: safe(coverage.skipped) },
     unverifiable,
   });

@@ -18,7 +18,7 @@
 //      file: suite, lint, CI, conflicts) and out/follow-up.json from --follow-up;
 //   6. renders the report with report.mjs, unless --no-render.
 // It prints ONE line of JSON:
-//   {"ok","verdict","verdictEstablished","checks":{"findings","delivery","report","tree"},"changed":[],
+//   {"ok","verdict","verdictEstablished","counts":{"new":{critical,major,minor,nit},"preExisting":{...},"needsValidation"},"checks":{"findings","delivery","report","tree"},"changed":[],
 //    "reportPath","reportSource","warnings":[],"errors":[]}
 // checks.findings/delivery/tree are "ok", "fail" (delivery also "none"); checks.report is "ok", "missing" or
 // "rejected"; reportSource is "report.json" or "verifier entries". Exit 0 only when ok: the findings, the delivery
@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { verdictOfRun } from "./check.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
@@ -88,6 +89,7 @@ export function finish(runDir, opts) {
     ok: false,
     verdict: "READINESS NOT ESTABLISHED · the review did not finish",
     verdictEstablished: false,
+    counts: null,
     checks,
     changed: [],
     reportPath: null,
@@ -153,6 +155,9 @@ export function finish(runDir, opts) {
   // 3. Verdict and tree.
   const verdict = node("check.mjs", ["verdict", runDir], runDir);
   const verdictEstablished = verdict.status === 0;
+  // The counts are the verdict's own (tallyOf over the same units), so this JSON, the report's Findings row and the
+  // batch table cannot disagree with the sentence.
+  const counts = verdictEstablished ? (verdictOfRun(runDir).counts ?? null) : null;
   const verdictLine = verdict.stdout.split("\n")[0] || "READINESS NOT ESTABLISHED · check.mjs verdict printed nothing";
   if (!verdictEstablished) errors.push(`verdict: ${verdictLine}`);
   let changed = [];
@@ -203,7 +208,7 @@ export function finish(runDir, opts) {
 
   const failedChecks = checks.findings !== "ok" || checks.delivery === "fail" || checks.tree !== "ok";
   const ok = !failedChecks && verdictEstablished && errors.length === 0 && (reportPath !== null || !opts.render);
-  return { json: response({ ok, verdict: verdictLine, verdictEstablished, changed, reportPath, reportSource }), code: ok ? 0 : 1 };
+  return { json: response({ ok, verdict: verdictLine, verdictEstablished, counts, changed, reportPath, reportSource }), code: ok ? 0 : 1 };
 }
 
 function main(argv) {

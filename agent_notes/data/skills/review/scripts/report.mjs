@@ -48,6 +48,8 @@ import {
   plural,
   real,
   shapeFindings,
+  tallyOf,
+  verdictLine,
   verdictOf,
 } from "./verdict.mjs";
 
@@ -273,8 +275,8 @@ function questionOfMerged(question) {
 
 function nitsOfMerged(nits, entries) {
   const lines = nits.map((nit) => `\`${nit.where.file}:${nit.where.line}\` ${plain(nit.problem)}; ${lcFirst(plain(nit.fix))}`);
-  const origin = nits.some((nit) => sourceEntries(nit, entries).some(isNew)) ? "new" : "pre-existing";
-  return { lines, origin };
+  const origins = nits.map((nit) => (sourceEntries(nit, entries).some(isNew) ? "new" : "pre-existing"));
+  return { lines, origin: origins.includes("new") ? "new" : "pre-existing", origins };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -377,6 +379,24 @@ function decisionsCell(questions) {
   return `${QUESTION_DOT} ${questions.length} needed (${parts.join("; ")})`;
 }
 
+/**
+ * The Findings row. `new:` counts what this change introduced, severity by severity; `pre-existing:` follows only when
+ * there is any, and names only the severities that occur; `need validation` counts the findings the review could neither
+ * trace nor run. The counts are tallyOf()'s, the same ones the verdict sentence and the batch table read.
+ */
+export function findingsRow(counts) {
+  const part = (bucket, onlyPresent) =>
+    SEVERITY_ORDER.filter((sev) => !onlyPresent || bucket[sev] > 0)
+      .map((sev) => `${SEVERITY_DOT[sev]} ${bucket[sev]} ${sev}`)
+      .join(" · ");
+  const older = SEVERITY_ORDER.reduce((sum, sev) => sum + counts.preExisting[sev], 0);
+  return [
+    `new: ${part(counts.new, false)}`,
+    ...(older > 0 ? [`pre-existing: ${part(counts.preExisting, true)}`] : []),
+    ...(counts.needsValidation > 0 ? [`⬜ ${counts.needsValidation} need validation`] : []),
+  ].join(" · ");
+}
+
 /** What the Dropped claims section says: where the claims the steps raised went. The parts add up to the raised ones. */
 function droppedLine(counts) {
   const parts = [`${plural(counts.raised, "claim")} raised by the steps`, `${counts.merged} merged as duplicates`, `${counts.declined} declined by verification`];
@@ -397,18 +417,14 @@ export function renderReport(data) {
   const { subject, verdict, defects, nits, decisions, counts, reviewed, checks, clean, followUp, previous, note, usage, pr } = data;
   const unproven = data.unproven ?? [];
   const nitGroup = nits && nits.lines.length > 0 ? nits : undefined;
-  const tally = (sev) => defects.filter((finding) => finding.sev === sev).length;
-  // One unit everywhere: a finding is counted once, and each nit line is one finding.
-  const nitCount = nitGroup ? nitGroup.lines.length : 0;
-  const fresh = defects.filter((entry) => entry.origin === "new").length + (nitGroup && nitGroup.origin === "new" ? nitCount : 0);
+  // One unit everywhere: a finding is counted once, and each nit line is one finding. The counts are the verdict's own.
+  const nitUnits = (nitGroup?.lines ?? []).map((_, i) => ({ sev: "nit", origin: nitGroup.origins?.[i] ?? nitGroup.origin }));
+  const tally = data.tally ?? tallyOf({ defects, unproven, nits: nitUnits });
   const levelCount = (level) => [...defects, ...unproven].filter((finding) => finding.level === level).length;
   const rows = [
     ["Verdict", `${VERDICT_DOT[verdict.word]} **${verdict.word}** · ${cell(verdict.reason)}`],
     ...(pr ? PR_LABELS.map((label, i) => [label, cell(pr.rows[i])]) : []),
-    [
-      "Findings",
-      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nitCount} nit (new ${fresh} · pre-existing ${defects.length + nitCount - fresh})${unproven.length > 0 ? ` · ⬜ ${unproven.length} need validation` : ""}`,
-    ],
+    ["Findings", findingsRow(tally)],
     ["Evidence", `${levelCount("run")} run · ${levelCount("traced")} traced · ${levelCount(NEEDS_VALIDATION)} needs validation`],
     ["Decisions", cell(decisionsCell(decisions))],
     [
@@ -587,6 +603,7 @@ function prInfo(prDir, date) {
   const base = String(pr.baseRefName ?? plan.base ?? "?");
   const headRef = String(pr.headRefName ?? plan.headRef ?? "?");
   const below = Object.entries(state.prs ?? {}).find(([n, entry]) => n !== String(number) && entry?.headRef === base);
+  const retargetTo = below?.[1]?.base;
   const from = plan.reviewBase ? shown(plan.reviewBase) : "";
   // Always the word and the reason: a full review says why it is not incremental.
   const mode =
@@ -606,6 +623,9 @@ function prInfo(prDir, date) {
   const unconfigured = configured !== undefined && configured.setup === 0 && configured.suite === false && configured.lint === 0;
   return {
     unconfigured,
+    number,
+    stackedOn: below ? below[0] : null,
+    retargetTo: retargetTo ?? null,
     title: `PR #${number} review: ${date}, head ${shown(head)}`,
     rows: [
       `#${number} · ${cut(pr.title ?? plan.title ?? "", 120)}${pr.url ? ` · ${pr.url}` : ""}`,
@@ -693,7 +713,11 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   } else {
     defects = shaped.defects.map(viewOfEntry);
     unproven = shaped.unproven.map(viewOfEntry);
-    nits = { lines: shaped.nits.map((n) => viewOfEntry(n).nitLine), origin: shaped.nits.some((n) => n.origin === "new") ? "new" : "pre-existing" };
+    nits = {
+      lines: shaped.nits.map((n) => viewOfEntry(n).nitLine),
+      origin: shaped.nits.some((n) => n.origin === "new") ? "new" : "pre-existing",
+      origins: shaped.nits.map((n) => n.origin),
+    };
     decisions = shaped.decisions.map(questionOfEntry);
   }
 
@@ -701,6 +725,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   const run = verdictOfRun(runDir);
   const verdict = { word: run.word, reason: scrub(run.reason) };
   const ready = { ok: !run.refused };
+  const tally = run.counts;
 
   const stats = diffStats(join(runDir, "diff.patch"));
   const specDir = join(runDir, "specs");
@@ -718,6 +743,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   return {
     subject: subject || `changes ${shown(meta.baseline)}..${shown(meta.head)}`,
     verdict,
+    tally,
     defects,
     unproven,
     nits,
@@ -743,6 +769,38 @@ function buildData(runDir, subject, previousFile, extra = {}) {
 }
 
 const sidecarOf = (reportFile) => `${reportFile.replace(/\.md$/, "")}.ids.json`;
+
+/**
+ * What a summary across reviews needs, drawn from the same data the report was: the verdict line, the counts, each
+ * finding with its id, the questions, the follow-up and CI. Written beside the report as <report>.summary.json and
+ * read by summary.mjs, so no model text goes into a summary.
+ */
+export function summaryOf(data, ids) {
+  const nitUnits = (data.nits?.lines ?? []).map((_, i) => ({ sev: "nit", origin: data.nits.origins?.[i] ?? data.nits.origin }));
+  const tally = data.tally ?? tallyOf({ defects: data.defects, unproven: data.unproven ?? [], nits: nitUnits });
+  const level = (name) => [...data.defects, ...(data.unproven ?? [])].filter((view) => view.level === name).length;
+  const ci = data.checks.find((check) => check.name === "CI");
+  return {
+    version: 1,
+    verdict: verdictLine(data.verdict),
+    word: data.verdict.word,
+    counts: tally,
+    evidence: { run: level("run"), traced: level("traced"), needsValidation: level(NEEDS_VALIDATION) },
+    findings: data.defects.map((view, i) => ({ id: ids[i], sev: view.sev, origin: view.origin, title: view.title, file: view.file ?? "", line: view.line ?? "", level: view.level ?? "" })),
+    questions: data.decisions.map((q, i) => ({
+      id: `Q${i + 1}`,
+      question: q.question,
+      default: q.defaultIndex >= 0 && q.defaultIndex < q.options.length && q.defaultReason ? `${"ABC"[q.defaultIndex]}. ${q.defaultReason}` : "not provided",
+      blocks: q.blocks,
+      blocksMerge: q.blocksMerge,
+    })),
+    followUp: data.followUp,
+    ci: ci ? { state: ci.state, detail: oneLine(ci.detail) } : null,
+    pr: data.pr ? { number: data.pr.number, stackedOn: data.pr.stackedOn, retargetTo: data.pr.retargetTo } : null,
+  };
+}
+
+export const summaryPathOf = (reportFile) => `${reportFile.replace(/\.md$/, "")}.summary.json`;
 
 /** An earlier report and the sidecar beside it; without the sidecar there is nothing to match. */
 function loadPrevious(file) {
@@ -788,6 +846,7 @@ function main(argv) {
   const runDir = resolve(runDirArg);
   let text;
   let sidecar;
+  let summary;
   try {
     const data = buildData(runDir, options.subject, options.previous, {
       usage,
@@ -798,7 +857,9 @@ function main(argv) {
       if (!CHECK_STATES.includes(check.state)) throw new Error(`checks.json: "${check.state}" is not one of ${CHECK_STATES.join(", ")}`);
     }
     text = renderReport(data);
-    sidecar = assignIds(data.defects, data.previous).sidecar;
+    const assigned = assignIds(data.defects, data.previous);
+    sidecar = assigned.sidecar;
+    summary = summaryOf(data, assigned.ids);
   } catch (error) {
     process.stderr.write(`report.mjs: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
@@ -809,6 +870,7 @@ function main(argv) {
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, text);
   writeFileSync(sidecarOf(target), `${JSON.stringify(sidecar, null, 2)}\n`);
+  writeFileSync(summaryPathOf(target), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${target}\n`);
   return 0;
 }
