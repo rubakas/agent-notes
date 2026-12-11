@@ -252,9 +252,15 @@ function main(argv) {
     process.stderr.write(USAGE);
     return 2;
   }
-  const { json, code } = parsed.opts.stage === "tree" ? stageTree(parsed.runDir) : finish(parsed.runDir, parsed.opts);
-  process.stdout.write(`${JSON.stringify(json)}\n`);
-  return code;
+  // Whatever throws (an unreadable meta.json, a rename that fails) still ends in the one JSON line the skill reads.
+  try {
+    const { json, code } = parsed.opts.stage === "tree" ? stageTree(parsed.runDir) : finish(parsed.runDir, parsed.opts);
+    process.stdout.write(`${JSON.stringify(json)}\n`);
+    return code;
+  } catch (error) {
+    process.stdout.write(`${JSON.stringify({ ok: false, reason: oneLine(error instanceof Error ? error.message : String(error)) })}\n`);
+    return 2;
+  }
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

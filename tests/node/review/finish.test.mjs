@@ -293,6 +293,23 @@ describe("finish.mjs on the live-run fixture", () => {
     assert.ok(alone.stdout.trimEnd().endsWith(`**Reports**\n- ${j.reportPath}`), alone.stdout);
   });
 
+  it("anything that throws still prints one JSON line {ok:false, reason} and exits 2", () => {
+    const run = capturedRun();
+    writeFileSync(join(run.runDir, "meta.json"), "{ not json");
+    const file = join(scratch, "result-throws.json");
+    writeFileSync(file, JSON.stringify(engineOutput()));
+    for (const args of [["--result", file], ["--stage", "tree"]]) {
+      const r = spawnSync(process.execPath, [FINISH, run.runDir, ...args], { cwd: run.root, encoding: "utf8", env: ENV });
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      const lines = r.stdout.split("\n").filter(Boolean);
+      assert.equal(lines.length, 1, r.stdout);
+      const json = JSON.parse(lines[0]);
+      assert.equal(json.ok, false);
+      assert.equal(typeof json.reason === "string" || Array.isArray(json.errors), true);
+      assert.doesNotMatch(r.stderr, /at .*finish\.mjs/, "no stack trace");
+    }
+  });
+
   it("usage errors and an unreadable result exit 2 without touching the run", () => {
     const run = capturedRun();
     assert.equal(spawnSync(process.execPath, [FINISH], { encoding: "utf8" }).status, 2);
