@@ -180,6 +180,15 @@ describe("the engine judges its writeup with the check's own rules", () => {
     assert.ok(logs.some((line) => /writeup still breaks 1 rule \(entry 1 .* is in no finding, question or nit\) - the report will be drawn from the verifier entries/.test(line)), logs.join("\n"));
   });
 
+  it("the verify and writeup prompts say that no test, suite or CI result is known, and what to write instead", async () => {
+    const { calls } = await runEngine(one, () => ({ findings: [written("A guard is dropped", 0)], questions: [], nits: [] }));
+    for (const label of ["verify", "writeup"]) {
+      const prompt = calls.find((call) => call.label.startsWith(label)).prompt;
+      assert.match(prompt, /Say nothing about the result of a test, a suite, a linter or CI/, label);
+      assert.match(prompt, /"no test covers this"/, label);
+    }
+  });
+
   it("a clean writeup is asked once and not logged as a problem", async () => {
     const { value, logs, attempts } = await runEngine(one, () => ({ findings: [written("A guard is dropped", 0)], questions: [], nits: [] }));
     assert.equal(attempts(), 1);

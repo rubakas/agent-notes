@@ -330,6 +330,36 @@ describe("checked and clean, derived from the steps behind each surviving findin
   });
 });
 
+describe("a finding that states a test or CI result nobody ran", () => {
+  const checksRow = (text) => text.split("\n").find((line) => line.startsWith("| **Checks** |")) ?? "";
+  const verdictRow = (text) => text.split("\n").find((line) => line.startsWith("| **Verdict** |")) ?? "";
+  const hole = (claim) => entry({ claim, severity: "minor" });
+
+  it("is a warning in the Checks row when no suite or CI result is in the run, and changes nothing else", () => {
+    const said = render(runDir([hole("The change ships with a green test suite although nothing asserts the new branch")]));
+    const plain = render(runDir([hole("No test covers the new branch")]));
+    assert.match(checksRow(said), /⚠ 1 finding states a test or CI result although none ran \(/);
+    assert.doesNotMatch(checksRow(plain), /⚠/);
+    assert.equal(verdictRow(said), verdictRow(plain), "the verdict never reads these words");
+  });
+
+  it("names each phrase the model reaches for, and no ordinary use of the words", () => {
+    for (const said of ["All tests pass but none covers it", "CI passes on this change", "A passing test suite hides it", "the suite still passes"]) {
+      assert.match(checksRow(render(runDir([hole(said)]))), /⚠/, said);
+    }
+    for (const fine of ["The test does not pass the argument it names", "No test covers this", "A suite fixture is shared"]) {
+      assert.doesNotMatch(checksRow(render(runDir([hole(fine)]))), /⚠/, fine);
+    }
+  });
+
+  it("is silent once a suite, lint or CI result is in the run", () => {
+    const checks = [{ name: "Findings schema", state: "PASS", detail: "" }, { name: "Suite", state: "PASS", detail: "12 passed" }];
+    assert.doesNotMatch(checksRow(render(runDir([hole("All tests pass but none covers it")], { checks }))), /⚠/);
+    const own = [{ name: "Findings schema", state: "PASS", detail: "" }, { name: "Suite", state: "NOT RUN", detail: "no suite" }];
+    assert.match(checksRow(render(runDir([hole("All tests pass but none covers it")], { checks: own }))), /⚠/, "a suite that did not run is not a result");
+  });
+});
+
 describe("the verdict rules", () => {
   const shaped = (...entries) => shapeFindings(entries);
 

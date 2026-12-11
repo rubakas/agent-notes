@@ -357,9 +357,31 @@ function renderNits(nits) {
   return [`### ${SEVERITY_DOT.nit} N-01 · nit · ${nits.origin} · style and naming, ${plural(nits.lines.length, "place")}`, block(shown)].join("\n");
 }
 
+// The review's own checks are not test results. Anything else in the list that passed or failed is one.
+const OWN_CHECKS = new Set(["Findings schema", "Verdict check", "Report data", "Working tree"]);
+const RESULT_STATES = new Set(["PASS", "FAIL", "TIMED OUT"]);
+// A finding that says a suite or CI passed. Only a warning: the words are a heuristic, and the verdict never reads them.
+const RESULT_CLAIMS = [
+  /\bgreen\s+(test\s+)?(suite|tests?|build|ci)\b/i,
+  /\b(tests?|test suite|suite|ci|build)\s+(still\s+|all\s+)?(passes|passed|is green|are green|stays green|stay green)\b/i,
+  /\b(passing|passes the)\s+(test\s+)?(suite|tests?|ci)\b/i,
+  /\ball (the )?tests (pass|passed|are passing)\b/i,
+];
+
+/**
+ * The findings (their titles) that state the result of a test, suite or CI when no such result is in the run: the
+ * model was told to say "no test covers this" instead, and this notices when it did not. A warning only.
+ */
+export function resultClaimsOf(views, checks) {
+  if (checks.some((check) => !OWN_CHECKS.has(check.name) && RESULT_STATES.has(check.state))) return [];
+  return views
+    .filter((view) => RESULT_CLAIMS.some((pattern) => pattern.test([view.title, view.what, view.why, view.claim, view.fix].filter(Boolean).join(" "))))
+    .map((view) => String(view.title ?? view.claim ?? "a finding"));
+}
+
 /** `unconfigured`: the repository's config names no setup, suite or lint command, so there is nothing of its own to run. */
-function checksCell(checks, unconfigured = false, setupFailed = []) {
-  if (!checks.length && setupFailed.length === 0) return unconfigured ? "none configured" : "none run";
+function checksCell(checks, unconfigured = false, setupFailed = [], resultClaims = []) {
+  if (!checks.length && setupFailed.length === 0 && resultClaims.length === 0) return unconfigured ? "none configured" : "none run";
   const lines = checks.map(({ name, state, detail, log }) => {
     // A check that found nothing to run is not a failure and not "not run": it says so in its own words.
     if (state === "NONE") return `${CHECK_ICON.NONE} ${name}: ${oneLine(detail) || "nothing configured"}`;
@@ -368,7 +390,8 @@ function checksCell(checks, unconfigured = false, setupFailed = []) {
     return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
   });
   const failedSetup = setupFailed.map(({ name, exit }) => `${CHECK_ICON.FAIL} setup failed: ${oneLine(name)} (exit ${exit})`);
-  return [...failedSetup, ...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines].join(" · ");
+  const warned = resultClaims.length === 0 ? [] : [`⚠ ${plural(resultClaims.length, "finding")} states a test or CI result although none ran (${resultClaims.map(oneLine).join("; ")})`];
+  return [...failedSetup, ...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines, ...warned].join(" · ");
 }
 
 function decisionsCell(questions) {
@@ -432,7 +455,7 @@ export function renderReport(data) {
       "Reviewed",
       cell(`\`${reviewed.base}..${reviewed.head}\` · ${plural(reviewed.commits, "commit")} · ${plural(reviewed.files, "file")} · +${reviewed.added}/−${reviewed.removed} · spec: ${reviewed.specs}`),
     ],
-    ["Checks", cell(checksCell(checks, pr?.unconfigured === true, pr?.setupFailed ?? []))],
+    ["Checks", cell(checksCell(checks, pr?.unconfigured === true, pr?.setupFailed ?? [], data.resultClaims ?? []))],
     ...(usage ? [["Run", cell(usageText(usage))]] : []),
   ];
 
@@ -754,6 +777,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
     .filter((axis) => !surviving.some((finding) => contributes(axis, finding)))
     .map((axis) => ({ area: AXIS_LABEL[axis], what: "examined by its step, no finding survived verification" }));
   const checksFile = join(out, "checks.json");
+  const checks = checksOf(existsSync(checksFile) ? readJson(checksFile) : engineChecks(runDir, meta, ready.ok, reportState), extra.prDir);
   return {
     // Free text from the user or a PR never reaches a command line: the title of a PR report comes from pr.json, the
     // subject of any other from the run's own meta.json (the branch name capture cut to a safe alphabet).
@@ -777,7 +801,8 @@ function buildData(runDir, subject, previousFile, extra = {}) {
       removed: stats.removed,
       specs: specIds.length > 0 ? specIds.join(", ") : "none",
     },
-    checks: checksOf(existsSync(checksFile) ? readJson(checksFile) : engineChecks(runDir, meta, ready.ok, reportState), extra.prDir),
+    checks,
+    resultClaims: resultClaimsOf([...defects, ...unproven], checks),
     clean,
     followUp: readOptional(join(out, "follow-up.json"), []),
     previous: loadPrevious(previousFile),
