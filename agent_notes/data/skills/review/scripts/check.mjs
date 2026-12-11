@@ -33,7 +33,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "n
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { reportRuleErrors } from "./reportRules.mjs";
-import { REASON_MAX as VERDICT_REASON_MAX, cut, heavy, shapeFindings, shapeMerged, verdictLine, verdictOf } from "./verdict.mjs";
+import { REASON_MAX as VERDICT_REASON_MAX, cut, heavy, oneLine as flatten, shapeFindings, shapeMerged, verdictLine, verdictOf } from "./verdict.mjs";
 
 /** Keywords that carry no validation meaning. */
 const ANNOTATIONS = new Set(["$schema", "title", "description"]);
@@ -273,7 +273,7 @@ function runRootOf(file) {
 
 export const AXES = ["falsifiability", "correctness", "security", "radius", "delivery", "standards", "spec"];
 
-const oneLine = (text) => clean(text).replace(/\s+/g, " ").trim();
+const oneLine = (text) => flatten(clean(text));
 
 const REASON_MAX = 200;
 const capped = (text) => {

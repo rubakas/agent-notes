@@ -34,6 +34,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { oneLine as flatten } from "../verdict.mjs";
 import { freeReportPath } from "./reportPath.mjs";
 import {
   Fail,
@@ -68,7 +69,7 @@ const PR_VIEW_FIELDS = "number,title,body,url,author,baseRefName,headRefName,hea
 const TICKET_RE = /^[1-9][0-9]{0,6}$/;
 const SLUG_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+const oneLine = (text) => flatten(text).slice(0, 400);
 const pad = (n) => String(n).padStart(2, "0");
 const today = () => {
   const d = new Date();

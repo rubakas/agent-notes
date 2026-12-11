@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { verdictOfRun } from "./check.mjs";
+import { oneLine } from "./verdict.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
@@ -40,7 +41,6 @@ const USAGE =
 const VALUE_FLAGS = ["--stage", "--result", "--usage", "--pr-dir", "--date", "--previous", "--out", "--checks", "--follow-up"];
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 /** A JSON string holding JSON is read through, a few times at most. */
 function unstring(value) {
