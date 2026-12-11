@@ -313,6 +313,24 @@ def remove_matching_allow_entries(settings_path: Path, prefix: str) -> None:
     remove_allow_entries_where(settings_path, lambda entry: _is_ours(entry, prefix))
 
 
+def set_setting(settings_path: Path, key: str, value) -> None:
+    """Set a top-level settings key (idempotent)."""
+    data = _load_settings(settings_path)
+    if data is None or (key in data and data[key] == value):
+        return
+    data[key] = value
+    _write(settings_path, data)
+
+
+def remove_setting(settings_path: Path, key: str) -> None:
+    """Remove a top-level settings key. No-op if absent."""
+    data = _load_settings(settings_path)
+    if not data or key not in data:
+        return
+    del data[key]
+    _write(settings_path, data)
+
+
 def has_allow_entry(settings_path: Path, pattern: str) -> bool:
     data = _load_settings(settings_path, consequence=None)
     allow = _allow_list(data) if data else None

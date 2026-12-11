@@ -200,12 +200,13 @@ class TestUninstallRemovesAllHooksAndPermissions:
         session_start_hooks = settings.get("hooks", {}).get("SessionStart", [])
         assert session_start_hooks, "SessionStart hooks must exist after install"
 
-        # Brain hooks
+        # Brain hooks and the auto memory switch
         for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START),
                                ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
                                ("SessionEnd", Hooks.BRAIN_SESSION_END)):
             assert _has_hook(settings, event, Hooks.fail_open(command)), \
                 f"{event} brain hook must be installed for the brain backend"
+        assert settings["autoMemoryEnabled"] is False
 
         # Stop cost-report hook
         assert _has_hook(settings, "Stop", Hooks.COST_REPORT), \
@@ -252,12 +253,13 @@ class TestUninstallRemovesAllHooksAndPermissions:
                 assert "agent-notes" not in cmd and "agent-notes-context" not in cmd, \
                     f"agent-notes SessionStart hook '{cmd}' was not removed"
 
-        # Brain hooks gone
+        # Brain hooks and the auto memory switch gone
         for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START),
                                ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
                                ("SessionEnd", Hooks.BRAIN_SESSION_END)):
             assert not _has_hook(settings_after, event, Hooks.fail_open(command)), \
                 f"{event} brain hook must be removed by uninstall"
+        assert "autoMemoryEnabled" not in settings_after
 
         # Stop cost-report hook gone
         assert not _has_hook(settings_after, "Stop", Hooks.COST_REPORT), \

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+AUTO_MEMORY_KEY = "autoMemoryEnabled"
 _LEGACY_ALLOW = ("Bash(agent-notes memory *)", "Bash(agent-notes hook memory-bridge)")
 
 
@@ -25,11 +26,12 @@ def install_memory_hooks(
 ) -> None:
     """Install (or remove) the memory hooks for the chosen backend.
 
-    "brain" installs the three brain hooks when the CLI supports them. Built-in installs no
-    memory hooks and removes the brain hooks. The legacy memory-bridge hooks of older versions
-    are always removed.
+    "brain" installs the three brain hooks when the CLI supports them and turns Claude Code's
+    auto memory off. Built-in installs no memory hooks and removes the brain hooks; the auto
+    memory setting is removed only when the brain was on before. The legacy memory-bridge hooks
+    of older versions are always removed.
     """
-    from ..services.settings_writer import install_hook
+    from ..services.settings_writer import install_hook, remove_setting, set_setting
     from ..constants import Hooks
 
     _remove_legacy_memory_bridge_hooks(settings_path)
@@ -41,8 +43,25 @@ def install_memory_hooks(
                      timeout=Hooks.BRAIN_FAST_TIMEOUT, legacy=Hooks.BRAIN_PROMPT)
         install_hook(settings_path, "SessionEnd", Hooks.fail_open(Hooks.BRAIN_SESSION_END),
                      timeout=Hooks.BRAIN_SESSION_END_TIMEOUT, legacy=Hooks.BRAIN_SESSION_END)
+        set_setting(settings_path, AUTO_MEMORY_KEY, False)
     else:
+        if _brain_was_on(settings_path):
+            remove_setting(settings_path, AUTO_MEMORY_KEY)
         _remove_brain_hooks(settings_path)
+
+
+def _brain_was_on(settings_path: Path) -> bool:
+    """The brain is the saved backend, or its SessionStart hook is still in settings.json."""
+    from ..services.settings_writer import has_hook
+    from ..services.state_store import load_state
+    from ..constants import Hooks
+
+    state = load_state()
+    if state is not None and state.memory.backend == "brain":
+        return True
+    command = Hooks.BRAIN_SESSION_START
+    return has_hook(settings_path, "SessionStart", Hooks.fail_open(command)) \
+        or has_hook(settings_path, "SessionStart", command)
 
 
 def _remove_legacy_memory_bridge_hooks(settings_path: Path) -> None:
@@ -67,8 +86,12 @@ def _remove_brain_hooks(settings_path: Path) -> None:
 
 
 def uninstall_memory_hooks(settings_path: Path) -> None:
-    """Remove the brain hooks (both hook forms, and the legacy memory-bridge hooks)."""
+    """Remove the brain hooks and the auto memory setting (both hook forms, and the legacy memory-bridge hooks)."""
+    from ..services.settings_writer import remove_setting
+
     _remove_legacy_memory_bridge_hooks(settings_path)
+    if _brain_was_on(settings_path):
+        remove_setting(settings_path, AUTO_MEMORY_KEY)
     _remove_brain_hooks(settings_path)
 
 

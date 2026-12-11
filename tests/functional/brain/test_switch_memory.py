@@ -65,6 +65,7 @@ def test_brain_switch_on_survives_a_reinstall_and_switches_off(box):
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1]
     assert Hooks.BRAIN_ALLOW in box.allow
     assert not [e for e in box.allow if e.startswith(("Write(", "Edit(")) and str(brain) in e]
+    assert json.loads(box.settings_text)["autoMemoryEnabled"] is False
     assert brain.is_dir()
 
     doctor = box.run("doctor")
@@ -88,6 +89,7 @@ def test_brain_switch_on_survives_a_reinstall_and_switches_off(box):
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [0, 0, 0]
     assert Hooks.BRAIN_ALLOW not in box.allow
     assert not [e for e in box.allow if str(brain) in e]
+    assert "autoMemoryEnabled" not in json.loads(box.settings_text)
     assert brain.is_dir() and list(brain.rglob("*.md"))
 
     back = box.run("config", "memory", stdin="2\n\ny\n")
