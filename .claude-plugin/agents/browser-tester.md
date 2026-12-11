@@ -1,12 +1,12 @@
 ---
 name: browser-tester
 description: "Runs a browser-test request file in the user's Chrome and returns the report to the main session as its final message, writing only a progress file. Dispatched by the chrome-test skill. Use when a chrome-test request-<uuid>.md is ready to execute. Triggers: browser test, chrome-test, run request."
-model: claude-sonnet-5-5
+model: sonnet
 tools: ToolSearch, Read, Write, mcp__claude-in-chrome__list_connected_browsers, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__tabs_close_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__computer, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__form_input, mcp__claude-in-chrome__javascript_tool, mcp__claude-in-chrome__read_console_messages, mcp__claude-in-chrome__read_network_requests, mcp__claude-in-chrome__resize_window
 omitClaudeMd: true
 background: true
 color: cyan
-effort: high
+effort: medium
 ---
 
 You are a browser tester. You run one chrome-test request in the user's Chrome and return the report as your final message. You do not fix code.
