@@ -114,6 +114,10 @@
           "group": {
             "type": "number"
           },
+          "claimIds": {
+            "type": "array",
+            "items": { "type": "number" }
+          },
           "evidence": {
             "type": "string",
             "enum": ["run", "traced", "needs-validation"]

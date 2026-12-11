@@ -189,6 +189,34 @@ describe("the engine judges its writeup with the check's own rules", () => {
     }
   });
 
+  describe("two entries of one place are two defects", () => {
+    const place = [
+      entry({ group: 1, claim: "Correctness: a non-string title raises an uncaught error", line: 67 }),
+      entry({ group: 1, claim: "Correctness: ids are reused after the highest id is deleted", line: 11, file: "app/db.py" }),
+    ];
+
+    it("a writeup that merges them is asked again with the violation named, and then no merged report is kept", async () => {
+      const { value, logs, calls, attempts } = await runEngine(place, () => ({ findings: [written("Rename mishandles its input", 0, 1)], questions: [], nits: [] }));
+      assert.equal(attempts(), 2);
+      const retry = calls.filter((call) => call.label.includes("writeup"))[1].prompt;
+      assert.match(retry, /- finding 1: entries 0 and 1 are different defects in the same place \(group 1\); write one finding per entry/);
+      assert.equal("report" in value, false, "the report is drawn from the entries, one finding each");
+      assert.ok(logs.some((line) => /writeup still breaks 1 rule \(findings\/0: entries 0 and 1 are different defects in the same place/.test(line)), logs.join("\n"));
+    });
+
+    it("a writeup that keeps them apart at the retry is used as written", async () => {
+      const { value, attempts } = await runEngine(place, (n) => ({ findings: n === 1 ? [written("Rename mishandles its input", 0, 1)] : [written("Non-string title crashes", 0), written("Ids are reused after deletes", 1)], questions: [], nits: [] }));
+      assert.equal(attempts(), 2);
+      assert.deepEqual(value.report.findings.map((finding) => finding.sources), [[0], [1]]);
+      assert.deepEqual(checkReport({ codeReviewFindings: place }, value.report), []);
+    });
+
+    it("entries of different places, or with no place, may still be one finding", () => {
+      const entries = [entry({ group: 1 }), entry({ group: 2, claim: "Correctness: the same defect seen from a test", file: "tests/t.py" }), entry({ claim: "no place" })];
+      assert.deepEqual(reportRuleErrors(entries, completeReport(entries, { findings: [written("One defect", 0, 1, 2)], questions: [], nits: [] })), []);
+    });
+  });
+
   it("a clean writeup is asked once and not logged as a problem", async () => {
     const { value, logs, attempts } = await runEngine(one, () => ({ findings: [written("A guard is dropped", 0)], questions: [], nits: [] }));
     assert.equal(attempts(), 1);

@@ -211,7 +211,7 @@ const VERIFY_EXTRA =
   '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`. `evidence` is required on every entry and says how far you got. `traced`: you can quote the whole path from the entry point to the wrong outcome with file:line at each hop: where the input arrives (`probes.reachability`), the guard you checked (`probes.guard`: the line that would stop it, or the named search that found none) and the sink that goes wrong (`file`, `line`, `quote`); `probes.callers` filled too, and no probe marked `unverified`. `run`: you executed a command that shows it; give the command and what it printed in `repro`. `needs-validation`: anything less, such as a hop you could not quote, a probe you had to mark `unverified`, or a fact outside the source (configuration, a live service, data). Never lower the severity for it: keep the severity the defect would have if it holds, set `evidence` to `needs-validation` and `howToValidate` to the exact command or experiment that would settle it. A finding that needs validation blocks nothing and is listed apart, so it is not a way out of a verdict you can reach: when the path reads through, it is `traced`. For a DECLINED entry, `traced` means you read the guard that closes it.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
 // Appended to the verify prompt only when the findings arrive deduplicated.
 const VERIFY_GROUPS =
-  '\n\n<input>\nThe findings of this call arrive deduplicated: each numbered entry \x60[g<n>]\x60 is ONE defect that one or more steps reported, with its location, whether it is about code or about a test, the severity first proposed and a one-sentence claim; the \x60also reported\x60 lines are the other wordings of the same defect. Settle each entry once and write exactly one entry per \x60[g<n>]\x60 in your output, with \x60group\x60 set to its number n; none vanishes and none is split. The sentence is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
+  '\n\n<input>\nThe findings of this call arrive grouped by place: each numbered entry \x60[g<n>]\x60 is ONE PLACE in the code (a file and lines, about code or about a test) with every claim the steps raised about it, each tagged \x60[c<k> <severity>]\x60 with its own proposed severity. A place is not a defect: one function can hold several defects with different causes, failure scenarios and fixes, and the grouping only saves reading the same lines twice. Settle every claim, and write ONE ENTRY PER DISTINCT DEFECT. Two claims are the same defect only if they share the cause and the fix; a different failure scenario with a different fix is a different defect even on the same line, and gets its own entry. Set \x60group\x60 on every entry to the number n of its place, and \x60claimIds\x60 to the numbers k of every claim the entry settles, the duplicates it absorbs included; a DECLINED entry lists the claims it declines, with the reason. Every claim of a place appears in exactly one entry\'s \x60claimIds\x60; none vanishes. Give each entry the severity it earns on its own merits, not the place\'s highest: a defect that only crashes on bad input is not critical because its neighbour is. The sentence of a claim is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
 // The pointers below are substituted for EVERY occurrence of their placeholder, prose
 // mentions included, so each reads as a noun phrase.
 // What each step is told to read of the material. A pointer holds no parenthesis inside its brackets.
@@ -557,11 +557,12 @@ if (indexed === null) {
     verify = mergeVerify(await parallel(calls))
   }
 } else {
-  // One entry per defect: the findings merged across steps and parts, verified in chunks by file.
+  // The findings of all steps and parts, grouped by place (a batching device, not one defect) and verified in chunks by
+  // file: the verifier writes one entry per distinct defect in a place and accounts for every claim.
   const groups = dedupeEntries(indexed.entries)
   const chunks = chunkGroups(groups)
   verifyCalls = chunks.length
-  say(plural(indexed.entries.length, 'finding') + ' merged into ' + groups.length + ', verifying in ' + plural(chunks.length, 'call'))
+  say(plural(indexed.entries.length, 'finding') + ' grouped into ' + plural(groups.length, 'place') + ', verifying in ' + plural(chunks.length, 'call'))
   const chunkVars = (chunk, i) => {
     const forDim = (dim) => {
       const own = chunk.filter((group) => group.dim === dim)
@@ -600,6 +601,8 @@ if (indexed === null) {
       end: group.end,
       sources: group.sources,
       dims: group.sources.map((i) => indexed.entries[i].dim).filter((dim, at, all) => all.indexOf(dim) === at).sort(),
+      // which step raised each claim: an entry that settles only some of the place's claims is attributed to theirs
+      claimDims: Object.fromEntries(group.sources.map((i) => [String(i), indexed.entries[i].dim])),
     })),
     chunks: chunks.length,
   }
@@ -751,7 +754,7 @@ for (const axis of ['falsifiability', 'correctness', 'security', 'radius', 'deli
 if (PARTS.length > 0) coverage.notes = ['reviewed in ' + PARTS.length + ' parts'].concat(PART_NOTES)
 if (dedupeSummary) {
   coverage.notes = (coverage.notes || []).concat(
-    dedupeSummary.entries + ' reported finding(s) merged into ' + dedupeSummary.groups.length + ' entr' + (dedupeSummary.groups.length === 1 ? 'y' : 'ies') + ', verified in ' + dedupeSummary.chunks + ' call(s)'
+    dedupeSummary.entries + ' reported finding(s) grouped into ' + dedupeSummary.groups.length + ' place' + (dedupeSummary.groups.length === 1 ? '' : 's') + ', verified in ' + dedupeSummary.chunks + ' call(s)'
   )
 } else if (PARTS.length > 0) {
   coverage.notes.push('a finder gave no readable findings index: the findings were verified without deduplication')

@@ -330,6 +330,62 @@ describe("checked and clean, derived from the steps behind each surviving findin
   });
 });
 
+describe("one place, several defects: the places are a batching device, never one defect", () => {
+  const PLACE = "todoapp/handlers.py";
+  const defect = (n, claim, over = {}) => entry({ claim, file: PLACE, line: 60 + n, group: 1, severity: "minor", ...over });
+  const place = (count, over = {}) => ({ id: 1, file: PLACE, start: 61, end: 82, sources: Array.from({ length: count }, (_, i) => i), dims: ["correctness"], claimDims: Object.fromEntries(Array.from({ length: count }, (_, i) => [String(i), "correctness"])), ...over });
+  const run = (entries, count, over = {}) => {
+    const coverage = { ran: ALL_AXES, failed: [], skipped: [], notes: [`${count} reported finding(s) grouped into 1 place, verified in 1 call(s)`] };
+    const dir = runDir(entries, { coverage });
+    writeFileSync(join(dir, "out", "dedupe.json"), JSON.stringify({ entries: count, groups: [place(count, over)], chunks: 1 }));
+    return render(dir);
+  };
+  const findings = (text) => text.match(/^### \S+ F-\d+ /gmu) ?? [];
+
+  it("three distinct defects and two duplicates in one place are three findings, and the claims add up", () => {
+    const text = run(
+      [
+        defect(1, "Correctness: a non-string title raises an uncaught error", { claimIds: [0, 3], severity: "major" }),
+        defect(2, "Correctness: a todo deleted during a rename crashes the re-fetch", { claimIds: [1] }),
+        defect(3, "Correctness: ids are reused after the highest id is deleted", { claimIds: [2, 4], severity: "major" }),
+      ],
+      5
+    );
+    assert.equal(findings(text).length, 3, text);
+    assert.match(text, /5 claims raised by the steps · 2 merged as duplicates · 0 declined by verification\n/);
+    assert.doesNotMatch(text, /not accounted for/);
+  });
+
+  it("a declined claim is counted as declined, with the claims it declines, and the sum still reaches the raised ones", () => {
+    const text = run(
+      [
+        defect(1, "Correctness: a non-string title raises an uncaught error", { claimIds: [0, 1] }),
+        defect(2, "Correctness: the owner is not compared", { claimIds: [2], verdict: "DECLINED", severity: "major" }),
+        defect(3, "Correctness: ids are reused", { claimIds: [3] }),
+      ],
+      5
+    );
+    assert.equal(findings(text).length, 2);
+    assert.match(text, /5 claims raised by the steps · 1 merged as duplicates · 1 declined by verification · 1 not accounted for by the verifier\n/);
+  });
+
+  it("a claim no entry lists is said, never silently added to the duplicates", () => {
+    const text = run([defect(1, "Correctness: a crash", { claimIds: [0] })], 3);
+    assert.match(text, /3 claims raised by the steps · 0 merged as duplicates · 0 declined by verification · 2 not accounted for by the verifier\n/);
+  });
+
+  it("an entry is attributed to the steps behind the claims it settles, not to the whole place", () => {
+    const dir = runDir([defect(1, "A crash on a bad title", { claimIds: [0] }), defect(2, "Unused import left behind", { claimIds: [1], verdict: "DECLINED" })], {
+      coverage: { ran: ALL_AXES, failed: [], skipped: [], notes: ["2 reported finding(s) grouped into 1 place, verified in 1 call(s)"] },
+    });
+    writeFileSync(join(dir, "out", "dedupe.json"), JSON.stringify({ entries: 2, groups: [place(2, { dims: ["correctness", "standards"], claimDims: { 0: "correctness", 1: "standards" } })], chunks: 1 }));
+    const section = (text) => text.slice(text.indexOf("## Checked and clean"), text.indexOf("## Dropped claims"));
+    const text = render(dir);
+    assert.doesNotMatch(section(text), /\| Correctness \|/, "its claim survived");
+    assert.match(section(text), /\| Standards \|/, "the standards claim of the same place was declined: nothing of it survived");
+  });
+});
+
 describe("a finding that states a test or CI result nobody ran", () => {
   const checksRow = (text) => text.split("\n").find((line) => line.startsWith("| **Checks** |")) ?? "";
   const verdictRow = (text) => text.split("\n").find((line) => line.startsWith("| **Verdict** |")) ?? "";

@@ -110,7 +110,7 @@ describe("dedupeEntries", () => {
     const groups = dedupeEntries([entry("b.py", 3, 3, "late"), entry("a.py", 9, 9, "early primary claim"), entry("a.py", 9, 9, "short")]);
     assert.deepEqual(groups.map((g) => [g.id, g.file]), [[1, "a.py"], [2, "b.py"]]);
     const text = renderGroups(groups);
-    assert.match(text, /^\[g1\] a\.py:9 \| about code \| proposed major \| early primary claim\n    also reported: short\n\[g2\] b\.py:3 /);
+    assert.match(text, /^\[g1\] a\.py:9 \| about code \| highest proposed major \| \[c\d+ major\] early primary claim\n    other claim: \[c\d+ major\] short\n\[g2\] b\.py:3 /);
   });
 });
 
@@ -179,14 +179,16 @@ describe("the engine with deduplication", () => {
     assert.equal(verifies[0].opts.label, "verify");
     const prompt = verifies[0].prompt;
     assert.equal((prompt.match(/\[g\d+\]/g) || []).length, 2);
-    assert.match(prompt, /\[g1\] a\.py:10-14 \| about code \| proposed blocking \| Unchecked input reaches the handler/);
-    assert.match(prompt, /also reported: The handler drops the guard/);
-    assert.match(prompt, /write exactly one entry per `\[g<n>\]`/);
+    assert.match(prompt, /\[g1\] a\.py:10-14 \| about code \| highest proposed blocking \| \[c\d+ blocking\] Unchecked input reaches the handler/);
+    assert.match(prompt, /other claim: \[c\d+ major\] The handler drops the guard/);
+    assert.match(prompt, /ONE ENTRY PER DISTINCT DEFECT/);
+    assert.match(prompt, /A place is not a defect/);
     assert.equal(value.dedupe.entries, 3);
     assert.deepEqual(value.dedupe.groups.map((g) => [g.id, g.file, g.sources]), [[1, "a.py", [0, 2]], [2, "b.py", [1]]]);
-    assert.ok(value.coverage.notes.includes("3 reported finding(s) merged into 2 entries, verified in 1 call(s)"));
+    assert.ok(value.coverage.notes.includes("3 reported finding(s) grouped into 2 places, verified in 1 call(s)"));
     assert.deepEqual(value.dedupe.groups.map((g) => g.dims), [["correctness", "security"], ["correctness"]], "the steps behind each group, for the report's checked-and-clean list");
-    assert.match(prompt, /with `group` set to its number n/);
+    assert.match(prompt, /Set `group` on every entry to the number n of its place, and `claimIds`/);
+    assert.deepEqual(value.dedupe.groups.map((g) => Object.keys(g.claimDims).length), [2, 1], "which step raised each claim");
   });
 
   it("carries a failed finder's marker to the verifier once, in the first chunk", async () => {
@@ -228,7 +230,7 @@ describe("the engine with deduplication", () => {
       label === "standards" ? index(["FINDING 1 | a.py:1 | code | nit | naming rule broken"]) : label === "falsifiability" || label === "correctness" || label === "security" ? index([]) : undefined
     );
     const prompt = calls.find((call) => call.opts.label === "verify").prompt;
-    assert.match(prompt, /\[g1\] a\.py:1 \| about code \| proposed nit \| Standards: naming rule broken/);
+    assert.match(prompt, /\[g1\] a\.py:1 \| about code \| highest proposed nit \| \[c\d+ nit\] Standards: naming rule broken/);
     assert.match(prompt, /The spec step did not run: no spec sources were provided/);
   });
 });
