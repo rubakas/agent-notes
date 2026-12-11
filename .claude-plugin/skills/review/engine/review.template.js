@@ -657,8 +657,10 @@ const entryLines =
 // The writeup returns prose and groupings only (references/schemas/writeup.json); completeReport fills in everything the
 // entries determine, and reportRuleErrors, the function check.mjs uses, judges the result. A writeup that breaks a rule
 // is asked once more with the violations listed verbatim; if it still does, a title that is too long is cut at eight
-// words (the one repair that cannot change what a finding says) and the report is judged again; anything else left
-// means no writeup, and the report is drawn from the verifier's entries. It never ends in a report that fails its check.
+// words (it can drop a qualifier from the end of a title; the other fields of the finding carry the meaning) and the
+// report is judged again; anything else left means no writeup, and the report is drawn from the verifier's entries. When
+// the retry returns nothing at all, the first answer is repaired the same way instead of falling back at once. It never
+// ends in a report that fails its check.
 const WRITEUP_ENTRIES = verify && Array.isArray(verify.codeReviewFindings) ? verify.codeReviewFindings : []
 async function askWriteup(violations) {
   const prompt =
@@ -676,10 +678,16 @@ async function askWriteup(violations) {
 }
 async function writeup() {
   try {
-    let attempt = await askWriteup(null)
-    if (attempt.report && attempt.errors.length > 0) {
-      log('writeup broke ' + plural(attempt.errors.length, 'rule') + ' (' + attempt.errors[0] + '), asking again with the violations listed')
-      attempt = await askWriteup(attempt.errors)
+    const first = await askWriteup(null)
+    let attempt = first
+    if (first.report && first.errors.length > 0) {
+      log('writeup broke ' + plural(first.errors.length, 'rule') + ' (' + first.errors[0] + '), asking again with the violations listed')
+      attempt = await askWriteup(first.errors)
+      if (attempt.none) {
+        // The retry gave nothing: what the first answer broke may still be repairable (a title that is too long).
+        log('writeup retry ' + attempt.none + ' - repairing the first answer instead')
+        attempt = first
+      }
     }
     if (attempt.none) {
       log('writeup ' + attempt.none + ' - the report will be drawn from the verifier entries')

@@ -157,6 +157,21 @@ describe("the engine judges its writeup with the check's own rules", () => {
     assert.deepEqual(checkReport({ codeReviewFindings: one }, value.report), []);
   });
 
+  it("when the retry returns nothing, the first answer is repaired (a long title cut) instead of dropping the report", async () => {
+    const { value, logs, attempts } = await runEngine(one, (n) => (n === 1 ? { findings: [written(words(11), 0)], questions: [], nits: [] } : null));
+    assert.equal(attempts(), 2);
+    assert.equal(value.report.findings[0].title, words(8));
+    assert.ok(logs.some((line) => /writeup retry returned no output - repairing the first answer instead/.test(line)), logs.join("\n"));
+    assert.ok(logs.some((line) => /^writeup repaired: title of finding 1 cut to eight words/.test(line)));
+    assert.deepEqual(checkReport({ codeReviewFindings: one }, value.report), []);
+  });
+
+  it("when the retry returns nothing and the first answer broke a rule with no safe repair, there is still no report", async () => {
+    const { value, logs } = await runEngine([entry(), entry({ claim: "Security: another" })], (n) => (n === 1 ? { findings: [written("A guard is dropped", 0)], questions: [], nits: [] } : null));
+    assert.equal("report" in value, false);
+    assert.ok(logs.some((line) => /writeup still breaks 1 rule/.test(line)), logs.join("\n"));
+  });
+
   it("a rule with no safe repair, broken twice, leaves no report: the report is drawn from the verifier's entries", async () => {
     const { value, logs, attempts } = await runEngine([entry(), entry({ claim: "Security: another" })], () => ({ findings: [written("A guard is dropped", 0)], questions: [], nits: [] }));
     assert.equal(attempts(), 2);

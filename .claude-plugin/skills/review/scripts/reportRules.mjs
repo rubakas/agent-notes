@@ -192,7 +192,10 @@ export function completeReport(entries, draft) {
   };
 }
 
-/** A title longer than eight words is cut at eight. Returns the repaired titles, as messages, for the log. */
+/**
+ * A title longer than eight words is cut at eight. The cut can drop a qualifier from the end of the title; the finding's
+ * other fields (what, why, fix) carry its meaning. Returns the repaired titles, as messages, for the log.
+ */
 export function cutTitles(report) {
   const cut = [];
   ruleList(report.findings).forEach((finding, i) => {
