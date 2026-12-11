@@ -8,6 +8,14 @@
 # to <logdir>/checks-skipped.txt and printed. Any other first argument exits 2.
 # Every log ends with EXIT=<code>. Output goes to files, never a pipe, so codes stay real.
 # Exits 0 when every command ran, whatever their codes; judge green by the EXIT lines.
+#
+# Suite and lint runs of one repository never overlap (the PR worktrees share a test database): they take a lock, one per
+# config file, a directory under ${TMPDIR:-/tmp}. A second caller prints one line, "waiting for the checks of PR #<x>",
+# and polls until the lock is free. The lock is stale, and taken over, when the pid that holds it is gone or it is older
+# than the config's "checksTimeoutSeconds" (default 3600). After RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the
+# script gives up: it prints "checks not run: another run held the lock", writes <logdir>/checks-not-run.txt and exits 4.
+# The config key "parallel_checks": true turns the lock off, for repositories whose suites are isolated.
+# RUN_CHECKS_POLL_SECONDS (default 5) is the polling interval. The setup phase takes no lock.
 
 setopt extendedglob
 
@@ -39,6 +47,66 @@ if [[ $origin == --fork ]]; then
     exit 0
   fi
 fi
+
+config_value() {
+  node -e '
+    const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const v = c[process.argv[2]];
+    console.log(v === undefined ? "" : String(v));
+  ' "$config" "$1"
+}
+
+lock=
+release_lock() {
+  [[ -n $lock && -f $lock/pid && $(<"$lock/pid") == $$ ]] && rm -rf "$lock"
+  return 0
+}
+
+take_lock() {
+  [[ $(config_value parallel_checks) == true ]] && return 0
+  local key=$(print -rn -- "${config:A}" | cksum | cut -d' ' -f1)
+  local dir=${TMPDIR:-/tmp}
+  lock=${dir%/}/agent-notes-review-checks-$key.lock
+  local timeout=$(config_value checksTimeoutSeconds)
+  [[ $timeout == <1-> ]] || timeout=3600
+  local wait_limit=${RUN_CHECKS_WAIT_SECONDS:-1800} poll=${RUN_CHECKS_POLL_SECONDS:-5}
+  local waited=0 told=0 holder started now
+  while true; do
+    if mkdir "$lock" 2>/dev/null; then
+      print $$ > "$lock/pid"
+      print "PR #${worktree:t}" > "$lock/pr"
+      date +%s > "$lock/started"
+      return 0
+    fi
+    holder=$(<"$lock/pid" 2>/dev/null)
+    started=$(<"$lock/started" 2>/dev/null)
+    now=$(date +%s)
+    # A lock with no pid yet is one being made right now: it counts as held.
+    if [[ -n $holder ]] && { ! kill -0 "$holder" 2>/dev/null || { [[ -n $started ]] && (( now - started > timeout )); }; }; then
+      # Stale: moved aside in one step, so of several callers only one takes it over.
+      mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
+      continue
+    fi
+    if (( waited >= wait_limit )); then
+      local why="checks not run: another run held the lock ($(<"$lock/pr" 2>/dev/null), pid $holder)"
+      print "$why" > "$logdir/checks-not-run.txt"
+      print "$why"
+      lock=
+      exit 4
+    fi
+    if (( ! told )); then
+      print "waiting for the checks of $(<"$lock/pr" 2>/dev/null || print another run)"
+      told=1
+    fi
+    sleep $poll
+    waited=$(( waited + poll ))
+  done
+}
+
+# The traps are set here, not in take_lock: in zsh an EXIT trap set inside a function runs when the function returns.
+trap release_lock EXIT
+trap 'exit 130' INT TERM
+[[ $only == setup ]] || take_lock
 
 # One command per line; the config's commands contain no newlines.
 read_cmds() {

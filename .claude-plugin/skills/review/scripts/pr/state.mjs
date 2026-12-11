@@ -243,6 +243,8 @@ export function loadConfig(root, opts) {
     suiteGuard: [(value) => typeof value === "string", "a string"],
     runChecksOnForks: [(value) => typeof value === "boolean", "a boolean"],
     includeDrafts: [(value) => typeof value === "boolean", "a boolean"],
+    parallel_checks: [(value) => typeof value === "boolean", "a boolean"],
+    checksTimeoutSeconds: [(value) => Number.isInteger(value) && value >= 1, "a whole number of seconds"],
   };
   for (const [key, [valid, expected]] of Object.entries(shapes)) {
     if (key in cfg && !valid(cfg[key])) die(2, `${file}: "${key}" must be ${expected}`);

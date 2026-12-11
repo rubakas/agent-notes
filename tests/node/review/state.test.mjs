@@ -626,6 +626,9 @@ test("a config with the wrong type for a key stops the scan and names the key", 
     ["lint", [null]],
     ["runChecksOnForks", "true"],
     ["suiteGuard", 3],
+    ["parallel_checks", "yes"],
+    ["checksTimeoutSeconds", 0],
+    ["checksTimeoutSeconds", "60"],
   ];
   for (const [key, value] of cases) {
     const env = makeEnv(t, { [key]: value });
