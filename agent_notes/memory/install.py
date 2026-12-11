@@ -8,7 +8,9 @@ skill filtering by memory backend requirement.
 The hook command strings (Hooks.MEMORY_BRIDGE, Hooks.PRECOMPACT_MEMORY_BRIDGE)
 remain in constants.py — they are the *installed contract* matched by
 settings_writer.remove_hook for every user's settings.json, not the
-implementation. This module uses those constants and never re-defines them.
+implementation. settings.json holds their Hooks.fail_open form; the bare string is the
+older form that install rewrites and remove also matches. This module uses those
+constants and never re-defines them.
 """
 
 from __future__ import annotations
@@ -33,43 +35,54 @@ def install_memory_hooks(
     from ..constants import Hooks
 
     if memory_backend == "obsidian":
-        install_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
-        install_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        install_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE),
+                     legacy=Hooks.MEMORY_BRIDGE)
+        install_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE),
+                     legacy=Hooks.PRECOMPACT_MEMORY_BRIDGE)
     else:
-        remove_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
-        remove_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        _remove_memory_bridge_hooks(settings_path)
 
     if memory_backend == "brain" and brain_hooks:
-        install_hook(settings_path, "SessionStart", Hooks.BRAIN_SESSION_START,
-                     timeout=Hooks.BRAIN_FAST_TIMEOUT)
-        install_hook(settings_path, "UserPromptSubmit", Hooks.BRAIN_PROMPT,
-                     timeout=Hooks.BRAIN_FAST_TIMEOUT)
-        install_hook(settings_path, "SessionEnd", Hooks.BRAIN_SESSION_END,
-                     timeout=Hooks.BRAIN_SESSION_END_TIMEOUT)
+        install_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START),
+                     timeout=Hooks.BRAIN_FAST_TIMEOUT, legacy=Hooks.BRAIN_SESSION_START)
+        install_hook(settings_path, "UserPromptSubmit", Hooks.fail_open(Hooks.BRAIN_PROMPT),
+                     timeout=Hooks.BRAIN_FAST_TIMEOUT, legacy=Hooks.BRAIN_PROMPT)
+        install_hook(settings_path, "SessionEnd", Hooks.fail_open(Hooks.BRAIN_SESSION_END),
+                     timeout=Hooks.BRAIN_SESSION_END_TIMEOUT, legacy=Hooks.BRAIN_SESSION_END)
     else:
         _remove_brain_hooks(settings_path)
 
     # Clean up stale PostToolUse hooks from previous versions
-    remove_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
+    remove_hook(settings_path, "PostToolUse", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
+
+
+def _remove_memory_bridge_hooks(settings_path: Path) -> None:
+    from ..services.settings_writer import remove_hook
+    from ..constants import Hooks
+
+    remove_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
+    remove_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE),
+                legacy=Hooks.PRECOMPACT_MEMORY_BRIDGE)
 
 
 def _remove_brain_hooks(settings_path: Path) -> None:
     from ..services.settings_writer import remove_hook
     from ..constants import Hooks
 
-    remove_hook(settings_path, "SessionStart", Hooks.BRAIN_SESSION_START)
-    remove_hook(settings_path, "UserPromptSubmit", Hooks.BRAIN_PROMPT)
-    remove_hook(settings_path, "SessionEnd", Hooks.BRAIN_SESSION_END)
+    remove_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START),
+                legacy=Hooks.BRAIN_SESSION_START)
+    remove_hook(settings_path, "UserPromptSubmit", Hooks.fail_open(Hooks.BRAIN_PROMPT), legacy=Hooks.BRAIN_PROMPT)
+    remove_hook(settings_path, "SessionEnd", Hooks.fail_open(Hooks.BRAIN_SESSION_END),
+                legacy=Hooks.BRAIN_SESSION_END)
 
 
 def uninstall_memory_hooks(settings_path: Path) -> None:
-    """Remove the memory-bridge and brain hooks."""
+    """Remove the memory-bridge and brain hooks (both the fail-open and the older bare form)."""
     from ..services.settings_writer import remove_hook
     from ..constants import Hooks
 
-    remove_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
-    remove_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
-    remove_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
+    _remove_memory_bridge_hooks(settings_path)
+    remove_hook(settings_path, "PostToolUse", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
     _remove_brain_hooks(settings_path)
 
 

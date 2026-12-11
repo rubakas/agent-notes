@@ -47,14 +47,14 @@ class TestInstallRegistersMemoryBridge:
 
         _install_session_hook(mock_backend, "global", memory_backend="obsidian")
 
-        assert has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
+        assert has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
 
     def test_local_backend_skips_memory_bridge(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
 
         _install_session_hook(mock_backend, "global", memory_backend="local")
 
-        assert not has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
 
 
 class TestInstallRegistersCostReport:
@@ -101,17 +101,18 @@ class TestInstallCleansUpStaleHooks:
         _install_session_hook(mock_backend, "global", memory_backend="local")
 
         assert not has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
 
 
 class TestUninstallRemovesAllHooks:
     def test_removes_memory_bridge(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
         _install_session_hook(mock_backend, "global", memory_backend="obsidian")
-        assert has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
+        assert has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
 
         _uninstall_session_hook(mock_backend, "global")
 
-        assert not has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
 
     def test_removes_cost_report(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"

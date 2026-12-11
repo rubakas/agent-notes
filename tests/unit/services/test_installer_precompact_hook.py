@@ -63,21 +63,21 @@ class TestPrecompactHookInstall:
 
         _install_session_hook(mock_backend, "global", memory_backend="obsidian")
 
-        assert has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))
 
     def test_local_backend_skips_precompact_hook(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
 
         _install_session_hook(mock_backend, "global", memory_backend="local")
 
-        assert not has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))
 
     def test_non_capable_backend_skips_precompact_hook(self, mock_backend_no_stop_hook, tmp_path):
         settings_path = tmp_path / "settings.json"
 
         _install_session_hook(mock_backend_no_stop_hook, "global", memory_backend="obsidian")
 
-        assert not has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))
 
     def test_install_is_idempotent(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
@@ -91,7 +91,7 @@ class TestPrecompactHookInstall:
             h
             for entry in entries
             for h in entry.get("hooks", [])
-            if h.get("command") == Hooks.PRECOMPACT_MEMORY_BRIDGE
+            if h.get("command") == Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)
         ]
         assert len(matching) == 1, "PreCompact hook should be registered exactly once"
 
@@ -100,11 +100,11 @@ class TestPrecompactHookUninstall:
     def test_uninstall_removes_precompact_hook(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
         _install_session_hook(mock_backend, "global", memory_backend="obsidian")
-        assert has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))
 
         _uninstall_session_hook(mock_backend, "global")
 
-        assert not has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))
 
     def test_uninstall_preserves_user_keys(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
@@ -132,9 +132,9 @@ class TestPrecompactHookSwitchBackend:
         settings_path = tmp_path / "settings.json"
         # First install with obsidian
         _install_session_hook(mock_backend, "global", memory_backend="obsidian")
-        assert has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))
 
         # Re-install with local backend — should remove the precompact hook
         _install_session_hook(mock_backend, "global", memory_backend="local")
 
-        assert not has_hook(settings_path, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
+        assert not has_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE))

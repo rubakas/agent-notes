@@ -42,7 +42,8 @@ class Sandbox:
         return json.loads((self.home / "xdg" / "agent-notes" / "state.json").read_text())["memory"]
 
     def hook_count(self, command: str) -> int:
-        return self.settings_text.count(f'"{command}"')
+        """How many times settings.json holds the fail-open form of the bare *command*."""
+        return self.settings_text.count(f'"{Hooks.fail_open(command)}"')
 
 
 @pytest.fixture
