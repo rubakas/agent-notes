@@ -542,7 +542,8 @@ function engineChecks(runDir, meta, ready, reportState) {
     { name: "Verdict check", state: ready ? "PASS" : "FAIL", detail: "" },
     reportState,
   ];
-  const tree = spawnSync(process.execPath, [join(HERE, "capture.mjs"), "check-tree", runDir], { encoding: "utf8", cwd: meta.root && existsSync(meta.root) ? meta.root : runDir });
+  const recorded = join(out, "tree.json");
+  const tree = existsSync(recorded) ? { stdout: readFileSync(recorded, "utf8") } : spawnSync(process.execPath, [join(HERE, "capture.mjs"), "check-tree", runDir], { encoding: "utf8", cwd: meta.root && existsSync(meta.root) ? meta.root : runDir });
   try {
     const changed = JSON.parse(tree.stdout).changed;
     if (!Array.isArray(changed)) throw new Error("no comparison");

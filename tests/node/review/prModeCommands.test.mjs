@@ -89,7 +89,7 @@ for (const line of found) {
     }
     if (name === "finish.mjs") {
       assert.equal(positional.length, 1, `finish takes the run directory: ${line}`);
-      assert.ok(flags.includes("--result"), line);
+      assert.ok(flags.includes("--result") || flags.includes("--stage"), line);
     }
   });
 }

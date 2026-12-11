@@ -178,6 +178,36 @@ describe("finish.mjs on the live-run fixture", () => {
     assert.equal(r.status, 1);
   });
 
+  it("--stage tree records the comparison before the suite runs: a file the suite writes afterwards is not a change the review made", () => {
+    const run = capturedRun();
+    const staged = spawnSync(process.execPath, [FINISH, run.runDir, "--stage", "tree"], { cwd: run.root, encoding: "utf8", env: ENV });
+    assert.equal(staged.status, 0, staged.stdout + staged.stderr);
+    assert.deepEqual(JSON.parse(staged.stdout), { ok: true, stage: "tree", changed: [], errors: [] });
+    assert.deepEqual(JSON.parse(readFileSync(out(run, "tree.json"), "utf8")), { changed: [] });
+    // The stub suite writes an untracked file into the repository.
+    writeFileSync(join(run.root, "suite-artifact.log"), "written by the suite");
+    const r = runFinish(run, engineOutput());
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.json.checks.tree, "ok");
+    assert.deepEqual(r.json.changed, []);
+    assert.match(readFileSync(r.json.reportPath, "utf8"), /Working tree PASS \(unchanged\)/);
+    // Without the staged comparison the same file is a change (the old behaviour, kept for branch mode).
+    const plain = capturedRun();
+    writeFileSync(join(plain.root, "suite-artifact.log"), "written by the suite");
+    assert.equal(runFinish(plain, engineOutput()).json.checks.tree, "fail");
+  });
+
+  it("--stage tree on a tree the review did change says so: not ok, exit 1, and the finish that follows fails the tree check", () => {
+    const run = capturedRun();
+    writeFileSync(join(run.root, "stray.txt"), "left behind");
+    const staged = spawnSync(process.execPath, [FINISH, run.runDir, "--stage", "tree"], { cwd: run.root, encoding: "utf8", env: ENV });
+    assert.equal(staged.status, 1);
+    assert.deepEqual(JSON.parse(staged.stdout).changed, ["stray.txt"]);
+    const r = runFinish(run, engineOutput());
+    assert.equal(r.json.checks.tree, "fail");
+    assert.equal(spawnSync(process.execPath, [FINISH, run.runDir, "--stage", "other"], { encoding: "utf8" }).status, 2);
+  });
+
   it("--checks and --follow-up become the report's Checks row and follow-up section; --no-render writes no report", () => {
     const run = capturedRun();
     const checks = join(scratch, "my-checks.json");

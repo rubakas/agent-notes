@@ -13,7 +13,9 @@
 //   3. when report.json breaks its rules, sets it aside as out/report.rejected.json: the verdict and the report are
 //      then drawn from the verifier's own entries, and the report says so in a note at its top (a review never ends
 //      in "report check failed, fix the engine by hand");
-//   4. runs check.mjs verdict (writes out/verdict.txt) and capture.mjs check-tree;
+//   4. runs check.mjs verdict (writes out/verdict.txt) and takes the working-tree comparison from out/tree.json when
+//      `finish.mjs <runDir> --stage tree` recorded one (PR mode does, right after the engine and before the suite runs,
+//      so a suite that writes a file does not read as a change the review made), else runs capture.mjs check-tree now;
 //   5. writes out/checks.json when --checks is given (the engine's own four checks first, then the entries of that
 //      file: suite, lint, CI, conflicts) and out/follow-up.json from --follow-up;
 //   6. renders the report with report.mjs, unless --no-render.
@@ -34,8 +36,8 @@ import { verdictOfRun } from "./check.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
-  "usage: finish.mjs <runDir> --result <file> [--usage <agents>,<tokens>,<seconds>] [--pr-dir <dir> --date <YYYY-MM-DD>] [--previous <report.md>] [--out <file>] [--checks <file>] [--follow-up <file>] [--no-render]\n";
-const VALUE_FLAGS = ["--result", "--usage", "--pr-dir", "--date", "--previous", "--out", "--checks", "--follow-up"];
+  "usage: finish.mjs <runDir> --stage tree   (record the working-tree comparison before the suite runs)\n       finish.mjs <runDir> --result <file> [--usage <agents>,<tokens>,<seconds>] [--pr-dir <dir> --date <YYYY-MM-DD>] [--previous <report.md>] [--out <file>] [--checks <file>] [--follow-up <file>] [--no-render]\n";
+const VALUE_FLAGS = ["--stage", "--result", "--usage", "--pr-dir", "--date", "--previous", "--out", "--checks", "--follow-up"];
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -75,10 +77,32 @@ function parseArgs(argv) {
       return undefined;
     }
   }
-  return runDir && !runDir.startsWith("--") && opts.result !== undefined ? { runDir: resolve(runDir), opts } : undefined;
+  if (opts.stage !== undefined && opts.stage !== "tree") return undefined;
+  return runDir && !runDir.startsWith("--") && (opts.result !== undefined || opts.stage === "tree") ? { runDir: resolve(runDir), opts } : undefined;
 }
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+
+/** The working-tree paths that differ from before the review: capture.mjs check-tree, run in the reviewed repository. */
+function compareTree(runDir) {
+  const meta = readJson(join(runDir, "meta.json"));
+  const tree = node("capture.mjs", ["check-tree", runDir], meta.root && existsSync(meta.root) ? meta.root : runDir);
+  const parsed = JSON.parse(tree.stdout);
+  if (!Array.isArray(parsed.changed)) throw new Error(parsed.reason ?? "no comparison");
+  return parsed.changed;
+}
+
+/** `--stage tree`: compare now and record it in out/tree.json, for the finish that runs after the checks. */
+export function stageTree(runDir) {
+  try {
+    const changed = compareTree(runDir);
+    mkdirSync(join(runDir, "out"), { recursive: true });
+    writeFileSync(join(runDir, "out", "tree.json"), `${JSON.stringify({ changed }, null, 2)}\n`);
+    return { json: { ok: changed.length === 0, stage: "tree", changed, errors: [] }, code: changed.length === 0 ? 0 : 1 };
+  } catch (error) {
+    return { json: { ok: false, stage: "tree", changed: [], errors: [`tree: could not be compared (${oneLine(error instanceof Error ? error.message : String(error))})`] }, code: 2 };
+  }
+}
 
 export function finish(runDir, opts) {
   const out = join(runDir, "out");
@@ -161,11 +185,10 @@ export function finish(runDir, opts) {
   const verdictLine = verdict.stdout.split("\n")[0] || "READINESS NOT ESTABLISHED · check.mjs verdict printed nothing";
   if (!verdictEstablished) errors.push(`verdict: ${verdictLine}`);
   let changed = [];
-  const tree = node("capture.mjs", ["check-tree", runDir], meta.root && existsSync(meta.root) ? meta.root : runDir);
   try {
-    const parsed = JSON.parse(tree.stdout);
-    if (!Array.isArray(parsed.changed)) throw new Error(parsed.reason ?? "no comparison");
-    changed = parsed.changed;
+    const recorded = join(out, "tree.json");
+    changed = existsSync(recorded) ? readJson(recorded).changed : compareTree(runDir);
+    if (!Array.isArray(changed)) throw new Error("out/tree.json holds no list");
     checks.tree = changed.length === 0 ? "ok" : "fail";
     if (changed.length > 0) errors.push(`tree: ${changed.length} path(s) changed during the review: ${changed.slice(0, 10).join(", ")}${changed.length > 10 ? ", ..." : ""}`);
   } catch (error) {
@@ -229,7 +252,7 @@ function main(argv) {
     process.stderr.write(USAGE);
     return 2;
   }
-  const { json, code } = finish(parsed.runDir, parsed.opts);
+  const { json, code } = parsed.opts.stage === "tree" ? stageTree(parsed.runDir) : finish(parsed.runDir, parsed.opts);
   process.stdout.write(`${JSON.stringify(json)}\n`);
   return code;
 }
