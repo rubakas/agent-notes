@@ -7,11 +7,12 @@
 - [2. Scan or select](#2-scan-or-select)
 - [3. Prepare, for each PR](#3-prepare-for-each-pr)
 - [4. What prepare gathered](#4-what-prepare-gathered)
-- [5. Plan](#5-plan)
+- [5. The plan file](#5-the-plan-file)
 - [6. Review](#6-review)
 - [7. Suite and lint](#7-suite-and-lint)
 - [8. Write the PR report](#8-write-the-pr-report)
 - [9. Finish](#9-finish)
+- [Several PRs](#several-prs)
 
 Reviews pull requests of the repository the session is in, one throwaway worktree per PR. `/review <n>` reviews that PR now; the tick behind `/review loop` reviews every open non-draft PR that is new or has new commits since its last review. Reports stay on disk and nothing is posted to GitHub.
 
