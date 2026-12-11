@@ -151,7 +151,7 @@ test("uses only GET calls on gh and git fetch, worktree add and reads", (t) => {
     assert.match(call, /^(pr view|pr checks|repo view|issue view|api --paginate --slurp repos\/acme\/widgets\/)/, call);
     assert.doesNotMatch(call, /(^|\s)(-X|--method|-f|-F|--field|--raw-field)(\s|$)/, call);
   }
-  const allowed = new Set(["fetch", "rev-parse", "worktree", "status", "checkout", "merge-base", "cat-file", "merge-tree"]);
+  const allowed = new Set(["fetch", "rev-parse", "worktree", "status", "checkout", "merge-base", "cat-file", "merge-tree", "symbolic-ref"]);
   for (const call of env.log("git")) {
     const subcommand = call.replace(/^-C \S+ /, "").split(" ")[0];
     assert.ok(allowed.has(subcommand), call);
@@ -261,19 +261,38 @@ test("tickets named by the PR are gathered, and one that does not resolve is not
   assert.equal(JSON.parse(readFileSync(r.json.files.tickets[0], "utf8")).title, "Widgets");
 });
 
-test("a PR whose base is another PR's branch is stacked on it", (t) => {
-  const env = makeEnv(t);
+/**
+ * PR 7 targets `develop`, which exists on origin; the repository's default branch is `main` unless `defaultBranch` says
+ * otherwise. The state file knows PR 6, whose head branch is `develop` unless `entry` says otherwise.
+ */
+function stackedOnWith(t, entry, defaultBranch = "main") {
+  const env = makeEnv(t, { defaultBranch });
   mkdirSync(path.dirname(env.stateFile), { recursive: true });
-  writeFileSync(env.stateFile, JSON.stringify({ version: 1, prs: { 6: { status: "reviewed", headRef: "feature/base-work" } } }));
+  writeFileSync(env.stateFile, JSON.stringify({ version: 1, prs: { 6: { status: "reviewed", headRef: "develop", base: "main", fork: false, prState: "OPEN", ...entry } } }));
   const head = env.commit(env.baseSha, "stacked", 7);
   env.setView(prView(7, head, { baseRefName: "develop" }));
-  assert.equal(env.prepare(7).json.stackedOn, null);
-  const state = env.readState();
-  delete state.prs["7"];
-  state.prs["6"].headRef = "develop";
-  writeFileSync(env.stateFile, JSON.stringify(state));
-  const again = env.prepare(7);
-  assert.equal(again.json.stackedOn, "6");
+  return env.prepare(7).json;
+}
+
+test("a PR whose base is another open PR's branch in this repository is stacked on it, and says where to retarget", (t) => {
+  const json = stackedOnWith(t, {});
+  assert.equal(json.stackedOn, "6");
+  const select = JSON.parse(readFileSync(path.join(json.reviewDir, "select.json"), "utf8"));
+  assert.equal(select.stackedOn, "6");
+  assert.equal(select.retargetTo, "main");
+});
+
+test("not stacked: a fork's branch that happens to carry the base branch's name", (t) => {
+  assert.equal(stackedOnWith(t, { fork: true }).stackedOn, null);
+});
+
+test("not stacked: an old PR that was merged or closed, or one the state file does not know to be open", (t) => {
+  assert.equal(stackedOnWith(t, { prState: "MERGED" }).stackedOn, null);
+  assert.equal(stackedOnWith(t, { status: "closed" }).stackedOn, null);
+});
+
+test("not stacked: a PR that targets the repository's default branch, even when another PR's head branch has that name", (t) => {
+  assert.equal(stackedOnWith(t, {}, "develop").stackedOn, null);
 });
 
 test("a review directory that holds other files is not reused: -2, -3, and an identical rerun reuses it", (t) => {

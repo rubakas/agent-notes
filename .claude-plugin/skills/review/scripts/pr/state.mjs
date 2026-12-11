@@ -193,8 +193,7 @@ const TEMPLATE_FIELDS = ["setup", "suite", "lint"];
 export function cmdInitConfig(root, opts) {
   const file = opts.config ?? defaultConfigPath(root);
   if (existsSync(file)) die(1, `config already exists, left as it is: ${file}`);
-  const ref = run("git", ["-C", root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], root);
-  const detected = ref.status === 0 ? ref.stdout.trim().replace(/^origin\//, "") : "";
+  const detected = detectDefaultBranch(root);
   const template = {
     defaultBranch: detected || "main",
     includeDrafts: false,
@@ -250,7 +249,7 @@ export function loadConfig(root, opts) {
     if (key in cfg && !valid(cfg[key])) die(2, `${file}: "${key}" must be ${expected}`);
   }
   const max = Number.isInteger(cfg.maxPerTick) && cfg.maxPerTick >= 1 ? cfg.maxPerTick : 3;
-  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, file, setup: cfg.setup ?? [], suite: cfg.suite ?? "", lint: cfg.lint ?? [] };
+  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, defaultBranch: typeof cfg.defaultBranch === "string" ? cfg.defaultBranch : "", file, setup: cfg.setup ?? [], suite: cfg.suite ?? "", lint: cfg.lint ?? [] };
 }
 
 // The argv for run-checks.sh up to the phase. The fork flag is decided here, never by the caller.
@@ -340,6 +339,40 @@ function lockedInfo(pr, entry) {
   return { info, stale: lockAge(entry) > STALE_LOCK_MS };
 }
 
+/** The repository's default branch: origin/HEAD when git knows it, else the empty string. */
+export function detectDefaultBranch(root) {
+  const ref = run("git", ["-C", root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], root);
+  return ref.status === 0 ? ref.stdout.trim().replace(/^origin\//, "") : "";
+}
+
+/** The default branch from the config when there is one, else detected, else `main`. */
+export function defaultBranchOf(root, cfg) {
+  return (typeof cfg?.defaultBranch === "string" && cfg.defaultBranch) || detectDefaultBranch(root) || "main";
+}
+
+/** The PRs the state file knows, as stackedBase wants them. Only what was observed as open, in this repository, counts. */
+export function stackCandidates(state) {
+  return Object.entries(state.prs ?? {}).map(([number, entry]) => ({
+    number,
+    headRef: typeof entry?.headRef === "string" ? entry.headRef : "",
+    // A PR recorded before forks were noted is treated as a fork: an unknown origin is never trusted.
+    fork: entry?.fork !== false,
+    open: entry?.status !== "closed" && (entry?.prState === undefined || entry.prState === "OPEN"),
+  }));
+}
+
+/**
+ * The PR that `pr` is stacked on, or null. The one definition, used by prepare, batch and the report: the other PR must be
+ * open, from this repository (a fork's branch named like our base branch is not our base), its head branch must be this
+ * PR's base branch, and that base branch must not be the repository's default branch (a PR that targets the default
+ * branch is not stacked on a PR that merely has a head branch of that name).
+ * `others` are {number, headRef, fork, open}.
+ */
+export function stackedBase(pr, others, defaultBranch) {
+  if (pr.base === "" || pr.base === defaultBranch) return null;
+  return others.find((other) => other.number !== pr.number && other.open && !other.fork && other.headRef !== "" && other.headRef === pr.base) ?? null;
+}
+
 // Applies what a scan/select observed. Runs under the state lock, on a fresh read.
 export function observe(root, pr, patch) {
   mutate(root, (state) => {
@@ -347,6 +380,8 @@ export function observe(root, pr, patch) {
     entry.title = pr.title;
     entry.base = pr.base;
     entry.headRef = pr.headRef;
+    entry.fork = pr.fork;
+    entry.prState = pr.state;
     Object.assign(entry, patch(entry));
   });
 }

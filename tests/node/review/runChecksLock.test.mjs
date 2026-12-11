@@ -289,6 +289,20 @@ test("a command that runs longer than checksTimeoutSeconds is killed and reporte
   assert.deepEqual(s.locks(), []);
 });
 
+test("a command that ignores TERM is killed five seconds later and still reported as timed out", async (t) => {
+  const s = setup(t, { checksTimeoutSeconds: 1 });
+  const stub = path.join(s.dir, "stubborn.mjs");
+  writeFileSync(stub, `import { appendFileSync } from "node:fs";\nprocess.on("SIGTERM", () => {});\nappendFileSync(${JSON.stringify(path.join(s.dir, "pids.txt"))}, process.pid + "\\n");\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(s.cfg, JSON.stringify({ checksTimeoutSeconds: 1, suite: `node ${stub}` }));
+  const run = s.start("1401");
+  const r = await run.done;
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.match(r.stdout, /^checks timed out after 1 s \(suite\)$/m);
+  const [pid] = s.suitePids();
+  assert.ok(!alive(pid), "the stubborn command is gone");
+  assert.deepEqual(s.locks(), []);
+});
+
 test("a holder that is alive is never taken over, however long it has held the lock", async (t) => {
   const s = setup(t, { checksTimeoutSeconds: 3600 }, 2500);
   s.writeConfig("long");

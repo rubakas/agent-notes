@@ -10,9 +10,9 @@
 # Exits 0 when every command ran, whatever their codes; judge green by the EXIT lines. Exit 4: the lock was held for
 # the whole wait. Exit 5: a command ran longer than the limit and was killed (its log ends with EXIT=124).
 #
-# Every command runs in a process group of its own (group-run.pl), in the background, and this script waits for it: a TERM
+# Every command runs in a process group of its own (the perl wrapper below), in the background, and this script waits for it: a TERM
 # or INT sent to this script kills the group at once and releases the lock, and the config's "checksTimeoutSeconds"
-# (default 3600) is a limit on each command, enforced by group-run.pl, which keeps enforcing it if this script is killed.
+# (default 3600) is a limit on each command, enforced by the wrapper, which keeps enforcing it if this script is killed.
 #
 # Suite and lint runs of one repository never overlap (the PR worktrees share a test database): they take a lock, one per
 # config file, a directory under ${TMPDIR:-/tmp}. A second caller prints one line, "waiting for the checks of PR #<x>",
@@ -45,8 +45,6 @@ worktree=$1 logdir=$2 config=$3 only=${4:-both}
 [[ -d $worktree ]] || { print -u2 "not a directory: $worktree"; exit 2 }
 [[ -f $config ]] || { print -u2 "no config: $config"; exit 2 }
 mkdir -p "$logdir" || exit 2
-group_run=${0:A:h}/group-run.pl
-[[ -f $group_run ]] || { print -u2 "missing $group_run"; exit 2 }
 
 if [[ $origin == --fork ]]; then
   allowed=$(node -e '
@@ -68,6 +66,49 @@ config_value() {
     console.log(v === undefined ? "" : String(v));
   ' "$config" "$1"
 }
+
+# The wrapper: becomes a session and group leader, writes its group id to the lock's pgid file before anything runs, runs
+# the command, and enforces the time limit (TERM to the group, KILL to every other process of the session five seconds
+# later, exit status 124). Otherwise its exit status is the command's (128 + n for a signal n). It keeps the limit when this
+# script is killed. Arguments: <pgid file or empty> <seconds> <directory> <command> [<arg>...].
+group_run_code='
+use strict;
+use warnings;
+use POSIX ();
+my ($pgfile, $timeout, $dir, @cmd) = @ARGV;
+POSIX::setsid() or die "setsid: $!\n";
+if ($pgfile ne "") {
+  if (open(my $fh, ">", $pgfile)) { print {$fh} "$$\n"; close($fh); }
+}
+chdir($dir) or die "chdir $dir: $!\n";
+my $pid = fork();
+die "fork: $!\n" unless defined $pid;
+if ($pid == 0) { open(STDIN, "<", "/dev/null"); exec(@cmd) or exit 127; }
+my $timed_out = 0;
+$SIG{TERM} = sub { };
+$SIG{ALRM} = sub {
+  if ($timed_out) {
+    my @others = grep { $_ != $$ } split(/\s+/, `pgrep -s $$ 2>/dev/null`);
+    kill("KILL", @others) if @others;
+    kill("KILL", $pid);
+  } else {
+    $timed_out = 1;
+    kill("TERM", -$$);
+    alarm(5);
+  }
+};
+alarm($timeout) if $timeout > 0;
+my $status;
+while (1) {
+  my $got = waitpid($pid, 0);
+  if ($got == $pid) { $status = $?; last; }
+  last if $got == -1 && $! != POSIX::EINTR();
+}
+alarm(0);
+exit(124) if $timed_out;
+exit(1) unless defined $status;
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
+'
 
 # slurp <variable> <file>: the first line of a file, or empty. A file that is not there (another caller removed the lock
 # a moment ago) is not an error and prints nothing: the redirect is inside the braces, whose stderr is closed.
@@ -220,8 +261,8 @@ run_one() {
   local label=$1 cmd=$2 log=$3 dir=$4 rc
   print "\$ $cmd" > "$log"
   # In its own group, in the background, waited for: a signal to this script interrupts the wait and the trap kills the
-  # group. The lock's pgid file is written by group-run.pl before the command starts. stdin is closed.
-  perl "$group_run" "${lock:+$lock/pgid}" "$timeout" "$dir" zsh -c "$cmd" < /dev/null >> "$log" 2>&1 &
+  # group. The lock's pgid file is written by the wrapper before the command starts. stdin is closed.
+  perl -e "$group_run_code" -- "${lock:+$lock/pgid}" "$timeout" "$dir" zsh -c "$cmd" < /dev/null >> "$log" 2>&1 &
   child_pgid=$!
   wait $child_pgid
   rc=$?

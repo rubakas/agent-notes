@@ -598,13 +598,13 @@ function prInfo(prDir, date) {
   const dir = resolve(prDir);
   const pr = readOptional(join(dir, "pr.json"), {});
   const plan = readOptional(join(dir, "select.json"), {});
-  const state = readOptional(join(dir, "..", "..", "pr-review", "state.json"), { prs: {} });
   const number = pr.number ?? plan.number;
   const head = String(pr.headRefOid ?? plan.head ?? "");
   const base = String(pr.baseRefName ?? plan.base ?? "?");
   const headRef = String(pr.headRefName ?? plan.headRef ?? "?");
-  const below = Object.entries(state.prs ?? {}).find(([n, entry]) => n !== String(number) && entry?.headRef === base);
-  const retargetTo = below?.[1]?.base;
+  // Which PR this one is stacked on is decided once, by prepare (state.mjs stackedBase), and recorded in select.json.
+  const below = plan.stackedOn ? String(plan.stackedOn) : null;
+  const retargetTo = plan.retargetTo;
   const from = plan.reviewBase ? shown(plan.reviewBase) : "";
   // Always the word and the reason: a full review says why it is not incremental.
   const mode =
@@ -616,7 +616,7 @@ function prInfo(prDir, date) {
           ? `full · head unchanged since the last review (\`${shown(plan.previousHead ?? head)}\`), so there is no increment to review; reviewed again from the merge base`
           : "full · first review by this tool of this head";
   const stack = below
-    ? `stacked on PR #${below[0]}, reviewed from \`${from || "?"}\` · merge after #${below[0]}`
+    ? `stacked on PR #${below}, reviewed from \`${from || "?"}\` · merge after #${below}`
     : from
       ? `reviewed from \`${from}\``
       : "";
@@ -625,7 +625,7 @@ function prInfo(prDir, date) {
   return {
     unconfigured,
     number,
-    stackedOn: below ? below[0] : null,
+    stackedOn: below,
     retargetTo: retargetTo ?? null,
     title: `PR #${number} review: ${date}, head ${shown(head)}`,
     rows: [

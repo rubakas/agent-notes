@@ -294,8 +294,7 @@ describe("a pull request's report", () => {
   });
 
   it("names the PR a stacked one sits on, from where it was reviewed, and says to merge after it", () => {
-    const state = { prs: { 41: { headRef: "feat/base", status: "reviewed" }, 42: { headRef: "feat/search" } } };
-    const text = renderPr({ state, pr: { baseRefName: "feat/base" }, plan: { base: "feat/base" } });
+    const text = renderPr({ pr: { baseRefName: "feat/base" }, plan: { base: "feat/base", stackedOn: "41", retargetTo: "develop" } });
     assert.equal(row(text, "Base"), "feat/base · stacked on PR #41, reviewed from `01234567` · merge after #41");
     // Not a new verdict class: the verdict is still one of the four words.
     assert.ok(VERDICT_WORDS.some((word) => verdictRow(text).startsWith(`${word} · `)));

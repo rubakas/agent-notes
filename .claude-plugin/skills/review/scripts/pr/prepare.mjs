@@ -41,6 +41,7 @@ import {
   checkNumber,
   cmdBegin,
   cmdFail,
+  defaultBranchOf,
   die,
   ghJson,
   git,
@@ -52,6 +53,8 @@ import {
   run,
   runChecksArgv,
   short,
+  stackCandidates,
+  stackedBase,
   worktreeDir,
 } from "./state.mjs";
 
@@ -207,12 +210,13 @@ function prepare(n, root, opts) {
   const pr = normPr(raw);
   if (!pr || pr.number !== n) die(2, `gh pr view ${n} returned unusable data`);
   if (pr.state !== "OPEN") die(2, `PR ${n} is ${pr.state.toLowerCase()}, not open`);
-  const before = readState(root).prs[n];
 
   // The lock first: a PR that is being reviewed is refused before anything is fetched. From here the lock is ours,
   // and every way out of this function but success releases it.
   cmdBegin(root, n, pr.head);
   try {
+    // Read the earlier review of this PR only now that the lock is held: what it says cannot change under us.
+    const before = readState(root).prs[n];
     const planned = plan(root, pr, before);
     if (planned.error) die(2, planned.error);
     observe(root, pr, () => ({ observed: { head: pr.head, updatedAt: pr.updatedAt } }));
@@ -291,7 +295,10 @@ function afterLock(n, root, opts, cfg, pr, planned) {
   }
 
   const state = readState(root);
-  const stackedOn = Object.entries(state.prs).find(([other, entry]) => other !== n && entry?.headRef === pr.base && entry?.status !== "closed")?.[0] ?? null;
+  const defaultBranch = defaultBranchOf(root, cfg);
+  const below = stackedBase(pr, stackCandidates(state), defaultBranch);
+  const stackedOn = below ? below.number : null;
+  const retargetTo = below ? state.prs[below.number]?.base || defaultBranch : null;
 
   if (opts.planFile !== undefined) {
     files.set("plan.md", planText(readFileSync(path.resolve(opts.planFile), "utf8"), { worktree, pr, planned, cfg, prJson: files.get("pr.json"), digest: files.get("comments-digest.md") }));
@@ -302,6 +309,7 @@ function afterLock(n, root, opts, cfg, pr, planned) {
     isDraft: pr.isDraft,
     runChecks: runChecksArgv(root, pr, cfg, dir),
     stackedOn,
+    retargetTo,
     checksConfigured: { setup: cfg.setup.length, suite: cfg.suite !== "", lint: cfg.lint.length },
   });
   const withSelect = (dir) => new Map([...files, ["select.json", `${JSON.stringify(selectFor(dir), null, 2)}\n`]]);

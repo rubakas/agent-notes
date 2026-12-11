@@ -30,11 +30,11 @@ function makeEnv(t) {
   const env = {
     root,
     stub,
-    pr(number, headRef, baseRef = "develop") {
+    pr(number, headRef, baseRef = "develop", extra = {}) {
       const sha = String(number).padStart(40, "a");
       writeFileSync(
         path.join(stub, `pr-${number}.json`),
-        JSON.stringify({ number, headRefOid: sha, baseRefName: baseRef, headRefName: headRef, isDraft: false, isCrossRepository: false, title: `Change ${number}`, author: { login: "alice" }, updatedAt: "2026-03-04T10:00:00Z" })
+        JSON.stringify({ number, headRefOid: sha, baseRefName: baseRef, headRefName: headRef, isDraft: false, isCrossRepository: false, title: `Change ${number}`, author: { login: "alice" }, updatedAt: "2026-03-04T10:00:00Z", ...extra })
       );
     },
     state(prs) {
@@ -83,6 +83,23 @@ test("plan: independent PRs run two at a time, repeats are dropped, and only GET
 });
 
 const readCalls = (env) => spawnSync("cat", [path.join(env.stub, "calls")], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+
+test("plan: stacked means an open PR of this repository, never a fork's or a merged PR's branch with the same name, nor the default branch", (t) => {
+  const env = makeEnv(t);
+  env.pr(11, "feature/x", "develop", { isCrossRepository: true });
+  env.pr(12, "feature/on-x", "feature/x");
+  env.pr(13, "feature/y", "develop", { state: "MERGED" });
+  env.pr(14, "feature/on-y", "feature/y");
+  env.pr(15, "main", "develop");
+  env.pr(16, "feature/on-main", "main");
+  env.pr(17, "feature/z", "develop");
+  env.pr(18, "feature/on-z", "feature/z");
+  const r = env.run(["plan", "12", "11", "14", "13", "16", "15", "18", "17"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(r.json.stacked, { 18: "17" }, "only the open same-repository PR counts");
+  const order = r.json.waves.flat();
+  assert.ok(order.indexOf("17") < order.indexOf("18"));
+});
 
 test("plan: PRs that are each other's base are refused, and bad numbers never reach gh", (t) => {
   const env = makeEnv(t);

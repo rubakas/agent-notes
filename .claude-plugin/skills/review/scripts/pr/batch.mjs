@@ -22,7 +22,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TABLE_NOTE, groupsOf, readSummary, tableOf } from "../summary.mjs";
-import { Fail, PR_FIELDS, checkNumber, die, ghJson, normPr, readState } from "./state.mjs";
+import { Fail, PR_FIELDS, checkNumber, defaultBranchOf, die, ghJson, normPr, readState, stackedBase } from "./state.mjs";
 
 export const MAX_PARALLEL = 2;
 const MAX_PRS = 20;
@@ -57,15 +57,19 @@ export function plan(root, numbers) {
   if (list.length === 0) die(1, "give at least one PR number");
   if (list.length > MAX_PRS) die(1, `at most ${MAX_PRS} PRs in one command`);
   const prs = list.map((n) => {
-    const pr = normPr({ ...ghJson(root, ["pr", "view", n, "--json", PR_FIELDS]) });
+    const pr = normPr({ ...ghJson(root, ["pr", "view", n, "--json", `${PR_FIELDS},state`]) });
     if (!pr || pr.number !== n) die(2, `gh pr view ${n} returned unusable data`);
     return pr;
   });
   const notes = [];
   if (list.length !== numbers.length) notes.push("repeated numbers were dropped");
+  // The same definition as prepare and the report: an open PR of this repository, whose head branch is this PR's base.
+  // The default branch is what origin/HEAD says (a local git read; the config is not needed to order PRs).
+  const defaultBranch = defaultBranchOf(root, undefined);
+  const candidates = prs.map((pr) => ({ number: pr.number, headRef: pr.headRef, fork: pr.fork, open: pr.state === "OPEN" }));
   const stacked = {};
   for (const pr of prs) {
-    const below = prs.find((other) => other.number !== pr.number && other.headRef !== "" && other.headRef === pr.base);
+    const below = stackedBase(pr, candidates, defaultBranch);
     if (below) stacked[pr.number] = below.number;
   }
   const ordered = waves(list, stacked);
