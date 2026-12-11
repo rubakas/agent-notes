@@ -30,12 +30,15 @@ const DELIVERY = {
   specSourcesProvided: true,
   codeReviewDelivery: [{ requirement: "Bids close", source: "issue #1", classification: "implemented", evidence: "a.rb:1" }],
 };
+/** A finding the writeup step wrote up: prose and the entries it merges; everything else is derived by code. */
+const WRITTEN = (title, ...sources) => ({ title, what: `${title} happens.`, why: "A user is affected.", fix: "Change it.", trace: "read a.py:1", sources });
 const index = (lines) => `prose\n\nFINDINGS INDEX:\n${lines.length ? lines.join("\n") : "none"}`;
 
 // What a healthy step answers, by step.
 function healthy(step) {
   if (step.startsWith("verify")) return { codeReviewFindings: [] };
   if (step === "delivery") return DELIVERY;
+  if (step === "writeup") return { findings: [], questions: [], nits: [] };
   return `${step} output`;
 }
 
@@ -102,7 +105,7 @@ describe("the engine's graph", () => {
 
   it("returns verify, coverage and the writeup, and a failed writeup leaves it out without ending the run", async () => {
     const healthyRun = await run(ARGS_SPECS);
-    assert.equal(healthyRun.outcome.value.report, "writeup output");
+    assert.deepEqual(healthyRun.outcome.value.report, { findings: [], questions: [], nits: [], dropped: { raised: 0, refuted: 0, answered: 0 } });
     assert.deepEqual(Object.keys(healthyRun.outcome.value).sort(), ["coverage", "delivery", "report", "verify"]);
     const failed = await run(ARGS_SPECS, fails("writeup", "throw"));
     assert.ok(!("report" in failed.outcome.value), "no report data when the writeup failed");
@@ -198,7 +201,7 @@ describe("progress: agent labels", () => {
     const answer = (step, good) => {
       if (step === "verify") return { codeReviewFindings: [finding("one", "blocking"), finding("two", "major")] };
       if (step.startsWith("prove")) return { result: "could-not-run", command: "", output: "", note: "no ruby" };
-      if (step === "writeup") return { findings: [], questions: [], nits: [], dropped: { raised: 0, refuted: 0, answered: 0 } };
+      if (step === "writeup") return { findings: [WRITTEN("one", 0), WRITTEN("two", 1)], questions: [], nits: [] };
       return good;
     };
     const { labels, calls } = await run({ ...ARGS_NO_SPECS, target: "#3", allowRun: true }, answer);
@@ -215,24 +218,25 @@ describe("progress: log lines", () => {
     const answer = (step, good) =>
       step === "verify"
         ? { codeReviewFindings: [
-            { claim: "c1", file: "a.py", line: 1, quote: "q", verdict: "CONFIRMED", severity: "blocking" },
-            { claim: "c2", file: "a.py", line: 2, quote: "q", verdict: "DECLINED", severity: "major" },
-            { claim: "c3", file: "a.py", line: 3, quote: "q", verdict: "PARTIAL", severity: "minor" },
+            { claim: "c1", file: "a.py", line: 1, quote: "q", verdict: "CONFIRMED", severity: "blocking", kind: "defect" },
+            { claim: "c2", file: "a.py", line: 2, quote: "q", verdict: "DECLINED", severity: "major", kind: "defect" },
+            { claim: "c3", file: "a.py", line: 3, quote: "q", verdict: "PARTIAL", severity: "minor", kind: "defect" },
           ] }
         : step === "writeup"
-          // Two verified entries became two merged findings: the log line counts these, in the user's words.
-          ? { findings: [{ severity: "critical" }, { severity: "minor" }], questions: [], nits: [] }
+          // Two verified entries became two merged findings: the log line counts these, in the user's words, with the
+          // severities the code derived from the entries.
+          ? { findings: [WRITTEN("c1", 0), WRITTEN("c3", 2)], questions: [], nits: [] }
           : good;
     const { logs } = await run({ ...ARGS_SPECS, target: "#5" }, answer);
     assert.deepEqual(logs, [
-      "#5: review started, 7 dimensions",
+      "#5: review started, 10 calls planned",
       "#5: brief done",
       "#5: reviewing 7 dimensions",
       "#5: dimension reviews done",
       "#5: the findings could not be indexed, verifying them as written in 1 call",
       "#5: verification done: 2 confirmed or partial, 1 declined, 0 unverifiable",
       "#5: writing the report data from 3 verified entries",
-      "#5: done, 1 critical, 0 major, 1 minor, 0 nit (the verdict comes from the checks)",
+      "#5: finished, 1 critical, 0 major, 1 minor, 0 nit (the verdict comes from the checks)",
     ]);
   });
 
@@ -253,13 +257,13 @@ describe("progress: log lines", () => {
       return good;
     };
     const { logs } = await run({ ...ARGS_SPECS, target: "#6" }, answer);
-    assert.equal(logs.at(-1), "#6: done, 1 critical, 1 major, 0 minor, 0 nit (the verdict comes from the checks)");
+    assert.equal(logs.at(-1), "#6: finished, 1 critical, 1 major, 0 minor, 0 nit (the verdict comes from the checks)");
     assert.ok(logs.every((line) => !/blocking/.test(line)), logs.join("\n"));
   });
 
   it("starts without a prefix when there is no target, and never prints undefined", async () => {
     const { logs } = await run(ARGS_NO_SPECS);
-    assert.equal(logs[0], "review started, 5 dimensions");
+    assert.equal(logs[0], "review started, 8 calls planned");
     assert.ok(logs.every((line) => !/undefined|null|NaN/.test(line)), logs.join("\n"));
   });
 });

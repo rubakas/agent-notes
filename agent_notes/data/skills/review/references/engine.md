@@ -7,6 +7,8 @@
 - The Workflow tool's result is a file; the tool tells you its path. Do not open, copy or rewrite it: pass that path to `finish.mjs` (below). No model writes into the run directory.
 - Without a `Workflow` tool, stop and tell the user that workflows must be enabled in Claude Code. Do not review inline.
 
+The engine judges its own writeup before it returns: the report data is checked with the same rule functions `check.mjs report` uses (`scripts/reportRules.mjs`, inlined into the engine), a writeup that breaks a rule is asked once more with the violations listed, a title over eight words that is still too long is cut at eight, and anything else left broken means the result has no `report` and the report is drawn from the verifier's entries. The engine logs each of these. A review never needs its engine patched by hand because of a report check.
+
 Start the engine only with the `Workflow` tool, never through an MCP workflow server: those run on a daemon that Claude Code cannot see.
 
 ## Finish

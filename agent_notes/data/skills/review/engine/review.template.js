@@ -184,6 +184,10 @@ const outsideReason = (paths) => 'read outside the repository under review: ' + 
 // scripts/prove.mjs, inlined by build.mjs: which verified findings are run, and what a run changes in them.
 @@PROVE@@
 
+// scripts/reportRules.mjs, inlined by build.mjs: the rules the report data keeps and the fields code derives for it.
+// check.mjs imports the same file, so the engine and the check cannot disagree.
+@@REPORT_RULES@@
+
 // The findings index every finder ends its answer with, so a script (not a model) can merge the
 // findings reported twice before the verifier reads them. One fragment, appended by render().
 const FINDER_STEPS = ['correctness', 'security', 'falsifiability', 'standards', 'spec']
@@ -342,7 +346,7 @@ async function required(name, phaseTitle, vars, extra, suffix) {
 const SECURITY_BLOCK = SURFACE ? renderSecurityBlock(SURFACE, SECURITY_SKILL) : ''
 
 phase('Brief')
-say('review started, ' + plural(DIMENSIONS, 'dimension'))
+say('review started, ' + (FIXED_CALLS + verifyCalls + proveCalls) + ' calls planned')
 const brief = text(
   await optional('brief', 'Brief', { material: MATERIAL_BRIEF, plan: PLAN, specSources: SPEC_SOURCES })
 )
@@ -650,19 +654,46 @@ const entryLines =
   verify && Array.isArray(verify.codeReviewFindings)
     ? verify.codeReviewFindings.map((entry, index) => JSON.stringify(Object.assign({ index: index }, entry))).join('\n')
     : text(verify)
+// The writeup returns prose and groupings only (references/schemas/writeup.json); completeReport fills in everything the
+// entries determine, and reportRuleErrors, the function check.mjs uses, judges the result. A writeup that breaks a rule
+// is asked once more with the violations listed verbatim; if it still does, a title that is too long is cut at eight
+// words (the one repair that cannot change what a finding says) and the report is judged again; anything else left
+// means no writeup, and the report is drawn from the verifier's entries. It never ends in a report that fails its check.
+const WRITEUP_ENTRIES = verify && Array.isArray(verify.codeReviewFindings) ? verify.codeReviewFindings : []
+async function askWriteup(violations) {
+  const prompt =
+    render(PROMPTS.writeup, { verify: entryLines }, 'writeup') +
+    (violations
+      ? '\n\n<violations>\nYour previous answer broke these rules. Answer again, with the same grouping where it was right, and fix every one:\n' + violationLines(violations) + '\n</violations>'
+      : '')
+  const out = await agent(prompt, options('writeup', 'Writeup', { schema: SCHEMAS.writeup }))
+  if (out === null || out === undefined) return { none: 'returned no output' }
+  if (typeof out !== 'object' || Array.isArray(out)) return { none: 'returned no structured output' }
+  const outside = outsideReads(out)
+  if (outside.length > 0) return { none: outsideReason(outside) }
+  const report = completeReport(WRITEUP_ENTRIES, out)
+  return { report: report, errors: reportRuleErrors(WRITEUP_ENTRIES, report) }
+}
 async function writeup() {
   try {
-    const out = await agent(
-      render(PROMPTS.writeup, { verify: entryLines }, 'writeup'),
-      options('writeup', 'Writeup', { schema: SCHEMAS.report })
-    )
-    if (out !== null && out !== undefined) {
-      const outside = outsideReads(out)
-      if (outside.length === 0) return out
-      log('writeup ' + outsideReason(outside) + ' - the report will be drawn from the verifier entries')
+    let attempt = await askWriteup(null)
+    if (attempt.report && attempt.errors.length > 0) {
+      log('writeup broke ' + plural(attempt.errors.length, 'rule') + ' (' + attempt.errors[0] + '), asking again with the violations listed')
+      attempt = await askWriteup(attempt.errors)
+    }
+    if (attempt.none) {
+      log('writeup ' + attempt.none + ' - the report will be drawn from the verifier entries')
       return null
     }
-    log('writeup returned no output - the report will be drawn from the verifier entries')
+    if (attempt.errors.length > 0) {
+      const repaired = cutTitles(attempt.report)
+      const left = reportRuleErrors(WRITEUP_ENTRIES, attempt.report)
+      for (const line of repaired) log('writeup repaired: ' + line)
+      if (left.length === 0) return attempt.report
+      log('writeup still breaks ' + plural(left.length, 'rule') + ' (' + left[0] + ') - the report will be drawn from the verifier entries')
+      return null
+    }
+    return attempt.report
   } catch (err) {
     log('writeup failed (' + (err && err.message ? String(err.message) : String(err)) + ') - the report will be drawn from the verifier entries')
   }
@@ -679,7 +710,7 @@ const reportData = await writeup()
       : verifiedEntries().filter((entry) => isReal(entry) && entry.kind === 'defect').map((entry) => severityShown(entry.severity))
   const tally = (severity) => countOf(shownSeverities, (word) => word === severity)
   // Only a count: the verdict is computed afterwards by check.mjs from the same findings and the coverage.
-  say('done, ' + tally('critical') + ' critical, ' + tally('major') + ' major, ' + tally('minor') + ' minor, ' + tally('nit') + ' nit (the verdict comes from the checks)')
+  say('finished, ' + tally('critical') + ' critical, ' + tally('major') + ' major, ' + tally('minor') + ' minor, ' + tally('nit') + ' nit (the verdict comes from the checks)')
 }
 const result = { verify: verify }
 if (reportData !== null && reportData !== undefined) result.report = reportData

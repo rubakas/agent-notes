@@ -107,7 +107,7 @@ describe("one number, one sentence, one vocabulary", () => {
     assert.ok(VERDICT_WORDS.some((word) => verdictLine(dir).startsWith(`${word} · `)));
     assert.equal(SEVERITY_OF.blocking, "critical");
     const engine = readFileSync(join(scripts, "..", "engine", "review.js"), "utf8");
-    assert.match(engine, /'done, ' \+ tally\('critical'\) \+ ' critical, '/);
+    assert.match(engine, /'finished, ' \+ tally\('critical'\) \+ ' critical, '/);
     assert.doesNotMatch(engine, /' blocking, '/);
   });
 });
