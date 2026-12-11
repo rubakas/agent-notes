@@ -138,7 +138,7 @@ Mention `withheld` and `truncated` from capture in the answer.
 - The engine's run directory (`out/`, `material.md`, ...): `<root>/.worktrees/<n>/.claude/tmp/review/<run-id>/`.
 - Branch and range mode do not use `<root>/tmp/`: their report is `<root>/.claude/tmp/review/<run-id>/report.md`.
 
-On any failure: `node <state> fail <n> "<why>"`, then `index`, so the lock never sticks and the problem shows in INDEX.md.
+On any failure: `node <state> fail <n> "<why>" --repo-root '<root>'`, then `index`, so the lock never sticks and the problem shows in INDEX.md.
 
 ## Several PRs
 
