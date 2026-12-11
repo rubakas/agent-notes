@@ -4,8 +4,7 @@ The flow is in orchestrator.py and the rows in review.py / role_models.py.
 This module keeps the helpers they and the post-install summary share.
 """
 
-from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from ._common import _get_skill_groups, _count_rules, _role_sort_key
 from .execute import (
@@ -48,35 +47,6 @@ def _effort_default_choice(role, provider) -> str:
     return provider.default_effort
 
 
-def _validate_vault_path(path):
-    """Return (is_ok, reason). ok if the dir exists and contains an .obsidian/ folder."""
-    p = Path(path).expanduser()
-    if not p.exists():
-        return False, "that folder doesn't exist yet"
-    if not (p / ".obsidian").is_dir():
-        return False, "that folder isn't an Obsidian vault (no .obsidian/ inside)"
-    return True, ""
-
-
-def _detect_obsidian_vaults() -> List[Path]:
-    """Scan common locations for Obsidian vaults (dirs containing .obsidian/)."""
-    candidates = []
-    search_roots = [Path.home() / "Documents", Path.home() / "Desktop", Path.home()]
-    for root in search_roots:
-        if not root.exists():
-            continue
-        try:
-            for d in root.iterdir():
-                try:
-                    if d.is_dir() and (d / ".obsidian").exists():
-                        candidates.append(d)
-                except (PermissionError, OSError):
-                    continue
-        except (PermissionError, OSError):
-            continue
-    return candidates[:5]
-
-
 def _format_role_model_display(role, model_id: str, models_registry, picked_effort: Optional[str] = None) -> str:
     """Pure helper: the 'Label · effort' display string for one role's model-map
     row (no color codes — caller applies those). Falls back to the raw model_id
@@ -100,8 +70,6 @@ __all__ = [
     "_default_model_for_role",
     "_effort_provider_for_model",
     "_effort_default_choice",
-    "_validate_vault_path",
-    "_detect_obsidian_vaults",
     "_format_role_model_display",
     "install_skills_filtered",
     "install_agents_filtered",

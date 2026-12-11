@@ -6,7 +6,7 @@ import pytest
 from agent_notes.brain import index
 from agent_notes.commands import doctor
 from agent_notes.constants import Hooks
-from agent_notes.memory.memory_backend import get_backend
+from agent_notes.memory.install import init_brain
 from agent_notes.registries.cli_registry import load_registry
 from agent_notes.services import installer, settings_writer
 
@@ -28,7 +28,7 @@ def healthy(brain_env):
     backend = load_registry().get("claude")
     settings = installer._session_hook_paths(backend, "global")[0]
     assert Path.home() in settings.parents
-    get_backend("brain").init(brain_env.root)
+    init_brain(str(brain_env.root))
     installer._install_session_hook(backend, "global", memory_backend="brain",
                                     memory_path=str(brain_env.root))
     brain_env.settings = settings

@@ -42,5 +42,3 @@ When done, report back with:
 Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 <!-- include: agent_rules -->
-
-<!-- include: discoveries -->

@@ -11,7 +11,7 @@ from agent_notes.services.user_config import config_path
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
-@pytest.mark.parametrize("name", ["AGENTS_HOME", "MEMORY_DIR", "BACKUP_DIR", "BIN_HOME",
+@pytest.mark.parametrize("name", ["AGENTS_HOME", "BIN_HOME",
                                   "CLAUDE_HOME", "OPENCODE_HOME", "GITHUB_HOME"])
 def test_home_derived_constants_point_at_scratch(name):
     assert not Path(getattr(config, name)).is_relative_to(REAL_HOME), name

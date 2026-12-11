@@ -52,7 +52,7 @@ from ..services.fs import (
 # docker-compose → group: docker).  There is no single source-of-truth
 # constant elsewhere in the codebase, so the full vocabulary is listed here.
 _VALID_GROUPS = {"process", "domain", "rails", "docker", "kamal"}
-_VALID_MEMORY_BACKENDS = {"obsidian", "local", "brain"}
+_VALID_MEMORY_BACKENDS = {"builtin", "brain"}
 
 
 def check_skill_frontmatter(scope: str, issues: list, fix_actions: list, profile_label: str = "") -> None:
@@ -61,7 +61,6 @@ def check_skill_frontmatter(scope: str, issues: list, fix_actions: list, profile
     Checks every skill for:
     - non-empty name and description
     - group, if present, is in {"process", "domain"}
-    - requires_memory tokens, if present, are each in {"obsidian", "local", "brain"}
 
     Violations are printed as advisories and do NOT affect issues/fix_actions or exit code.
     """
@@ -73,11 +72,6 @@ def check_skill_frontmatter(scope: str, issues: list, fix_actions: list, profile
             print(f"  [skill-frontmatter] {skill.path.name}: 'description' is empty")
         if skill.group and skill.group not in _VALID_GROUPS:
             print(f"  [skill-frontmatter] {skill.name}: 'group' value '{skill.group}' is not in {sorted(_VALID_GROUPS)}")
-        if skill.requires_memory:
-            for token in skill.requires_memory.split(","):
-                token = token.strip()
-                if token and token not in _VALID_MEMORY_BACKENDS:
-                    print(f"  [skill-frontmatter] {skill.name}: 'requires_memory' token '{token}' is not in {sorted(_VALID_MEMORY_BACKENDS)}")
 
 
 def _check_wip_components() -> None:
@@ -144,17 +138,7 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
                 "SessionStart hook not found — run: agent-notes install to re-add the hook",
             ))
 
-    # Memory bridge check on the default backend only
     settings_path, _, _ = _session_hook_paths(claude_backend, scope)
-    from ..constants import Hooks
-    if state and state.memory.backend == "obsidian":
-        if settings_path.exists() and not has_hook(
-                settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE)):
-            issues.append(Issue(
-                "missing_hook",
-                str(settings_path),
-                "memory-bridge SessionStart hook not found or not fail-open — run: agent-notes install to re-add",
-            ))
     if state and state.memory.backend == "brain":
         _check_brain(state, settings_path, issues, fix_actions if fix_actions is not None else [])
 

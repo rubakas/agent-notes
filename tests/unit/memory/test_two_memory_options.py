@@ -1,0 +1,103 @@
+"""Built-in and Brain, the only two memory options: rendered text, legacy allow entries."""
+import json
+from unittest.mock import patch
+
+import pytest
+
+import agent_notes.config as config_mod
+from agent_notes.domain.state import MemoryConfig, State
+from agent_notes.memory import install as mem_install
+from agent_notes.services.rendering import generate_agent_files, load_agents_config, render_globals
+
+
+def render(tmp_path, memory):
+    dist = tmp_path / "dist"
+    with patch.dict("os.environ", {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}), \
+         patch.object(config_mod, "DIST_DIR", dist), \
+         patch.object(config_mod, "DIST_CLAUDE_DIR", dist / "claude"), \
+         patch.object(config_mod, "DIST_OPENCODE_DIR", dist / "opencode"), \
+         patch.object(config_mod, "DIST_GITHUB_DIR", dist / "github"), \
+         patch("agent_notes.services.user_config.load_user_config", return_value={}):
+        generate_agent_files(load_agents_config(), memory=memory)
+        render_globals(memory=memory)
+    return dist
+
+
+def test_builtin_renders_no_memory_text_and_no_empty_memory_heading(tmp_path):
+    dist = render(tmp_path, MemoryConfig(backend="builtin"))
+    claude_md = (dist / "claude" / "CLAUDE.md").read_text()
+    assert "## Memory" not in claude_md
+    lead = (dist / "opencode" / "agents" / "lead.md").read_text()
+    assert "## Memory" not in lead and "agent-notes brain" not in lead
+    coder = (dist / "claude" / "agents" / "coder.md").read_text()
+    assert "agent-notes brain" not in coder and "{{MEMORY" not in coder
+    assert "agent-notes memory" not in claude_md + lead + coder
+
+
+def test_brain_renders_its_heading_once(tmp_path):
+    dist = render(tmp_path, MemoryConfig(backend="brain", path=str(tmp_path / "b")))
+    claude_md = (dist / "claude" / "CLAUDE.md").read_text()
+    assert claude_md.count("## Memory") == 1 and "## Memory (single brain)" in claude_md
+    assert f"`{tmp_path / 'b'}`" in (dist / "claude" / "agents" / "coder.md").read_text()
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return tmp_path / "settings.json"
+
+
+def allow(settings):
+    return json.loads(settings.read_text())["permissions"]["allow"]
+
+
+def seed(settings, entries):
+    settings.write_text(json.dumps({"permissions": {"allow": entries}}))
+
+
+def test_legacy_allow_entries_go_and_other_entries_stay(settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    old = tmp_path / "vault" / "projects"
+    default = tmp_path / "home" / "Obsidian" / "agent-notes" / "projects"
+    legacy = [f"{tool}({root}{sub}/**)" for tool in ("Read", "Write", "Edit")
+              for root in (old, default) for sub in ("", "/proj")]
+    keep = [f"Read({old}/proj/deep/**)", f"Read({tmp_path}/other/**)", f"Write({old}x/**)",
+            "Bash(my-tool)", "Bash(agent-notes cost-report)"]
+    seed(settings, ["Bash(agent-notes memory *)", "Bash(agent-notes hook memory-bridge)", *legacy, *keep])
+    state = State(memory=MemoryConfig(backend="builtin", path=str(old)))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", str(old), state)
+
+    assert allow(settings) == keep
+
+
+def test_leaving_brain_drops_its_cli_and_read_entries(settings, tmp_path):
+    brain = tmp_path / "brain"
+    mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
+    assert allow(settings) == ["Bash(agent-notes brain *)", f"Read({brain.resolve()}/**)"]
+    state = State(memory=MemoryConfig(backend="brain", path=str(brain)))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", str(brain), state)
+
+    assert allow(settings) == ["Bash(agent-notes brain *)"]   # the installer purges its own Bash entries
+
+
+def test_a_brain_with_the_default_folder_is_dropped_too(settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    mem_install.install_memory_allow_entries(settings, "brain", "", None)
+    assert len(allow(settings)) == 2
+    state = State(memory=MemoryConfig(backend="brain", path=""))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", "", state)
+
+    assert allow(settings) == ["Bash(agent-notes brain *)"]
+
+
+def test_the_memory_command_is_gone(monkeypatch, capsys):
+    import sys
+    from agent_notes import cli
+
+    monkeypatch.setattr(sys, "argv", ["agent-notes", "memory", "list"])
+    with pytest.raises(SystemExit) as exc:
+        cli._main()
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err

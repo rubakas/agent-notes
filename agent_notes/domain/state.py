@@ -7,9 +7,8 @@ from typing import Optional
 
 @dataclass
 class MemoryConfig:
-    backend: str = "local"        # "obsidian" | "local" | "brain"
-    path: str = ""                # vault root (obsidian), memory dir (local) or brain folder (brain). empty = use default
-    strategy: str = "single-brain"  # obsidian-only: "single-brain" | "per-project"
+    backend: str = "builtin"      # "builtin" | "brain"
+    path: str = ""                # brain folder; kept when the backend changes. empty = use default
     prompt_recall: bool = True    # brain-only: inject matching notes on every prompt
 
 

@@ -17,7 +17,7 @@ from agent_notes.services.rendering import (
 def dist(tmp_path_factory):
     root = tmp_path_factory.mktemp("lead_tool_names")
     dist = root / "dist"
-    memory = MemoryConfig(backend="local", path="")
+    memory = MemoryConfig(backend="builtin", path="")
     with patch.dict("os.environ", {"XDG_CONFIG_HOME": str(root / "xdg")}), \
          patch.object(config_mod, "DIST_DIR", dist), \
          patch.object(config_mod, "DIST_CLAUDE_DIR", dist / "claude"), \

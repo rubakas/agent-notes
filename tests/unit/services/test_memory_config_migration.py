@@ -1,47 +1,36 @@
-"""Tests for MemoryConfig schema changes: strategy field and none→local migration."""
-import json
+"""Tests for MemoryConfig: two backends, old values load as built-in, the path is kept."""
 import pytest
 
-from agent_notes.services.state_store import (
-    _state_from_dict,
-    _state_to_dict,
-    save_state,
-    load_state,
-)
+from agent_notes.services.state_store import _state_from_dict, _state_to_dict
 from agent_notes.domain.state import MemoryConfig, State
 
 
+def _load(memory: dict):
+    return _state_from_dict({"source_path": "", "source_commit": "", "global": None, "local": {},
+                             "memory": memory})
+
+
 class TestMemoryConfigMigration:
-    def test_legacy_none_backend_loads_as_local(self):
-        """Legacy state JSON with backend='none' must be migrated to 'local' on load."""
-        data = {
-            "source_path": "",
-            "source_commit": "",
-            "global": None,
-            "local": {},
-            "memory": {"backend": "none", "path": ""},
-        }
-        restored = _state_from_dict(data)
-        assert restored.memory.backend == "local"
+    @pytest.mark.parametrize("old", ["local", "obsidian", "none", "wiki", "", "surprise"])
+    def test_old_and_unknown_backends_load_as_builtin(self, old):
+        assert _load({"backend": old, "path": ""}).memory.backend == "builtin"
 
-    def test_fresh_memory_config_has_single_brain_strategy(self):
-        """A freshly constructed MemoryConfig must default strategy to 'single-brain'."""
-        config = MemoryConfig()
-        assert config.strategy == "single-brain"
+    def test_missing_memory_block_loads_as_builtin(self):
+        assert _state_from_dict({}).memory.backend == "builtin"
 
-    def test_obsidian_per_project_strategy_roundtrips(self, monkeypatch, tmp_path):
-        """An obsidian config with strategy='per-project' survives save→load intact."""
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-        state = State(
-            source_path="",
-            source_commit="",
-            global_install=None,
-            local_installs={},
-            memory=MemoryConfig(backend="obsidian", path="/vault", strategy="per-project"),
-        )
-        save_state(state)
-        loaded = load_state()
-        assert loaded is not None
-        assert loaded.memory.backend == "obsidian"
-        assert loaded.memory.path == "/vault"
-        assert loaded.memory.strategy == "per-project"
+    def test_brain_loads_as_brain(self):
+        assert _load({"backend": "brain", "path": "/b"}).memory.backend == "brain"
+
+    def test_a_stored_path_is_kept_whatever_the_backend(self):
+        assert _load({"backend": "obsidian", "path": "/vault/projects"}).memory.path == "/vault/projects"
+
+    def test_an_old_strategy_key_is_ignored(self):
+        loaded = _load({"backend": "obsidian", "path": "/v", "strategy": "per-project"})
+        assert not hasattr(loaded.memory, "strategy")
+
+    def test_fresh_memory_config_is_builtin(self):
+        assert MemoryConfig().backend == "builtin"
+
+    def test_the_next_save_stores_builtin_and_no_strategy(self):
+        data = _state_to_dict(_load({"backend": "obsidian", "path": "/v", "strategy": "per-project"}))
+        assert data["memory"] == {"backend": "builtin", "path": "/v"}

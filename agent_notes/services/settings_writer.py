@@ -10,7 +10,7 @@ import shutil
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 # One agent-notes run is one process: back each file up once, warn about each broken file once.
 _backed_up: dict[str, Optional[Path]] = {}   # real path -> its backup (None: the file did not exist)
@@ -288,24 +288,29 @@ def env_written_this_run(settings_path: Path) -> set[str]:
 
 
 def _is_ours(entry, prefix: str) -> bool:
-    """*entry* is the command *prefix* names, with or without arguments: "Bash(agent-notes memory *)"
+    """*entry* is the command *prefix* names, with or without arguments: "Bash(agent-notes brain *)"
     and "Bash(agent-notes:*)" for the prefix "Bash(agent-notes", not "Bash(agent-notes-mytool:*)"."""
     return isinstance(entry, str) and (entry == prefix + ")" or entry.startswith((prefix + " ", prefix + ":")))
 
 
-def remove_matching_allow_entries(settings_path: Path, prefix: str) -> None:
-    """Remove the permission entries for the command *prefix* names (exact command, any arguments)."""
+def remove_allow_entries_where(settings_path: Path, matches: Callable[[object], bool]) -> None:
+    """Remove every permissions.allow entry for which *matches* is true."""
     data = _load_settings(settings_path)
     if not data:
         return
     allow = _allow_list(data)
     if allow is None:
         return
-    filtered = [e for e in allow if not _is_ours(e, prefix)]
+    filtered = [e for e in allow if not matches(e)]
     if len(filtered) == len(allow):
         return
     data["permissions"]["allow"] = filtered
     _write(settings_path, data)
+
+
+def remove_matching_allow_entries(settings_path: Path, prefix: str) -> None:
+    """Remove the permission entries for the command *prefix* names (exact command, any arguments)."""
+    remove_allow_entries_where(settings_path, lambda entry: _is_ours(entry, prefix))
 
 
 def has_allow_entry(settings_path: Path, pattern: str) -> bool:

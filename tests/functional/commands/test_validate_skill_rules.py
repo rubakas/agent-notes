@@ -306,7 +306,7 @@ class TestFrontmatterKeys:
                  "disable-model-invocation: true\nuser-invocable: true\nallowed-tools: Read\n"
                  "disallowed-tools: Bash\nmodel: sonnet\neffort: low\ncontext: fork\n"
                  "agent: explorer\nbackground: false\nhooks: {}\npaths: ['*.rb']\nshell: bash\n"
-                 "license: MIT\ncompatibility: any\nrequires_memory: obsidian\n"
+                 "license: MIT\ncompatibility: any\n"
                  "metadata:\n  anything: goes\n")
         assert run_validate({"SKILL.md": _frontmatter(extra=extra)}) == []
 

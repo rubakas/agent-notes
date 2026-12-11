@@ -274,7 +274,7 @@ def test_show_piped_prints_long_lines_whole(capsys, tmp_path, monkeypatch):
     assert "…" not in out
 
 
-def test_config_memory_names_the_backends_built_in_and_obsidian(state_file, capsys):
+def test_config_memory_names_the_backends_built_in_and_brain(state_file, capsys):
     """FR-028: one name per memory backend, the same as on the review screen."""
     from agent_notes.commands.config import _wizard_memory
     from agent_notes.services import state_store
@@ -283,5 +283,5 @@ def test_config_memory_names_the_backends_built_in_and_obsidian(state_file, caps
          patch("agent_notes.services.ui._safe_input", return_value="9"):
         assert _wizard_memory(state_store.load_state(), "") is False
     out = capsys.readouterr().out
-    assert "1) built-in" in out and "2) Obsidian" in out
+    assert "1) Built-in" in out and "2) Brain" in out
     assert "native memory" not in out

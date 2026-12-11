@@ -55,7 +55,6 @@ from .install_executor import (
     uninstall_component_for_backend,
     _install_universal_skills,
     _uninstall_universal_skills,
-    _filter_skills_by_backend,
 )
 
 from ..registries.plugin_registry import default_plugin_registry
@@ -247,7 +246,7 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
     enabled_plugins: this run's plugin toggles; None reads the persisted ones.
 
     Behaviour is driven by the backend's feature flags:
-      stop_hook        — memory-bridge and Stop/cost-report hook (claude: true, codex: false)
+      stop_hook        — brain and Stop/cost-report hook (claude: true, codex: false)
       pretooluse_hooks — PreToolUse credential guard (claude: true, codex: false)
       allow_entries    — Bash permission allow-list entries (claude: true, codex: false)
     """
@@ -268,10 +267,10 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
 
     current_state = load_state()
     if not memory_backend:
-        memory_backend = current_state.memory.backend if current_state else "local"
+        memory_backend = current_state.memory.backend if current_state else "builtin"
         memory_path = current_state.memory.path if current_state else ""
 
-    skills = _filter_skills_by_backend(default_skill_registry().available(), memory_backend)
+    skills = default_skill_registry().available()
     from ..services.user_config import load_user_config, with_toggles
     user_config = with_toggles(load_user_config(), enabled_plugins)
     _preg = default_plugin_registry()
@@ -287,7 +286,7 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
     write_context(context_file, agents, version, skills)
     install_hook(settings_path, "SessionStart", hook_command)
 
-    # Memory-bridge hooks — backends that support stop_hook
+    # Memory hooks — backends that support stop_hook
     if backend.supports("stop_hook"):
         install_memory_hooks(settings_path, memory_backend, brain_hooks=backend.supports("brain_hooks"))
 
@@ -330,7 +329,7 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
     still one of our subagent caps at the value we ship are removed.
 
     Behaviour is driven by the backend's feature flags:
-      stop_hook        — memory-bridge and Stop/cost-report hook (claude: true, codex: false)
+      stop_hook        — brain and Stop/cost-report hook (claude: true, codex: false)
       pretooluse_hooks — PreToolUse credential guard (claude: true, codex: false)
       allow_entries    — Bash permission allow-list entries (claude: true, codex: false)
     """
@@ -394,7 +393,6 @@ __all__ = [
     "uninstall_component_for_backend",
     "_install_universal_skills",
     "_uninstall_universal_skills",
-    "_filter_skills_by_backend",
     # Orchestrators (defined here — use load_state/load_registry)
     "install_all",
     "uninstall_all",

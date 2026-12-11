@@ -1,5 +1,4 @@
-"""The restated rule block lands in every agent body, and the Discoveries relay
-renders only on the obsidian backend."""
+"""The restated rule block lands in every agent body, and no backend renders a Discoveries section."""
 import tomllib
 from unittest.mock import patch
 
@@ -28,14 +27,12 @@ def _render(tmp_path, monkeypatch, backend, vault=None):
 
 @pytest.fixture
 def local_dist(tmp_path, monkeypatch):
-    return _render(tmp_path, monkeypatch, "local")
+    return _render(tmp_path, monkeypatch, "builtin")
 
 
 @pytest.fixture
-def obsidian_dist(tmp_path, monkeypatch):
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    return _render(tmp_path / "obs", monkeypatch, "obsidian", vault)
+def brain_dist(tmp_path, monkeypatch):
+    return _render(tmp_path / "brain", monkeypatch, "brain", tmp_path / "brain-folder")
 
 
 def test_rule_block_is_at_most_25_lines():
@@ -71,33 +68,14 @@ def test_opencode_and_codex_agents_get_the_block_once(local_dist):
 
 
 @pytest.mark.parametrize("name", DISCOVERY_WRITERS)
-def test_local_backend_has_no_discoveries_section(local_dist, name):
-    text = (local_dist / "claude" / "agents" / f"{name}.md").read_text()
-    assert "## Discoveries" not in text
-    assert "Report discoveries" not in text
-
-
-@pytest.mark.parametrize("name", DISCOVERY_WRITERS)
-def test_obsidian_backend_keeps_discoveries_section(obsidian_dist, name):
-    text = (obsidian_dist / "claude" / "agents" / f"{name}.md").read_text()
-    assert "Report discoveries" in text
-    assert "`## Discoveries`" in text
-    assert "\n\n### Report discoveries" in text
-    assert text.index("Rules that always apply") < text.index("Report discoveries")
+def test_no_backend_renders_a_discoveries_section(local_dist, brain_dist, name):
+    for dist in (local_dist, brain_dist):
+        text = (dist / "claude" / "agents" / f"{name}.md").read_text()
+        assert "## Discoveries" not in text
+        assert "Report discoveries" not in text
 
 
 @pytest.mark.parametrize("name", DISCOVERY_WRITERS)
 def test_local_render_ends_with_a_single_newline(local_dist, name):
     text = (local_dist / "claude" / "agents" / f"{name}.md").read_text()
     assert text == text.rstrip() + "\n"
-
-
-def test_discoveries_survive_when_no_state_is_loaded(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    dist = tmp_path / "dist"
-    with patch.object(config_mod, "DIST_DIR", dist), \
-         patch("agent_notes.services.user_config.load_user_config", return_value={}), \
-         patch("agent_notes.services.state_store.load_state", return_value=None):
-        generate_agent_files(load_agents_config(), memory=None)
-    text = (dist / "claude" / "agents" / "coder.md").read_text()
-    assert "\n\n### Report discoveries" in text

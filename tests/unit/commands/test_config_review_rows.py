@@ -75,12 +75,11 @@ def test_u_moves_every_flagged_pin_to_its_star(catalog, tmp_path):
 
 
 def test_memory_and_cost_report_edit_the_working_copy(catalog, tmp_path, monkeypatch):
-    monkeypatch.setattr("agent_notes.commands.wizard._detect_obsidian_vaults", lambda: [])
     ctx = _ctx(catalog, tmp_path)
     rows = _rows(ctx)
     rows["memory"].cycle(1)
     rows["toggle:cost-report"].cycle(1)
-    assert ctx.state.memory.backend == "obsidian"
+    assert ctx.state.memory.backend == "brain"
     assert ctx.plugins == {"cost-report": True}
 
 
@@ -151,7 +150,7 @@ def test_show_prints_shared_settings_once_then_each_install(catalog, tmp_path, m
     lines = render_show(state, 120)
     text = "\n".join(lines)
     assert text.count("Memory") == 1 and text.count("Cost report") == 1
-    assert "built-in" in text
+    assert "Built-in" in text
     assert f"⚠ deprecated  ★ {syn.OPUS}" in text
     assert "local · " in text and "no pins" in text
     assert not any(line.startswith(" ›") for line in lines) and "↑↓" not in text

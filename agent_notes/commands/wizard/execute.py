@@ -141,11 +141,11 @@ def _render_configuration(role_models: Dict[str, Dict[str, str]],
           f"{Color.DIM}·{Color.NC} agent-notes config role-effort")
 
 
-def _memory_line(backend: str, path) -> str:
+def _memory_line(backend: str, path: str) -> str:
     """The post-install memory line, in the names the review uses (FR-028)."""
-    from .review import MEMORY_OPTIONS
-    names = {value: label for label, value in MEMORY_OPTIONS}
-    return f"{names.get(backend, names['local'])}  →  {path}"
+    from ...domain.state import MemoryConfig
+    from .review import memory_label
+    return memory_label(MemoryConfig(backend=backend, path=path))
 
 
 def _execute_install(
@@ -157,7 +157,6 @@ def _execute_install(
     memory_backend: str,
     memory_path: str,
     role_efforts: Optional[Dict[str, Dict[str, str]]] = None,
-    memory_strategy: str = "single-brain",
     profile_label: str = "",
     folder_overrides: dict = None,
     global_home_override: str = "",
@@ -303,7 +302,7 @@ def _execute_install(
             global_home_override=global_home_override or None,
             selected_skills=selected_skills,
         )
-        st.memory = MemoryConfig(backend=memory_backend, path=memory_path, strategy=memory_strategy,
+        st.memory = MemoryConfig(backend=memory_backend, path=memory_path,
                                  prompt_recall=snapshot.memory.prompt_recall if snapshot else True)
     except StateUnreadable:
         raise
@@ -328,15 +327,14 @@ def _execute_install(
         except Exception as e:
             print(f"{Color.YELLOW}Warning: failed to save plugin preferences: {e}{Color.NC}")
 
-    # Initialize memory vault / directory on disk
-    from ...config import memory_dir_for_backend
-    from ...memory.memory_router import memory_init
-    _mem_path = memory_dir_for_backend(memory_backend, memory_path)
-    try:
-        memory_init(memory_backend, _mem_path)
-        memory_label = _memory_line(memory_backend, _mem_path)
-    except Exception as e:
-        memory_label = f"(init failed: {e})"
+    # Create the brain folder and its index
+    memory_label = _memory_line(memory_backend, memory_path)
+    if memory_backend == "brain":
+        from ...memory.install import init_brain
+        try:
+            init_brain(memory_path)
+        except Exception as e:
+            memory_label = f"(init failed: {e})"
     print(_step_line("Memory", memory_label, _label_w))
 
     _render_configuration(role_models, role_efforts)

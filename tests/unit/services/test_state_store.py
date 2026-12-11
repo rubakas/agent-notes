@@ -141,7 +141,7 @@ class TestLoadState:
             "source_commit": "abc",
             "global": None,
             "local": {},
-            "memory": {"backend": "local", "path": ""},
+            "memory": {"backend": "builtin", "path": ""},
         }
         (config_dir / "state.json").write_text(json.dumps(data))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
@@ -156,7 +156,7 @@ class TestLoadState:
             "source_commit": "deadbeef",
             "global": None,
             "local": {},
-            "memory": {"backend": "local", "path": ""},
+            "memory": {"backend": "builtin", "path": ""},
         }
         (config_dir / "state.json").write_text(json.dumps(data))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
@@ -529,14 +529,14 @@ class TestStateSerializationRoundtrip:
             source_commit="",
             global_install=None,
             local_installs={},
-            memory=MemoryConfig(backend="obsidian", path="/vault/notes"),
+            memory=MemoryConfig(backend="brain", path="/vault/notes"),
         )
         data = _state_to_dict(state)
         restored = _state_from_dict(data)
-        assert restored.memory.backend == "obsidian"
+        assert restored.memory.backend == "brain"
         assert restored.memory.path == "/vault/notes"
 
-    def test_missing_memory_key_defaults_to_local(self):
+    def test_missing_memory_key_defaults_to_builtin(self):
         data = {
             "source_path": "",
             "source_commit": "",
@@ -545,7 +545,7 @@ class TestStateSerializationRoundtrip:
             # No "memory" key
         }
         restored = _state_from_dict(data)
-        assert restored.memory.backend == "local"
+        assert restored.memory.backend == "builtin"
 
     def test_roundtrip_with_backend_state_and_installed_items(self):
         backend_state = BackendState(

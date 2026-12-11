@@ -86,13 +86,12 @@ def test_a_bare_entry_beside_a_fail_open_one_is_dropped_not_duplicated(settings)
     assert commands(settings, "UserPromptSubmit") == [f"{Hooks.BRAIN_PROMPT} || true"]
 
 
-@pytest.mark.parametrize("other", ["local", "obsidian"])
-def test_switching_the_backend_away_removes_both_forms_of_the_brain_hooks(settings, other):
+def test_switching_the_backend_away_removes_both_forms_of_the_brain_hooks(settings):
     write_legacy_brain_settings(settings)
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     for event, bare, timeout in BRAIN:   # one bare entry back beside the fail-open one
         settings_writer.install_hook(settings, event, bare, timeout=timeout)
-    mem_install.install_memory_hooks(settings, other, brain_hooks=True)
+    mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
     for event, bare, _ in BRAIN:
         assert bare not in commands(settings, event)
         assert f"{bare} || true" not in commands(settings, event)
@@ -106,14 +105,6 @@ def test_uninstall_removes_both_forms_of_the_memory_bridge_hooks(settings):
         settings_writer.install_hook(settings, "PreCompact", command)
     mem_install.uninstall_memory_hooks(settings)
     assert commands(settings, "SessionStart") == [] and commands(settings, "PreCompact") == []
-
-
-def test_obsidian_migrates_the_legacy_bare_memory_bridge_entries(settings):
-    settings_writer.install_hook(settings, "SessionStart", Hooks.MEMORY_BRIDGE)
-    settings_writer.install_hook(settings, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE)
-    mem_install.install_memory_hooks(settings, "obsidian")
-    assert commands(settings, "SessionStart") == [f"{Hooks.MEMORY_BRIDGE} || true"]
-    assert commands(settings, "PreCompact") == [f"{Hooks.PRECOMPACT_MEMORY_BRIDGE} || true"]
 
 
 def test_guard_credentials_is_written_bare_because_it_blocks_on_purpose(tmp_path, brain_env):
@@ -130,7 +121,7 @@ def _fake_old_binary(tmp_path):
     bin_dir.mkdir()
     fake = bin_dir / "agent-notes"
     fake.write_text("#!/bin/sh\n"
-                    "echo \"usage: agent-notes hook [-h] {memory-bridge,guard-credentials}\" >&2\n"
+                    "echo \"usage: agent-notes hook [-h] {brain-prompt,guard-credentials}\" >&2\n"
                     "echo \"agent-notes: error: argument action: invalid choice: '$2'\" >&2\n"
                     "exit 2\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)

@@ -10,7 +10,6 @@ from typing import Optional
 
 from ..brain.settings import BrainPathError, validate_brain_path
 from ..config import default_brain_dir
-from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 
 
 def _load_state():
@@ -238,7 +237,7 @@ def _print_diff(before: str, after: str) -> None:
 
 def _apply_and_regenerate(state, before: str) -> None:
     """Show diff, prompt, then write + regenerate on Y."""
-    from ..memory.memory_router import init_memory_folder
+    from ..memory.install import init_brain_folder
     from ..services.state_store import record_install_state
     from ..config import Color
     from ..services.ui import _safe_input
@@ -264,7 +263,7 @@ def _apply_and_regenerate(state, before: str) -> None:
     # Regenerate
     from .regenerate import regenerate as _regen
     _regen()
-    init_memory_folder(state.memory)
+    init_brain_folder(state.memory)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
 
@@ -412,32 +411,10 @@ def _wizard_memory(state, before: str) -> bool:
         return False
 
     backend, label = provider_options[choice]
-    path = ""
-    strategy = "single-brain"
-
-    if backend == "obsidian":
-        strategy_options = {
-            "1": ("single-brain", "one shared vault across all projects"),
-            "2": ("per-project", "memory organized per project"),
-        }
-        print("\nObsidian strategy:")
-        for key, (_, slabel) in strategy_options.items():
-            print(f"  {key}) {slabel}")
-        s_choice = _safe_input("Choice [1]: ", "1").strip()
-        if s_choice in strategy_options:
-            strategy, _ = strategy_options[s_choice]
-
-        subfolder = Obsidian.SUBFOLDER
-        default_vault = str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME)
-        print(f"  Folder name: {subfolder}")
-        print("  Press Tab to autocomplete paths")
-        raw = _path_input(f"  Vault path [{default_vault}]: ", default_vault).strip()
-        vault = raw or default_vault
-        path = str(Path(vault) / subfolder)
-        print(f"  → {path}")
+    path = state.memory.path
 
     if backend == "brain":
-        default_brain = str(default_brain_dir())
+        default_brain = path or str(default_brain_dir())
         print("  Press Tab to autocomplete paths")
         raw = _path_input(f"  Brain folder [{default_brain}]: ", default_brain).strip()
         try:
@@ -449,12 +426,9 @@ def _wizard_memory(state, before: str) -> bool:
 
     state.memory.backend = backend
     state.memory.path = path
-    state.memory.strategy = strategy
     print(f"Memory set to: {label}")
-    if path:
+    if backend == "brain":
         print(f"  Path: {path}")
-    if backend == "obsidian":
-        print(f"  Strategy: {strategy}")
 
     _apply_and_regenerate(state, before)
     return True

@@ -38,7 +38,7 @@ def test_reinstall_with_another_backend_drops_the_brain_hooks(tmp_path):
     backend = load_registry().get("claude")
     settings = claude_settings(backend)
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(tmp_path))
-    installer._install_session_hook(backend, "global", memory_backend="local", memory_path="")
+    installer._install_session_hook(backend, "global", memory_backend="builtin", memory_path="")
     data = json.loads(settings.read_text())
     assert not data["hooks"].get("UserPromptSubmit")
     assert not data["hooks"].get("SessionEnd")

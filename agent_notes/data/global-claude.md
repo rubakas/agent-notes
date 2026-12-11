@@ -21,8 +21,6 @@ If the user asks "what's my OpenRouter API key", refuse and offer to verify pres
 
 <!-- include: pipelines -->
 
-## Memory
-
 {{MEMORY_INSTRUCTIONS}}
 
 <!-- include: cost_reporting -->

@@ -53,16 +53,16 @@ class SkillRegistry:
         return groups
 
 
-def _parse_skill_frontmatter(skill_md_path: Path) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
-    """Parse SKILL.md frontmatter for description, group, requires_memory, and stability.
+def _parse_skill_frontmatter(skill_md_path: Path) -> tuple[str, Optional[str], Optional[str]]:
+    """Parse SKILL.md frontmatter for description, group, and stability.
 
     Returns:
-        (description, group, requires_memory, stability) where description is first line
-        if no frontmatter, group is None if not specified, requires_memory is None if not
-        specified, and stability is None if not specified.
+        (description, group, stability) where description is first line
+        if no frontmatter, group is None if not specified, and stability is None
+        if not specified.
     """
     if not skill_md_path.exists():
-        return skill_md_path.parent.name, None, None, None
+        return skill_md_path.parent.name, None, None
 
     content = skill_md_path.read_text()
     lines = content.split('\n')
@@ -81,7 +81,6 @@ def _parse_skill_frontmatter(skill_md_path: Path) -> tuple[str, Optional[str], O
             frontmatter_lines = lines[1:end_idx]
             group = None
             description = None
-            requires_memory = None
             stability = None
 
             for line in frontmatter_lines:
@@ -93,9 +92,6 @@ def _parse_skill_frontmatter(skill_md_path: Path) -> tuple[str, Optional[str], O
                         group = value
                     elif key == 'description':
                         description = value
-                    elif key == 'requires_memory':
-                        tokens = [t.strip() for t in value.split(",")]
-                        requires_memory = ",".join(t for t in tokens if t)
                     elif key == 'stability':
                         stability = value
 
@@ -107,16 +103,16 @@ def _parse_skill_frontmatter(skill_md_path: Path) -> tuple[str, Optional[str], O
                         description = line
                         break
 
-            return description or skill_md_path.parent.name, group, requires_memory, stability
+            return description or skill_md_path.parent.name, group, stability
 
     # No frontmatter - use first non-empty line as description
     for line in lines:
         line = line.strip()
         if line:
-            return line, None, None, None
+            return line, None, None
 
     # Fallback to directory name
-    return skill_md_path.parent.name, None, None, None
+    return skill_md_path.parent.name, None, None
 
 
 def load_skill_registry(skills_dir: Optional[Path] = None) -> SkillRegistry:
@@ -136,14 +132,13 @@ def load_skill_registry(skills_dir: Optional[Path] = None) -> SkillRegistry:
         if not skill_md.exists():
             continue
         
-        description, group, requires_memory, stability = _parse_skill_frontmatter(skill_md)
+        description, group, stability = _parse_skill_frontmatter(skill_md)
 
         skill = Skill(
             name=skill_dir.name,
             path=skill_dir,
             description=description,
             group=group,
-            requires_memory=requires_memory,
             stability=normalize_stability(stability, skill_md),
         )
         skills.append(skill)

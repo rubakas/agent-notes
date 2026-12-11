@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
+from .constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR
 
 # Import UI from services for re-export
 from .services.ui import Color, ok, warn, fail, error, info, issue, linked, removed, skipped
@@ -34,10 +34,6 @@ ROOT = PKG_DIR
 BIN_HOME = Path.home() / ".local" / "bin"
 AGENTS_HOME = Path.home() / ".agents"
 
-# Memory (claude-specific legacy)
-MEMORY_DIR = Path.home() / ".claude" / "agent-memory"  # Keep claude-specific for backward compatibility
-BACKUP_DIR = Path.home() / ".agent-notes" / "memory-backup"
-
 
 def cache_dir() -> Path:
     """Where agent-notes keeps rebuildable data: $XDG_CACHE_HOME/agent-notes, else ~/.cache/agent-notes."""
@@ -48,22 +44,6 @@ def cache_dir() -> Path:
 def default_brain_dir() -> Path:
     return Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME
 
-
-def memory_dir_for_backend(backend: str, custom_path: str = "") -> Optional[Path]:
-    """Return the root memory directory for the given backend and optional custom path."""
-    if backend == "local":
-        return Path(custom_path).expanduser() if custom_path else MEMORY_DIR
-    if backend == "brain":
-        return Path(custom_path).expanduser() if custom_path else default_brain_dir()
-    # obsidian is project-scoped
-    if custom_path:
-        root = Path(custom_path).expanduser()
-    elif backend == "obsidian":
-        root = Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME / Obsidian.SUBFOLDER
-    else:
-        return MEMORY_DIR
-    project = Path.cwd().name
-    return root / project
 
 def get_version() -> str:
     """Read version from VERSION file."""

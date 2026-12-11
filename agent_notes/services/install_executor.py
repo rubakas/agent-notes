@@ -264,11 +264,3 @@ def _uninstall_universal_skills(copy_mode: bool = False) -> int:
     count = _remove_owned(target, "")
     remove_dir_if_empty(target)
     return count
-
-
-# ---------------------------------------------------------------------------
-# Skill-filtering helper — implementation lives in memory/install.py;
-# re-exported here so existing callers (installer.py, tests) keep working.
-# ---------------------------------------------------------------------------
-
-from ..memory.install import filter_skills_by_backend as _filter_skills_by_backend  # noqa: E402

@@ -216,16 +216,16 @@ def test_index_of_another_brain_folder_counts_as_missing(brain, idx, tmp_path):
         index.connect(idx, root=tmp_path / "elsewhere")
 
 
-def test_brain_backend_init_rebuilds_for_a_new_folder(tmp_path, monkeypatch):
-    from agent_notes.memory.memory_backend import get_backend
+def test_init_brain_rebuilds_for_a_new_folder(tmp_path, monkeypatch):
+    from agent_notes.memory.install import init_brain
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     first, second = tmp_path / "first", tmp_path / "second"
     fs.init_brain(first)
     add(first, "only in first", "needle")
-    get_backend("brain").init(first)
+    init_brain(str(first))
     fs.init_brain(second)
-    get_backend("brain").init(second)
+    init_brain(str(second))
     conn = index.connect(root=second)
     assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 0
     assert index.search(conn, "needle", "proj-a", all_projects=True) == []

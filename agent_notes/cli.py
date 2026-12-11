@@ -302,17 +302,6 @@ def _main():
     p_regen.add_argument("--local", action="store_true", help="Use local scope")
     p_regen.add_argument("--profile", metavar="LABEL", help="Profile label")
     
-    # memory
-    p_memory = subparsers.add_parser("memory", help="Manage agent memory")
-    p_memory.add_argument("action", nargs="?", default="list",
-        choices=["init", "list", "vault", "index", "add", "size", "show", "reset", "export", "import"],
-        help="Memory action")
-    p_memory.add_argument("name", nargs="?", help="Agent name / note title (for show/reset/add)")
-    p_memory.add_argument("extra", nargs="*", help="Additional args (for add: body [type] [agent] [project])")
-    p_memory.add_argument("--description", default="", help="One-liner description for index display")
-    p_memory.add_argument("--body-file", metavar="PATH", default=None,
-        help="add: read the note body from PATH; '-' reads stdin")
-
     # brain
     p_brain = subparsers.add_parser("brain", help="Single-brain memory (preview)")
     p_brain_sub = p_brain.add_subparsers(dest="action", metavar="{add,search,recall,reindex,status}", required=True)
@@ -345,8 +334,8 @@ def _main():
     p_hook = subparsers.add_parser("hook", help="Claude Code hook integrations")
     # No `choices`: argparse would exit 2 on an unknown name, and a hook that exits 2 blocks the
     # user's prompt. An unknown name is reported by the handler and exits 0.
-    p_hook.add_argument("subaction", help="Hook to run: memory-bridge, precompact-memory-bridge, "
-        "session-discover, guard-credentials, brain-session-start, brain-prompt, brain-session-end")
+    p_hook.add_argument("subaction", help="Hook to run: session-discover, "
+        " guard-credentials, brain-session-start, brain-prompt, brain-session-end")
 
     # cost-report
     p_cost_report = subparsers.add_parser("cost-report", help="Report token usage and cost for the current AI session")
@@ -444,11 +433,6 @@ def _main():
         from .commands.regenerate import regenerate
         regenerate(scope=args.scope, cli=args.cli, local=args.local,
                    profile_label=getattr(args, 'profile', '') or "")
-    elif args.command == "memory":
-        from .commands.memory import memory
-        memory(args.action, args.name, getattr(args, "extra", None),
-               description=getattr(args, "description", ""),
-               body_file=getattr(args, "body_file", None))
     elif args.command == "brain":
         from .commands.brain import brain
         sys.exit(brain(args))

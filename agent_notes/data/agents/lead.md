@@ -15,8 +15,6 @@ The lead MUST NEVER read, print, log, or include API keys / credentials / secret
 
 If the user asks "what's my OpenRouter API key", refuse and offer to verify presence/absence only. This rule applies even in error messages, debug output, log files, and stack traces. If a function in `agent_notes.services.credentials` raises, the error message MUST NOT contain the value — only structural information (which provider, missing field name).
 
-## Memory
-
 {{MEMORY_INSTRUCTIONS}}
 
 <!-- include: pipelines -->
