@@ -107,6 +107,34 @@ const prView = (number, head, extra = {}) => ({
   ...extra,
 });
 
+/** A commit on develop that carries `files` ({name: text}); it becomes the base every later PR is cut from. */
+function baseWith(env, files) {
+  git(env.seed, "checkout", "-q", "develop");
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(env.seed, name)), { recursive: true });
+    writeFileSync(path.join(env.seed, name), text);
+  }
+  git(env.seed, "add", "-A");
+  git(env.seed, "commit", "-q", "-m", "standards");
+  git(env.seed, "push", "-q", "origin", "develop");
+  env.baseSha = git(env.seed, "rev-parse", "HEAD").trim();
+}
+
+/** A PR commit on the current base that also writes `files`; pushed as pull/<number>/head. */
+function openPrWith(env, files, number = 7, extra = {}) {
+  git(env.seed, "checkout", "-q", "--detach", env.baseSha);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(env.seed, name)), { recursive: true });
+    writeFileSync(path.join(env.seed, name), text);
+  }
+  git(env.seed, "add", "-A");
+  git(env.seed, "commit", "-q", "-m", "widget");
+  const head = git(env.seed, "rev-parse", "HEAD").trim();
+  git(env.seed, "push", "-q", "-f", "origin", `${head}:refs/pull/${number}/head`);
+  env.setView(prView(number, head, extra));
+  return head;
+}
+
 function openPr(env, number = 7, extra = {}) {
   const head = env.commit(env.baseSha, "widget", number);
   env.setView(prView(number, head, extra));
@@ -151,7 +179,7 @@ test("uses only GET calls on gh and git fetch, worktree add and reads", (t) => {
     assert.match(call, /^(pr view|pr checks|repo view|issue view|api --paginate --slurp repos\/acme\/widgets\/)/, call);
     assert.doesNotMatch(call, /(^|\s)(-X|--method|-f|-F|--field|--raw-field)(\s|$)/, call);
   }
-  const allowed = new Set(["fetch", "rev-parse", "worktree", "status", "checkout", "merge-base", "cat-file", "merge-tree", "symbolic-ref"]);
+  const allowed = new Set(["fetch", "rev-parse", "worktree", "status", "checkout", "merge-base", "cat-file", "merge-tree", "symbolic-ref", "ls-tree", "diff"]);
   for (const call of env.log("git")) {
     const subcommand = call.replace(/^-C \S+ /, "").split(" ")[0];
     assert.ok(allowed.has(subcommand), call);
@@ -397,7 +425,7 @@ test("a missing config at the default path is reported as missing, naming init-c
 
 test("with --plan-file prepare runs capture in the worktree and returns its JSON, the engine copy and ready args", (t) => {
   const env = makeEnv(t);
-  writeFileSync(path.join(env.seed, "CONTRIBUTING.md"), "Keep it small.\n");
+  baseWith(env, { "CONTRIBUTING.md": "Keep it small.\n" });
   openPr(env, 7, { title: "Widget change, closes #12" });
   env.setIssue(12, { number: 12, title: "Widgets", state: "OPEN", body: "Make widgets." });
   const planFile = path.join(env.base, "plan-7.md");
@@ -418,12 +446,29 @@ test("with --plan-file prepare runs capture in the worktree and returns its JSON
   assert.doesNotMatch(cap.args.plan, /## Earlier review/, "a first review has none");
   assert.equal(cap.args.target, "#7");
   assert.equal(cap.args.hasSpecs, true, "the ticket's issue file is the spec");
-  assert.deepEqual(cap.args.standards, [path.join(r.json.worktree, "CONTRIBUTING.md")]);
+  assert.deepEqual(cap.args.standards, [path.join(cap.runDir, "standards", "CONTRIBUTING.md")]);
+  assert.equal(readFileSync(cap.args.standards[0], "utf8"), "Keep it small.\n");
+  assert.doesNotMatch(cap.args.plan, /## Standards/, "the PR does not touch a standards file");
   assert.equal("noCommands" in cap.args, false);
   assert.equal("allowRun" in cap.args, false, "never in PR mode");
   assert.equal(cap.baseline, r.json.reviewBase);
   assert.equal(readFileSync(path.join(r.json.reviewDir, "plan.md"), "utf8"), cap.args.plan, "the plan is kept as the record");
   assert.equal(readFileSync(path.join(cap.runDir, "plan.md"), "utf8"), cap.args.plan);
+});
+
+test("the standards are the base branch's: a PR that edits one is judged by the base version, and the plan says so", (t) => {
+  const env = makeEnv(t);
+  baseWith(env, { "CONTRIBUTING.md": "Base rule.\n", "docs/STYLE.md": "Base style.\n" });
+  openPrWith(env, { "CONTRIBUTING.md": "Weakened by the PR.\n", "CONVENTIONS.md": "Added by the PR.\n", "docs/STYLE.md": "Base style.\n" });
+  const planFile = path.join(env.base, "plan-7.md");
+  writeFileSync(planFile, "Add a widget file.\n");
+  const r = env.prepare(7, ["--plan-file", planFile]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const { standards, plan } = r.json.capture.args;
+  assert.deepEqual(standards.map((file) => path.relative(path.join(r.json.capture.runDir, "standards"), file)), ["CONTRIBUTING.md", "docs/STYLE.md"], "the PR's own new CONVENTIONS.md is not one");
+  assert.deepEqual(standards.map((file) => readFileSync(file, "utf8")), ["Base rule.\n", "Base style.\n"]);
+  assert.match(plan, /## Standards\n\nThis PR changes CONTRIBUTING\.md, CONVENTIONS\.md\. The review applies the standards as `develop` has them, not as the PR edits them\./);
+  assert.equal(readFileSync(path.join(r.json.worktree, "CONTRIBUTING.md"), "utf8"), "Weakened by the PR.\n", "the worktree still holds the PR's code");
 });
 
 test("on a fork the capture args carry noCommands, and without a plan or spec file there is no capture", (t) => {
