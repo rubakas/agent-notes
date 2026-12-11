@@ -21,7 +21,7 @@ def test_session_hook_install_and_uninstall_for_brain(tmp_path):
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(brain))
     data = json.loads(settings.read_text())
     assert Hooks.BRAIN_ALLOW in data["permissions"]["allow"]
-    assert [h["command"] for e in data["hooks"]["UserPromptSubmit"] for h in e["hooks"]] == [Hooks.BRAIN_PROMPT]
+    assert [h["command"] for e in data["hooks"]["UserPromptSubmit"] for h in e["hooks"]] == [Hooks.fail_open(Hooks.BRAIN_PROMPT)]
     assert [h["timeout"] for e in data["hooks"]["SessionEnd"] for h in e["hooks"]] == [30]
     assert "PreCompact" not in data["hooks"]
 

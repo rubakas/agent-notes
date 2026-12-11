@@ -46,7 +46,7 @@ def test_a_brain_folder_with_a_space_works_from_install_to_search(brain_env):
     get_backend("brain").init(spaced)
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(spaced))
     assert settings_writer.has_allow_entry(settings, f"Read({spaced}/**)")
-    assert settings_writer.has_hook(settings, "SessionStart", Hooks.BRAIN_SESSION_START)
+    assert settings_writer.has_hook(settings, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START))
 
     added = run(brain_env, "brain", "add", "Spaced note", "--body-file", "-", stdin="needle lives in a spaced folder")
     assert added.returncode == 0, added.stderr

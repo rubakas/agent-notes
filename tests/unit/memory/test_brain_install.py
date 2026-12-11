@@ -42,9 +42,9 @@ def test_brain_installs_three_hooks_with_timeouts_and_no_compaction_hook(setting
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     by_event = {e: {h["command"]: h.get("timeout") for h in hooks_of(settings, e)}
                 for e in ("SessionStart", "UserPromptSubmit", "SessionEnd", "PreCompact")}
-    assert by_event["SessionStart"] == {Hooks.BRAIN_SESSION_START: 5}
-    assert by_event["UserPromptSubmit"] == {Hooks.BRAIN_PROMPT: 5}
-    assert by_event["SessionEnd"] == {Hooks.BRAIN_SESSION_END: 30}
+    assert by_event["SessionStart"] == {Hooks.fail_open(Hooks.BRAIN_SESSION_START): 5}
+    assert by_event["UserPromptSubmit"] == {Hooks.fail_open(Hooks.BRAIN_PROMPT): 5}
+    assert by_event["SessionEnd"] == {Hooks.fail_open(Hooks.BRAIN_SESSION_END): 30}
     assert by_event["PreCompact"] == {}
 
 
@@ -56,15 +56,15 @@ def test_brain_hooks_need_the_cli_capability(settings):
 def test_install_is_idempotent(settings):
     for _ in range(2):
         mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
-    assert commands(settings, "SessionStart") == [Hooks.BRAIN_SESSION_START]
+    assert commands(settings, "SessionStart") == [Hooks.fail_open(Hooks.BRAIN_SESSION_START)]
 
 
 def test_brain_replaces_obsidian_hooks(settings):
     mem_install.install_memory_hooks(settings, "obsidian")
-    assert commands(settings, "PreCompact") == [Hooks.PRECOMPACT_MEMORY_BRIDGE]
+    assert commands(settings, "PreCompact") == [Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)]
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     assert commands(settings, "PreCompact") == []
-    assert commands(settings, "SessionStart") == [Hooks.BRAIN_SESSION_START]
+    assert commands(settings, "SessionStart") == [Hooks.fail_open(Hooks.BRAIN_SESSION_START)]
 
 
 @pytest.mark.parametrize("other", ["local", "obsidian"])
@@ -73,7 +73,7 @@ def test_leaving_brain_removes_its_hooks(settings, other):
     mem_install.install_memory_hooks(settings, other, brain_hooks=True)
     for event in ("UserPromptSubmit", "SessionEnd"):
         assert commands(settings, event) == []
-    assert Hooks.BRAIN_SESSION_START not in commands(settings, "SessionStart")
+    assert Hooks.fail_open(Hooks.BRAIN_SESSION_START) not in commands(settings, "SessionStart")
 
 
 def test_uninstall_removes_brain_hooks(settings):

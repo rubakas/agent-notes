@@ -148,11 +148,12 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
     settings_path, _, _ = _session_hook_paths(claude_backend, scope)
     from ..constants import Hooks
     if state and state.memory.backend == "obsidian":
-        if settings_path.exists() and not has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE):
+        if settings_path.exists() and not has_hook(
+                settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE)):
             issues.append(Issue(
                 "missing_hook",
                 str(settings_path),
-                "memory-bridge SessionStart hook not found — run: agent-notes install to re-add",
+                "memory-bridge SessionStart hook not found or not fail-open — run: agent-notes install to re-add",
             ))
     if state and state.memory.backend == "brain":
         _check_brain(state, settings_path, issues, fix_actions if fix_actions is not None else [])
@@ -165,16 +166,16 @@ def _check_brain(state, settings_path, issues: list, fix_actions: list) -> None:
     from ..memory.install import brain_write_patterns
     from ..services.settings_writer import has_allow_entry, has_hook, hook_timeout
 
-    wanted = (("SessionStart", Hooks.BRAIN_SESSION_START, Hooks.BRAIN_FAST_TIMEOUT),
-              ("UserPromptSubmit", Hooks.BRAIN_PROMPT, Hooks.BRAIN_FAST_TIMEOUT),
-              ("SessionEnd", Hooks.BRAIN_SESSION_END, Hooks.BRAIN_SESSION_END_TIMEOUT))
+    wanted = (("SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START), Hooks.BRAIN_FAST_TIMEOUT),
+              ("UserPromptSubmit", Hooks.fail_open(Hooks.BRAIN_PROMPT), Hooks.BRAIN_FAST_TIMEOUT),
+              ("SessionEnd", Hooks.fail_open(Hooks.BRAIN_SESSION_END), Hooks.BRAIN_SESSION_END_TIMEOUT))
     reinstall = FixAction("_TRIGGER_INSTALL", str(settings_path), "re-add the brain hooks and permissions")
     if settings_path.exists():
         missing = [event for event, command, _ in wanted if not has_hook(settings_path, event, command)]
         if missing:
             issues.append(Issue(
                 "missing_hook", str(settings_path),
-                f"brain hooks not found ({', '.join(missing)}) — run: agent-notes install to re-add",
+                f"brain hooks not found or not fail-open ({', '.join(missing)}) — run: agent-notes install to re-add",
             ))
             fix_actions.append(reinstall)
         else:

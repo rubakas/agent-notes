@@ -45,7 +45,7 @@ def test_healthy_brain_has_no_brain_issues(healthy):
     ("SessionEnd", Hooks.BRAIN_SESSION_END),
 ])
 def test_a_missing_hook_is_one_issue_naming_it(healthy, event, command):
-    settings_writer.remove_hook(healthy.settings, event, command)
+    settings_writer.remove_hook(healthy.settings, event, Hooks.fail_open(command))
     found = brain_issues(run_check())
     assert len(found) == 1 and event in found[0].message
 
@@ -54,7 +54,7 @@ def test_all_hooks_missing_is_still_one_issue(healthy):
     for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START),
                            ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
                            ("SessionEnd", Hooks.BRAIN_SESSION_END)):
-        settings_writer.remove_hook(healthy.settings, event, command)
+        settings_writer.remove_hook(healthy.settings, event, Hooks.fail_open(command))
     assert len(brain_issues(run_check())) == 1
 
 
@@ -112,8 +112,9 @@ def test_a_relative_stored_path_is_one_brain_path_issue(healthy):
 
 
 def test_a_wrong_hook_timeout_is_an_issue_and_reinstall_fixes_it(healthy):
-    settings_writer.install_hook(healthy.settings, "SessionStart", Hooks.BRAIN_SESSION_START, timeout=99)
-    assert settings_writer.hook_timeout(healthy.settings, "SessionStart", Hooks.BRAIN_SESSION_START) == 99
+    command = Hooks.fail_open(Hooks.BRAIN_SESSION_START)
+    settings_writer.install_hook(healthy.settings, "SessionStart", command, timeout=99)
+    assert settings_writer.hook_timeout(healthy.settings, "SessionStart", command) == 99
     assert any("timeout" in i.message for i in run_check())
     backend = load_registry().get("claude")
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
@@ -128,3 +129,16 @@ def test_old_write_and_edit_allow_entries_are_reported_and_removed(healthy):
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
     assert not settings_writer.has_allow_entry(healthy.settings, f"Write({healthy.root}/**)")
     assert not settings_writer.has_allow_entry(healthy.settings, f"Edit({healthy.root}/**)")
+
+
+def test_a_legacy_bare_brain_hook_is_an_issue_and_reinstall_rewrites_it(healthy):
+    command = Hooks.fail_open(Hooks.BRAIN_PROMPT)
+    settings_writer.remove_hook(healthy.settings, "UserPromptSubmit", command)
+    settings_writer.install_hook(healthy.settings, "UserPromptSubmit", Hooks.BRAIN_PROMPT,
+                                 timeout=Hooks.BRAIN_FAST_TIMEOUT)
+    found = brain_issues(run_check())
+    assert len(found) == 1 and "UserPromptSubmit" in found[0].message and "fail-open" in found[0].message
+    backend = load_registry().get("claude")
+    installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
+    assert brain_issues(run_check()) == []
+    assert not settings_writer.has_hook(healthy.settings, "UserPromptSubmit", Hooks.BRAIN_PROMPT)

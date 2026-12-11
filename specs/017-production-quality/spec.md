@@ -175,6 +175,13 @@ Found in one install of `develop` on the owner's machine. Items marked **(read)*
 - (a) These came from one real install. They are evidence for this spec's theme: one strict pattern for state and commands.
 - (b) Items 1, 3 and 6 share a root: `install`, `regenerate` and `doctor --fix` each apply saved state through a different code path.
 
+### Hook commands in settings.json must fail open (found 2026-12-12)
+
+- **Incident.** (observed) settings.json held `"command": "agent-notes hook brain-prompt"` on `UserPromptSubmit`. The installed binary was then replaced by 2.37.0, whose argparse has `choices` for `hook` without `brain-prompt`. argparse exited 2. Claude Code treats exit 2 from a `UserPromptSubmit` hook as "block the prompt", so every prompt in every session was blocked until the owner edited settings.json by hand.
+- **Cause.** (read) The current binary is already safe: the `hook` subaction has no `choices` (`agent_notes/cli.py`) and `_brain_hook` catches everything (`agent_notes/commands/hook/__init__.py`). The command string was not: when an older, broken or half-installed binary answers it, its exit status decides whether the prompt runs.
+- **Rule.** A hook command in settings.json that is not meant to block always ends in `|| true`; only `guard-credentials` may block (exit 2 denies a credential read). `Hooks.fail_open(command)` in `agent_notes/constants.py` builds that form for the memory-bridge, precompact-memory-bridge and the three brain hooks. `install` rewrites an older bare entry in place (position, matcher and timeout kept), removal drops both forms, and `doctor` reports a bare entry and repairs it through the same reinstall.
+- **Test.** `test_an_older_binary_that_exits_2_cannot_block_a_prompt` in `tests/unit/memory/test_hooks_fail_open.py` puts a fake `agent-notes` that exits 2 first on `PATH`, runs the command string that install wrote through `/bin/sh -c`, and asserts exit 0; the same fake makes the bare string exit 2.
+
 ## Functional Requirements
 
 ### Requirement 1 — Engineering standard (fixed decisions)
