@@ -1,0 +1,235 @@
+{
+ "findings": [
+  {
+   "title": "Credential guard skipped on mid-run corruption",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": 207,
+    "symbol": "_install_session_hook"
+   },
+   "what": "_install_session_hook calls load_state() unconditionally, which now raises StateUnreadable. The wizard's broad `except Exception: pass` at execute.py:255 swallows it and skips the session, memory and PreToolUse credential-guard hooks.",
+   "why": "If state.json becomes unreadable mid-run, the install finishes without the credential guard and shows only an unrelated warning.",
+   "fix": "Add `except StateUnreadable: raise` before the broad except at execute.py:255.",
+   "trace": "read agent_notes/services/installer.py:207; read agent_notes/commands/wizard/execute.py:255",
+   "evidence": "traced",
+   "severityReason": "A check is bypassed on a reachable path: the credential guard is silently not installed. The start check only narrows the window.",
+   "sources": [
+    5
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Reconfigure renders old pins, records empty pins",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/install.py",
+    "line": "96-140"
+   },
+   "what": "With --reconfigure, install renders using the old scope's role_models/role_efforts pins. It then records the new scope entry via build_install_state without those pins, so they are empty.",
+   "why": "The next `regenerate`, or a refresh via `install --local`, re-renders with empty pins and silently changes the models in use.",
+   "fix": "Pass the existing scope's role_models/role_efforts into build_install_state at install.py:131, as regenerate.py:143-158 does.",
+   "trace": "read agent_notes/commands/install.py:96; read agent_notes/services/install_state_builder.py:110",
+   "evidence": "traced",
+   "severityReason": "Pins are silently lost, which changes models on later runs.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Dangling state.json symlink reads as absent",
+   "severity": "major",
+   "scope": "pre-existing",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "46-48",
+    "symbol": "load_state"
+   },
+   "what": "load_state uses Path.exists(), which follows links, so a dangling or looping state.json symlink returns None. Install then takes the fresh path and os.replace overwrites the link.",
+   "why": "A user's symlink to their real state is lost, and recorded entries can be orphaned if the target still exists elsewhere.",
+   "fix": "Check lexists/is_symlink inside the try and raise StateUnreadable for a link that cannot be resolved.",
+   "trace": "read agent_notes/services/state_store.py:47; read agent_notes/services/state_store.py:89",
+   "evidence": "traced",
+   "severityReason": "The link is replaced through plain `install --local` with no guard.",
+   "sources": [
+    6
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Docstring overstates single-read semantics",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "3-4"
+   },
+   "what": "The docstring says each run reads state.json once and writes from that snapshot. Install actually re-reads it at least five times, builds the final write from a fresh read, and takes no lock.",
+   "why": "Readers will assume snapshot isolation that does not exist.",
+   "fix": "Reword the docstring and the install.py:39 comment to say state is re-read and the final write uses a fresh read with no lock.",
+   "trace": "read agent_notes/services/state_store.py:3; read agent_notes/commands/install.py:40",
+   "evidence": "traced",
+   "severityReason": "Only the text is inaccurate; behaviour does not depend on it.",
+   "sources": [
+    3
+   ],
+   "dimension": [
+    "Documentation"
+   ]
+  },
+  {
+   "title": "Plugin build script gets a raw traceback",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/build.py",
+    "line": "163-164"
+   },
+   "what": "`python -m agent_notes.commands.build` bypasses cli.main, so StateUnreadable is not caught. A corrupt state.json produces a traceback and exit 1.",
+   "why": "scripts/build-claude-plugin.sh shows a raw traceback instead of the exit-2 message.",
+   "fix": "Wrap the __main__ block in the same except StateUnreadable handler that prints to stderr and exits 2, as at cli.py:211-213.",
+   "trace": "read agent_notes/commands/build.py:163; read agent_notes/cli.py:211",
+   "evidence": "traced",
+   "severityReason": "Only the form of the failure differs; nothing is written or lost.",
+   "sources": [
+    0
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Broad handlers still swallow StateUnreadable",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/regenerate.py",
+    "line": 178
+   },
+   "what": "The broad handlers in regenerate.py:178, wizard/execute.py:282 and orchestrator.py:125 catch StateUnreadable as a warning or build error. The guarded handlers in install.py re-raise it.",
+   "why": "If state.json goes bad mid-run, the command prints a warning or 'Build failed' instead of exiting 2.",
+   "fix": "Add `except StateUnreadable: raise` ahead of each broad handler, as at install.py:71-72.",
+   "trace": "read agent_notes/commands/regenerate.py:178; read agent_notes/commands/wizard/execute.py:282; read agent_notes/commands/wizard/orchestrator.py:125",
+   "evidence": "traced",
+   "severityReason": "Nothing unreadable is overwritten, and the path needs corruption after the start read.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Unescaped exception text printed to stderr",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": 23
+   },
+   "what": "The StateUnreadable message embeds str(cause) and cli.py:212 prints it unescaped. For an unexpected item key, the TypeError names the key from state.json.",
+   "why": "Control sequences planted in state.json can reach the terminal, though only by someone who can already write the user's config.",
+   "fix": "Use repr(cause) or strip control characters at state_store.py:23, or sanitize at cli.py:212.",
+   "trace": "read agent_notes/services/state_store.py:23; read agent_notes/cli.py:212",
+   "evidence": "traced",
+   "severityReason": "Exploitation needs write access to the user's own config, and no data is lost.",
+   "sources": [
+    4
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Doctor early stop is not pinned by a test",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/commands/test_install_state_fail_closed.py",
+    "line": "111-132"
+   },
+   "what": "The doctor exit-2 case still passes with the early snapshot at doctor.py:193 deleted, because check_stale_files raises through load_current_state. There is no `doctor --fix` case.",
+   "why": "The promise that doctor stops before any check is untested, so a regression there would go unnoticed.",
+   "fix": "Add a ('doctor', '--fix') case and assert that print_summary or the checks are never called.",
+   "trace": "read tests/unit/commands/test_install_state_fail_closed.py:112; read agent_notes/commands/doctor.py:193",
+   "evidence": "traced",
+   "severityReason": "The code under test is correct; only the test is weak.",
+   "sources": [
+    7
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Terminal-restore test cannot fail",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/commands/test_install_state_fail_closed.py",
+    "line": "176-199"
+   },
+   "what": "The test raises a hand-written StateUnreadable inside a hand-built TuiSession and exercises only the untouched __exit__. No change to orchestrator.py or state_store.py can fail it.",
+   "why": "It gives false assurance that the terminal is restored on this error.",
+   "fix": "Drive _interactive_install with a fake session_factory and a corrupt state.json, and assert the session is never opened or is exited.",
+   "trace": "read tests/unit/commands/test_install_state_fail_closed.py:176; read agent_notes/commands/wizard/orchestrator.py:37",
+   "evidence": "traced",
+   "severityReason": "No terminal-restore defect exists in this change, and another test covers the orchestrator start check.",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/commands/doctor.py",
+    "line": "192-193"
+   },
+   "problem": "load_current_state is aliased as _snapshot and called only for its side effect, though it is imported again under its own name at line 199.",
+   "fix": "Call load_current_state() directly or name the helper ensure_state_readable.",
+   "sources": [
+    9
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "22-25"
+   },
+   "problem": "StateUnreadable.cause duplicates __cause__ and only a test reads it.",
+   "fix": "Drop self.cause and have the test read __cause__.",
+   "sources": [
+    10
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 11,
+  "refuted": 0,
+  "answered": 0
+ },
+ "readsOutsideRoot": []
+}

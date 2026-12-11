@@ -9,9 +9,9 @@
 # Coverage rule (enforced by test_evals.py): every skill directory has at least
 # 3 should_trigger and 1 near_miss entry, and the file has at least 100 entries.
 #
-# USER-ONLY SKILLS. Twelve skills set `disable-model-invocation: true`:
-# grill-me, grill-with-docs, handoff, improve-codebase-architecture,
-# migrate-memory, rsi, security-audit, setup-agent-tracker, to-spec,
+# USER-ONLY SKILLS. Fourteen skills set `disable-model-invocation: true`:
+# grill-me, grill-with-docs, handoff, i-have-adhd, improve-codebase-architecture,
+# migrate-memory, review, rsi, security-audit, setup-agent-tracker, to-spec,
 # to-tickets, triage, wayfinder.
 # The model cannot auto-trigger them, so for these skills:
 #   - should_trigger prompts are SLASH INVOCATIONS (the user types /<skill> ...),
@@ -47,32 +47,6 @@
   category: near_miss
   prompt: "why does the login page throw a 500 when the session cookie is missing?"
   expected_behaviour: "Does not load chrome-test. Routes to diagnosing-bugs, since it is a server-side failure to reproduce and diagnose."
-
-# ---------------------------------------------------------------- code-review
-- skill: code-review
-  category: should_trigger
-  prompt: "can you review everything on this branch since main?"
-  expected_behaviour: "Loads code-review, pins main as the fixed point, finds the spec source and runs the Standards and Spec axes."
-- skill: code-review
-  category: should_trigger
-  prompt: "review since HEAD~5 against issue 142 please"
-  expected_behaviour: "Loads code-review with HEAD~5 as the fixed point and issue 142 as the spec source; reports both axes."
-- skill: code-review
-  category: should_trigger
-  prompt: "I'm about to open the PR. Does this branch actually match what the spec asked for and follow our conventions?"
-  expected_behaviour: "Loads code-review: a Spec axis check against the requirements and a Standards axis check against repo conventions."
-- skill: code-review
-  category: should_trigger
-  prompt: "do a proper review of my changes since the v2.3 tag, standards and spec"
-  expected_behaviour: "Loads code-review with the v2.3 tag as the fixed point and spawns both axis sub-agents."
-- skill: code-review
-  category: near_miss
-  prompt: "quick sanity check on this one function, does it look okay?"
-  expected_behaviour: "Does not load code-review. Handled by the reviewer agent (quick quality pass), not a two-axis review since a fixed point."
-- skill: code-review
-  category: near_miss
-  prompt: "write the PR description for this branch"
-  expected_behaviour: "Does not load code-review. Routes to the git skill (pull requests section)."
 
 # ------------------------------------------------------------ codebase-design
 - skill: codebase-design
@@ -198,7 +172,7 @@
 - skill: git
   category: near_miss
   prompt: "review everything on the branch since main before I merge"
-  expected_behaviour: "Does not load git. Routes to code-review."
+  expected_behaviour: "Does not load git. The model does not run the user-only review skill itself; it may suggest the user run /review since main."
 - skill: git
   category: near_miss
   prompt: "what does git rebase --onto do?"
@@ -496,6 +470,32 @@
   prompt: "what's the difference between a mutex and a semaphore?"
   expected_behaviour: "Does not load research. A general knowledge question answered directly."
 
+# --------------------------------------------------------------------- review
+- skill: review
+  category: should_trigger
+  prompt: "/review"
+  expected_behaviour: "Runs the review skill in branch mode: captures the current branch against its derived base, runs the review dimensions with independent verification, and ends with a computed verdict line. Never edits code and never posts to GitHub."
+- skill: review
+  category: should_trigger
+  prompt: "/review 123"
+  expected_behaviour: "Runs the review skill in PR mode for pull request 123 of the session's repository, from the owner's per-repository config, and writes a report on disk. Nothing is posted to GitHub."
+- skill: review
+  category: should_trigger
+  prompt: "/review since main"
+  expected_behaviour: "Runs the review skill in range mode with main as the baseline, then reports the computed verdict."
+- skill: review
+  category: should_trigger
+  prompt: "/review loop"
+  expected_behaviour: "Runs the review skill's loop mode: creates one hourly job whose prompt is /review loop tick, and runs one tick now."
+- skill: review
+  category: near_miss
+  prompt: "quick quality pass on this file, does it look okay?"
+  expected_behaviour: "Does not run the review skill, which is user-only. Handled by the reviewer agent as a quick quality pass; may suggest /review for a full branch review."
+- skill: review
+  category: near_miss
+  prompt: "write the PR description for this branch"
+  expected_behaviour: "Does not run the review skill. Routes to the git skill (pull requests section)."
+
 # ------------------------------------------------------------------------ rsi
 - skill: rsi
   category: should_trigger
@@ -542,7 +542,7 @@
 - skill: security-audit
   category: near_miss
   prompt: "review my changes on this branch for security problems"
-  expected_behaviour: "Does not load security-audit. Routes to the security-auditor agent or the code-review skill (a diff review, not a codebase audit)."
+  expected_behaviour: "Does not load security-audit. Routes to the security-auditor agent, or suggests the user run /review (a diff review, not a codebase audit)."
 
 # ---------------------------------------------------------- setup-agent-tracker
 - skill: setup-agent-tracker
@@ -653,3 +653,21 @@
   category: near_miss
   prompt: "break this clear 5-step plan into tickets"
   expected_behaviour: "Does not run wayfinder. The plan is already clear, so it is to-tickets (user-only); may suggest /to-tickets."
+
+# ----------------------------------------------------------------- i-have-adhd
+- skill: i-have-adhd
+  category: should_trigger
+  prompt: "/i-have-adhd"
+  expected_behaviour: "Turns ADHD mode on for the session: shapes every reply by the skill, next action first, numbered steps, no tangents, until the user says stop adhd mode."
+- skill: i-have-adhd
+  category: should_trigger
+  prompt: "/i-have-adhd walk me through setting up the test database"
+  expected_behaviour: "Runs the skill and gives a numbered walkthrough with the first action up front, specific time estimates and no tangents."
+- skill: i-have-adhd
+  category: should_trigger
+  prompt: "/i-have-adhd I keep losing my place in this migration plan"
+  expected_behaviour: "Runs the skill, restates the current state, leads with the next action and numbers the remaining steps."
+- skill: i-have-adhd
+  category: near_miss
+  prompt: "I have ADHD and long walls of text lose me. Can you answer in a way I can actually act on?"
+  expected_behaviour: "Does not run i-have-adhd itself (user-only). May suggest the user run /i-have-adhd."

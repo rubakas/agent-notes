@@ -1,0 +1,301 @@
+{
+  "type": "object",
+  "properties": {
+    "readsOutsideRoot": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "codeReviewFindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
+          "quote": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["CONFIRMED", "PARTIAL", "DECLINED", "UNVERIFIABLE"]
+          },
+          "citationAccurate": {
+            "type": "boolean"
+          },
+          "evidenceBasis": {
+            "type": "string",
+            "enum": [
+              "file-content",
+              "absence-of-file",
+              "commit-message",
+              "identifier-name",
+              "comment",
+              "none"
+            ]
+          },
+          "remedyScope": {
+            "type": "string",
+            "enum": ["single-site", "all-sites-verified", "sites-differ"]
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
+                "remedySafe": {
+                  "type": "boolean"
+                },
+                "remedyNote": {
+                  "type": "string",
+                  "maxLength": 240
+                }
+              },
+              "required": ["file", "line", "remedySafe", "remedyNote"],
+              "additionalProperties": false
+            }
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["introduced", "pre-existing", "undetermined"]
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["defect", "business-decision", "external-confirmation"]
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["blocking", "major", "minor", "nit"]
+          },
+          "severityRationale": {
+            "type": "string"
+          },
+          "probes": {
+            "type": "object",
+            "properties": {
+              "guard": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "reachability": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "remedy": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "callers": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "scope": {
+                "type": "string",
+                "maxLength": 240
+              }
+            },
+            "required": ["guard", "reachability", "remedy", "callers", "scope"],
+            "additionalProperties": false
+          },
+          "correctedWording": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "group": {
+            "type": "number"
+          },
+          "claimIds": {
+            "type": "array",
+            "items": { "type": "number" }
+          },
+          "evidence": {
+            "type": "string",
+            "enum": ["run", "traced", "needs-validation"]
+          },
+          "howToValidate": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "repro": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "context": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 3
+              },
+              "default": {
+                "type": "string"
+              },
+              "defaultReason": {
+                "type": "string"
+              },
+              "blocks": {
+                "type": "string"
+              }
+            },
+            "required": ["context", "options", "default", "defaultReason", "blocks"],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "claim",
+          "file",
+          "line",
+          "quote",
+          "verdict",
+          "citationAccurate",
+          "evidenceBasis",
+          "remedyScope",
+          "sites",
+          "scope",
+          "kind",
+          "severity",
+          "severityRationale",
+          "probes",
+          "correctedWording",
+          "evidence"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "description": "Rule: evidence needs-validation requires howToValidate, the exact command or experiment that would settle the finding.",
+            "if": {
+              "required": ["evidence"],
+              "properties": { "evidence": { "const": "needs-validation" } }
+            },
+            "then": {
+              "required": ["howToValidate"],
+              "properties": { "howToValidate": { "type": "string", "pattern": "\\S" } }
+            }
+          },
+          {
+            "description": "Rule: evidence run requires repro, the command that was run and what it printed.",
+            "if": {
+              "required": ["evidence"],
+              "properties": { "evidence": { "const": "run" } }
+            },
+            "then": {
+              "required": ["repro"],
+              "properties": { "repro": { "type": "string", "pattern": "\\S" } }
+            }
+          },
+          {
+            "description": "Rule: a CONFIRMED or PARTIAL entry is traced only when its quote and its guard, reachability and callers probes are filled and none is marked unverified; otherwise evidence is needs-validation.",
+            "if": {
+              "required": ["evidence", "verdict"],
+              "properties": {
+                "evidence": { "const": "traced" },
+                "verdict": { "enum": ["CONFIRMED", "PARTIAL"] }
+              }
+            },
+            "then": {
+              "required": ["quote", "probes"],
+              "properties": {
+                "quote": { "type": "string", "pattern": "\\S" },
+                "probes": {
+                  "type": "object",
+                  "required": ["guard", "reachability", "callers"],
+                  "properties": {
+                    "guard": { "type": "string", "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
+                    "reachability": { "type": "string", "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
+                    "callers": { "type": "string", "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "description": "Rule: verdict CONFIRMED needs evidenceBasis file-content or absence-of-file (an observation of files); otherwise use PARTIAL, DECLINED or UNVERIFIABLE.",
+            "if": {
+              "required": ["verdict"],
+              "properties": {
+                "verdict": {
+                  "const": "CONFIRMED"
+                }
+              }
+            },
+            "then": {
+              "required": ["evidenceBasis"],
+              "properties": {
+                "evidenceBasis": {
+                  "enum": ["file-content", "absence-of-file"]
+                }
+              }
+            }
+          },
+          {
+            "description": "Rule: remedyScope all-sites-verified requires every sites[].remedySafe to be true; use sites-differ when any site is unsafe.",
+            "if": {
+              "required": ["remedyScope"],
+              "properties": {
+                "remedyScope": {
+                  "const": "all-sites-verified"
+                }
+              }
+            },
+            "then": {
+              "required": ["sites"],
+              "properties": {
+                "sites": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["remedySafe"],
+                    "properties": {
+                      "remedySafe": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "description": "Rule: remedyScope single-site allows at most one entry in sites; check the remedy at each location and use all-sites-verified or sites-differ.",
+            "if": {
+              "required": ["remedyScope"],
+              "properties": {
+                "remedyScope": {
+                  "const": "single-site"
+                }
+              }
+            },
+            "then": {
+              "required": ["sites"],
+              "properties": {
+                "sites": {
+                  "type": "array",
+                  "maxItems": 1
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "required": ["codeReviewFindings"],
+  "additionalProperties": false,
+  "title": "codeReviewFindings"
+}

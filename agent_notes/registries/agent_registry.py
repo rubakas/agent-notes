@@ -40,10 +40,6 @@ class AgentRegistry:
     def names(self) -> list[str]:
         """Return sorted list of agent names."""
         return sorted(self._by_name.keys())
-    
-    def with_role(self, role: str) -> list[AgentSpec]:
-        """Return agents with the specified role."""
-        return [a for a in self._agents if a.role == role]
 
 
 def load_agent_registry(yaml_path: Optional[Path] = None) -> AgentRegistry:

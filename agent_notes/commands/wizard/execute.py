@@ -303,7 +303,8 @@ def _execute_install(
             global_home_override=global_home_override or None,
             selected_skills=selected_skills,
         )
-        st.memory = MemoryConfig(backend=memory_backend, path=memory_path, strategy=memory_strategy)
+        st.memory = MemoryConfig(backend=memory_backend, path=memory_path, strategy=memory_strategy,
+                                 prompt_recall=snapshot.memory.prompt_recall if snapshot else True)
     except StateUnreadable:
         raise
     except Exception as e:

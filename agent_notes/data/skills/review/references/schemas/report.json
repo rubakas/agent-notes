@@ -1,0 +1,114 @@
+{
+  "type": "object",
+  "title": "reviewReport",
+  "properties": {
+    "readsOutsideRoot": { "type": "array", "items": { "type": "string" } },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "severity": { "type": "string", "enum": ["critical", "major", "minor"] },
+          "scope": { "type": "string", "enum": ["introduced", "pre-existing", "undetermined"] },
+          "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "where": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string" },
+              "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
+              "symbol": { "type": "string" }
+            },
+            "required": ["file", "line"],
+            "additionalProperties": false
+          },
+          "what": { "type": "string" },
+          "why": { "type": "string" },
+          "fix": { "type": "string" },
+          "trace": { "type": "string" },
+          "evidence": { "type": "string", "enum": ["run", "traced", "needs-validation"] },
+          "howToValidate": { "type": "string" },
+          "repro": { "type": "string" },
+          "severityReason": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "number" } },
+          "dimension": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["title", "severity", "scope", "confidence", "where", "what", "why", "fix", "trace", "evidence", "sources", "dimension"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "description": "Rule: evidence needs-validation requires howToValidate.",
+            "if": { "required": ["evidence"], "properties": { "evidence": { "const": "needs-validation" } } },
+            "then": { "required": ["howToValidate"], "properties": { "howToValidate": { "type": "string", "pattern": "\\S" } } }
+          },
+          {
+            "description": "Rule: evidence run requires repro.",
+            "if": { "required": ["evidence"], "properties": { "evidence": { "const": "run" } } },
+            "then": { "required": ["repro"], "properties": { "repro": { "type": "string", "pattern": "\\S" } } }
+          }
+        ]
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": { "type": "string" },
+          "context": { "type": "string" },
+          "where": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string" },
+              "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
+              "symbol": { "type": "string" }
+            },
+            "required": ["file", "line"],
+            "additionalProperties": false
+          },
+          "options": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
+          "default": { "type": "number" },
+          "defaultReason": { "type": "string" },
+          "blocks": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "number" } }
+        },
+        "required": ["question", "context", "options", "default", "defaultReason", "blocks", "sources"],
+        "additionalProperties": false
+      }
+    },
+    "nits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "where": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string" },
+              "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] }
+            },
+            "required": ["file", "line"],
+            "additionalProperties": false
+          },
+          "problem": { "type": "string" },
+          "fix": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "number" } }
+        },
+        "required": ["where", "problem", "fix", "sources"],
+        "additionalProperties": false
+      }
+    },
+    "dropped": {
+      "type": "object",
+      "properties": {
+        "raised": { "type": "number" },
+        "refuted": { "type": "number" },
+        "answered": { "type": "number" }
+      },
+      "required": ["raised", "refuted", "answered"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["findings", "questions", "nits", "dropped"],
+  "additionalProperties": false
+}

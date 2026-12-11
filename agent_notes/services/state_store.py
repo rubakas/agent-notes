@@ -13,7 +13,7 @@ from pathlib import Path
 from dataclasses import asdict
 from typing import Optional
 from ..domain.state import State, ScopeState, BackendState, InstalledItem, MemoryConfig
-from ._memory_utils import _now_iso as _memory_now_iso
+from ._memory_utils import now_iso as _memory_now_iso
 
 
 class StateUnreadable(Exception):
@@ -204,6 +204,8 @@ def _state_to_dict(s: State) -> dict:
         "local": {path: _scope_to_dict(ss) for path, ss in s.local_installs.items()},
         "memory": {"backend": s.memory.backend, "path": s.memory.path, "strategy": s.memory.strategy},
     }
+    if not s.memory.prompt_recall:
+        d["memory"]["prompt_recall"] = False
     if s.global_installs:
         d["global_installs"] = {label: _scope_to_dict(ss) for label, ss in s.global_installs.items()}
     return d
@@ -257,6 +259,7 @@ def _state_from_dict(data: dict) -> State:
         backend="local" if raw_backend == "none" else raw_backend,
         path=memory_data.get("path", ""),
         strategy=memory_data.get("strategy", "single-brain"),
+        prompt_recall=memory_data.get("prompt_recall", True) is not False,
     )
 
     return State(

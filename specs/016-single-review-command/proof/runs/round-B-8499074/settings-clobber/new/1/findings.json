@@ -1,0 +1,785 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "User SessionStart hooks replaced on install",
+   "claim": "Correctness 1: install_hook drops every SessionStart hook the user already has. _deep_merge recurses only when both values are dicts, so the SessionStart list is replaced wholesale by the single agent-notes entry. remove_hook later removes only the agent-notes entry, so the user's hooks are never restored.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "6-13, 26-41",
+   "quote": "        if key in result and isinstance(result[key], dict) and isinstance(value, dict):\n            result[key] = _deep_merge(result[key], value)\n        else:\n            result[key] = value",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "6-13",
+     "remedySafe": true,
+     "remedyNote": "_deep_merge has exactly one caller, install_hook:39 (repo grep), so making it extend lists, or not using it for the hook list, cannot affect any other path."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "26-41",
+     "remedySafe": true,
+     "remedyNote": "install_hook already holds `existing` (line 26). Appending the new entry to that list and writing it back keeps the user's entries, and the idempotence loop at 27-30 still prevents duplicates."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. On the default path (commands/install.py:83 -> install_all -> installer.py:202 -> install_hook) any user who has a SessionStart hook loses it without notice, and uninstall (remove_hook:54-57) cannot bring it back. That is permanent loss of user configuration in the file the module docstring promises not to clobber. PLAN-1.2.0.md:534 prescribes \"Lists are replaced, not extended\", but that is the plan's own flaw and not a guard. It conflicts with PLAN:648 \"does not clobber unrelated settings.json keys\".",
+   "probes": {
+    "guard": "None. The only type check is in _deep_merge:9, and it handles dicts only. The idempotence loop (27-30) returns early only when our exact command is already present. installer.py:200-204 catches only KeyError.",
+    "reachability": "`agent-notes install` (global or --local) on a fresh install: commands/install.py:83 -> services/installer.py:202 _install_session_hook -> :292 install_hook. Input: any existing ~/.claude/settings.json or .claude/settings.json whose hooks.SessionStart list is non-empty.",
+    "remedy": "Append to the existing list (see sites). No existing remedy covers this case.",
+    "callers": "install_hook has one production caller, installer.py:292, reached from install_all:202, which commands/install.py:83 calls. _deep_merge is called only from install_hook:39.",
+    "scope": "introduced: history.txt line `A\tagent_notes/services/settings_writer.py` under commit bdf2d4b, so the whole file is added by this change."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Corrupt settings.json overwritten wholesale",
+   "claim": "Correctness 2: when settings.json exists but fails to parse, install_hook treats it as {} and overwrites it with only the hooks block. Every user key is lost, with no backup and no warning. remove_hook and has_hook return without writing on the same error, so the three functions disagree on corrupt input.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "18-23, 39-41",
+   "quote": "        except json.JSONDecodeError:\n            pass",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "20-23",
+     "remedySafe": true,
+     "remedyNote": "Returning, or warning and aborting, on JSONDecodeError matches what remove_hook:50-51 and has_hook:73-74 already do. No caller depends on the overwrite."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. The file holds the user's permissions, env and other hooks. A single parse error on the default install path (installer.py:292) replaces all of it with `{\"hooks\": ...}` at line 41, with no backup, in contrast to fs.py:65-93 handle_existing which backs up first. PLAN-1.2.0.md:551 prescribes `pass  # treat corrupt file as empty`, but that is the plan's flaw, and PLAN:648 forbids clobbering unrelated keys.",
+   "probes": {
+    "guard": "None. No caller validates the JSON first: installer.py:281-292 calls install_hook directly, and commands/install.py:83 has no pre-check.",
+    "reachability": "`agent-notes install` -> install_all:202 -> _install_session_hook:292 -> install_hook. Input: any settings.json that json.loads rejects (trailing comma, comment, truncated write).",
+    "remedy": "Abort or back up on decode error, as remove_hook/has_hook already return. Nothing in the repo applies such a remedy today.",
+    "callers": "install_hook is called from production at installer.py:292. remove_hook (installer.py:302) and has_hook (doctor.py:58) are the contrasting siblings, and both are production callers.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b (history.txt `A\tagent_notes/services/settings_writer.py`)."
+   },
+   "correctedWording": "The write is at settings_writer.py:40-41, not 35-36. remove_hook's decode handling is at 48-51 and has_hook's at 71-74."
+  },
+  {
+   "title": "missing_hook issue counted but never printed",
+   "claim": "Correctness 3: doctor counts the missing_hook issue in the warning total but never prints it. print_issues has no missing_hook branch and falls to `else: continue`, so the user sees 'Warning: 1 issue(s) found' with no detail and never sees the 're-add the hook' message. diagnose returns False.",
+   "file": "agent_notes/services/diagnostics.py",
+   "line": "454, 485-486",
+   "quote": "        else:\n            continue",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/diagnostics.py",
+     "line": "465-486",
+     "remedySafe": true,
+     "remedyNote": "Adding an `elif iss.type == \"missing_hook\"` branch that prints iss.file/iss.message is local to the loop. The other branches are unaffected."
+    },
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "59-63",
+     "remedySafe": true,
+     "remedyNote": "The Issue already carries type, file and message, so the new print branch has everything it needs."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. The only user-visible output of the new check is an unexplained count, and diagnose (doctor.py:95-107) returns False, so the run fails with no actionable line. The diagnostic this change adds therefore communicates nothing.",
+   "probes": {
+    "guard": "None. print_issues handles only stale, shadowed, missing, drift and build_stale (466-484), then reaches `else: continue`.",
+    "reachability": "`agent-notes doctor` -> diagnose (doctor.py:87) -> _check_session_hook appends the Issue whenever has_hook is False -> print_issues (doctor.py:95).",
+    "remedy": "Add a print branch (see sites).",
+    "callers": "_check_session_hook is called from diagnose:87, and diagnose from doctor():113, the CLI entry.",
+    "scope": "introduced: doctor.py lines 44-63 and 86-87 are on the diff's added side (`+def _check_session_hook`). print_issues is pre-existing context, but the unprinted Issue type is new."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "doctor --fix ignores missing hook",
+   "claim": "Correctness 4: `doctor --fix` cannot repair a missing hook and reports success anyway. _check_session_hook receives no fix_actions and adds none, so do_fix prints 'No fixes needed.' and returns True. PLAN-1.2.0.md:635/646 require the hook to be a fixable issue that --fix re-adds.",
+   "file": "agent_notes/services/diagnostics.py",
+   "line": "503-505",
+   "quote": "    if not fix_actions:\n        print(f\"{Color.GREEN}No fixes needed.{Color.NC}\")\n        return True",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "44, 87",
+     "remedySafe": true,
+     "remedyNote": "Passing fix_actions into _check_session_hook and adding an action that calls install_hook/write_context directly would make --fix re-add the hook."
+    },
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "102-104",
+     "remedySafe": false,
+     "remedyNote": "Queuing the existing `_TRIGGER_INSTALL` action is not enough. It calls install(), which for an existing install returns early at commands/install.py:21-54 without reaching install_all, so the hook would still not be re-added."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. `doctor --fix` exits successfully ('No fixes needed.', return True) while the hook it just flagged remains missing. That is a check reporting success over an unrepaired state, contrary to PLAN-1.2.0.md:646.",
+   "probes": {
+    "guard": "None. _check_session_hook(scope, issues) has no fix_actions parameter (doctor.py:44), and do_fix:503 returns True on an empty list.",
+    "reachability": "`agent-notes doctor --fix` with the hook missing: diagnose -> print_issues returns False -> do_fix(issues, []) -> line 503.",
+    "remedy": "Add a direct FixAction. The `_TRIGGER_INSTALL` route does not work for existing installs (see sites).",
+    "callers": "do_fix is called from diagnose:99, and _check_session_hook from diagnose:87. Both run in production.",
+    "scope": "introduced: _check_session_hook is on the diff's added side in doctor.py. do_fix is pre-existing."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Suggested 'agent-notes install' never re-adds hook",
+   "claim": "Correctness 5: the doctor message 'run: agent-notes install to re-add the hook' does not work for anyone with an existing install. install() returns early when state exists and --reconfigure is absent, before install_all. _verify_install does not check the hook, so install can report 'Installation is healthy.' while doctor reports the hook missing.",
+   "file": "agent_notes/commands/install.py",
+   "line": "21-54",
+   "quote": "    if existing and not reconfigure:",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "62",
+     "remedySafe": true,
+     "remedyNote": "Changing the message to `agent-notes install --reconfigure`, or making --fix re-add the hook (finding 4), gives the user a working path."
+    },
+    {
+     "file": "agent_notes/commands/_install_helpers.py",
+     "line": "255-287",
+     "remedySafe": false,
+     "remedyNote": "Adding a hook check to _verify_install would only make install report the issue. install still returns at install.py:54 and never re-adds the hook."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. Every upgrading user with a recorded install who follows doctor's instruction runs `agent-notes install`, sees 'Installation is healthy.', and still has no hook. The instruction the change adds leads to a contradictory, non-working outcome.",
+   "probes": {
+    "guard": "None for this path. _verify_install (_install_helpers.py:255-287) checks only scope_state.installed targets; a grep for `hook|settings` in that file matched only the def line.",
+    "reachability": "User with existing state.json runs `agent-notes install` -> install.py:21 branch -> return at :54. install_all at :83 is not reached.",
+    "remedy": "`install --reconfigure` (install.py:56-58) does reach install_all, so a working remedy exists, but the message does not name it.",
+    "callers": "install() is the CLI entry. _verify_install is called from install.py:38.",
+    "scope": "introduced: the message is on the diff's added side (doctor.py hunk `+            \"SessionStart hook not found — run: agent-notes install to re-add the hook\"`). The early return in install.py is pre-existing (the file is not in changed-files.txt)."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Installer tests now touch real ~/.claude",
+   "claim": "Correctness 6: TestInstallUninstallAll now writes to and deletes from the developer's real ~/.claude. mock_claude_backend uses Path('~/.claude').expanduser(), the tests call the real install_all/uninstall_all, and _install_session_hook/_uninstall_session_hook are not patched. test_install_all_local writes .claude/ in the process cwd. No test covers settings_writer, session_context or missing_hook.",
+   "file": "tests/test_installer.py",
+   "line": "17, 310-356",
+   "quote": "        global_home=Path(\"~/.claude\").expanduser(),",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "tests/test_installer.py",
+     "line": "313-350",
+     "remedySafe": true,
+     "remedyNote": "Adding @patch('agent_notes.services.installer._install_session_hook') / _uninstall_session_hook to the three tests stops all writes, global and local."
+    },
+    {
+     "file": "tests/conftest.py",
+     "line": "184-228",
+     "remedySafe": false,
+     "remedyNote": "Setting HOME in the autouse fixture would redirect expanduser for the global tests, but test_install_all_local writes to Path('.claude') relative to cwd, so it would also need monkeypatch.chdir(tmp_path)."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. Running pytest rewrites the developer's real ~/.claude/settings.json (and through finding 1 wipes their own SessionStart hooks), deletes the real ~/.claude/agent-notes-context.md, and removes their real agent-notes hook via remove_hook. That is real data loss on a developer machine. The autouse fixture's promise (conftest.py:188) is broken.",
+   "probes": {
+    "guard": "conftest mock_paths patches config.CLAUDE_HOME (207), but _session_hook_paths uses backend.global_home (installer.py:263). Searches of conftest.py for `HOME|chdir|setenv` found only XDG_CONFIG_HOME (101, 128) and the *_HOME attribute patches. pyproject.toml has no pytest env, and no pytest.ini/setup.cfg/tox.ini was found. The HOME-override part of this probe is unverified because it rests on an empty search.",
+    "reachability": "`pytest tests/test_installer.py::TestInstallUninstallAll` -> installer.install_all (shim re-exports services.installer via `from .services.installer import *`) -> line 202 _install_session_hook -> write_context/install_hook on ~/.claude.",
+    "remedy": "Patch the hook helpers in the tests (see sites).",
+    "callers": "The tests call the production install_all/uninstall_all through the agent_notes.installer shim. A grep over tests/ for settings_writer|session_context|missing_hook|_check_session_hook found nothing.",
+    "scope": "introduced: the tests are pre-existing, but the unpatched writes come from installer.py lines 199-204 and 244-249, which are on the diff's added side in bdf2d4b."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Non-dict settings shapes crash install/doctor",
+   "claim": "Correctness 7: settings.json that is valid JSON but has an unexpected shape (top-level array/null, `\"hooks\": null` or `[]`, non-dict entries) raises AttributeError in install_hook, remove_hook and has_hook. Callers catch only KeyError, so install aborts before record_install_state and doctor aborts.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "26-29, 53-57, 75-77",
+   "quote": "    existing = data.get(\"hooks\", {}).get(hook_event, [])",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "26-29",
+     "remedySafe": true,
+     "remedyNote": "An isinstance check on data, data['hooks'] and each entry before .get works here. The variables are local and nothing else is assumed."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "53-59",
+     "remedySafe": true,
+     "remedyNote": "The same checks apply. Line 59 `data[\"hooks\"][hook_event] = cleaned` runs only when cleaned is non-empty, which requires hooks to be a dict once checked."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "75-77",
+     "remedySafe": true,
+     "remedyNote": "has_hook can return False on a non-dict shape, as it already does on JSONDecodeError (73-74)."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands under the floor. The path is reachable today, and the outcome is a crash. In install the crash propagates out of commands/install.py:83, which has no try, so state.json is never written (89-97) after components were placed. In doctor (doctor.py:87) it aborts the whole run. No guard exists: installer.py:203 and :248 catch only `except KeyError:`.",
+   "probes": {
+    "guard": "None. installer.py:203/248 `except KeyError:`. doctor.py:50-55 wraps only the registry lookup, not has_hook. settings_writer has no isinstance except in _deep_merge:9.",
+    "reachability": "install: commands/install.py:83 -> installer.py:202 -> install_hook:26. doctor: diagnose:87 -> has_hook:75. uninstall: uninstall.py:16 -> installer.py:247 -> remove_hook:53. Input: settings.json with e.g. `{\"hooks\": null}`.",
+    "remedy": "Add shape checks in settings_writer (see sites).",
+    "callers": "All three functions have production callers: installer.py:292, installer.py:302, doctor.py:58.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b (history.txt)."
+   },
+   "correctedWording": "The unguarded .get chains are at settings_writer.py:26-29, 53-57 and 75-77, not 21-24/48-51/70-72."
+  },
+  {
+   "title": "Orphaned context file on hook-write failure",
+   "claim": "Correctness 8: _install_session_hook writes the context file before install_hook, with no rollback, so an exception from install_hook leaves agent-notes-context.md on disk with no hook registered.",
+   "file": "agent_notes/services/installer.py",
+   "line": "291-292",
+   "quote": "    write_context(context_file, agents, version)\n    install_hook(settings_path, \"SessionStart\", hook_command)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. I lowered it to minor on evidence. The leftover file is inert, because only the hook command reads it, so no wrong data is read or returned. It is also cleaned up regardless of install state by _uninstall_session_hook (installer.py:301 `context_file.unlink(missing_ok=True)`), which uninstall_all always runs. The crash that causes the orphan is carried by finding 7. The orphan itself is not wrong data, data loss, a bypassed check or a crash, so the floor does not apply.",
+   "probes": {
+    "guard": "No rollback exists, but installer.py:301 removes the file on any uninstall.",
+    "reachability": "install_all:202 -> _install_session_hook -> write_context succeeds -> install_hook raises (OSError, or AttributeError per finding 7).",
+    "remedy": "Call install_hook first, or unlink context_file on exception.",
+    "callers": "_install_session_hook is called only from install_all:202 (production).",
+    "scope": "introduced: lines 275-292 are on the diff's added side in installer.py."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Hook command not derived from backend home",
+   "claim": "Correctness 9: _session_hook_paths hard-codes the hook command path ('~/.claude/...') rather than deriving it from backend.global_home, and hard-codes 'settings.json' rather than backend.layout['settings']. The two agree in production only because claude.yaml says `global_home: ~/.claude` and `settings: settings.json`.",
+   "file": "agent_notes/services/installer.py",
+   "line": "261-272",
+   "quote": "        context_file = home / \"agent-notes-context.md\"\n        hook_command = \"cat ~/.claude/agent-notes-context.md 2>/dev/null || true\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. In production the paths agree because of data: agent_notes/data/cli/claude.yaml:3 `global_home: ~/.claude` and :12 `settings: settings.json`, and cli_registry.py:43/60 loads only package-shipped YAML. The divergence shows up only with a different descriptor or fixture, such as conftest.py:56/62 `global_home=claude_home` = tmp_path/'claude'.",
+   "probes": {
+    "guard": "Data guard: claude.yaml:3 `global_home: ~/.claude`. No code ties hook_command to backend.global_home.",
+    "reachability": "Every install/uninstall/doctor calls _session_hook_paths. A mismatch needs a non-default global_home, which production YAML does not provide.",
+    "remedy": "Build the command from str(context_file) for global scope, and read backend.layout.get('settings').",
+    "callers": "Called from installer.py:281, :299 and doctor.py:57, all production.",
+    "scope": "introduced: _session_hook_paths is on the diff's added side."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "remove_hook rewrites settings.json unconditionally",
+   "claim": "Correctness 10: remove_hook rewrites settings.json even when none of our entries is present. This re-indents the file, escapes non-ASCII (ensure_ascii default), and drops an empty user `hooks` key.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": 64,
+   "quote": "    settings_path.write_text(json.dumps(data, indent=2) + \"\\n\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The rewrite preserves every value semantically: json round-trip, with only an empty `hooks` dict dropped at 62-63. The user sees formatting churn but no data loss.",
+   "probes": {
+    "guard": "None. Line 64 runs unconditionally after the clean.",
+    "reachability": "`agent-notes uninstall` -> uninstall.py:16 -> installer.py:247 -> _uninstall_session_hook:302 -> remove_hook, whenever settings.json exists and parses.",
+    "remedy": "Write only when `cleaned` differs from `hooks`.",
+    "callers": "Production caller: installer.py:302.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b."
+   },
+   "correctedWording": "The unconditional write is at settings_writer.py:64, not 59 (line 59 is `data[\"hooks\"][hook_event] = cleaned`)."
+  },
+  {
+   "title": "Fallback text names global path for local",
+   "claim": "Correctness 11: when no dist agents exist, render_context emits '- (see ~/.claude/agents/ for installed agents)' even for a local-scope install.",
+   "file": "agent_notes/services/session_context.py",
+   "line": 15,
+   "quote": "        agents_list = \"- (see ~/.claude/agents/ for installed agents)\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The text appears only when dist/claude/agents is missing or empty (installer.py:286-287 `if agents_dist.exists(): agents = sorted(...)`). It is a misleading hint in injected context, not wrong data that drives behaviour.",
+   "probes": {
+    "guard": "The fallback is reached only when agents is empty (installer.py:286-287). render_context receives no scope argument.",
+    "reachability": "`agent-notes install --local` with an empty or missing dist/claude/agents -> installer.py:291 write_context -> render_context:15.",
+    "remedy": "Pass scope or the agents dir into render_context.",
+    "callers": "render_context is called from write_context:23, which installer.py:291 calls.",
+    "scope": "introduced: history.txt `A\tagent_notes/services/session_context.py` in bdf2d4b."
+   },
+   "correctedWording": "The fallback is at session_context.py:15. 181 is the line number in the material's diff, not in the file."
+  },
+  {
+   "title": "Corrupt settings.json wipes permission rules",
+   "claim": "Security 1: a settings.json that fails to parse is overwritten with only the hooks block, deleting the user's permissions allow/deny rules, env and other settings without backup or report.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "20-23, 39-41",
+   "quote": "        except json.JSONDecodeError:\n            pass",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "20-23",
+     "remedySafe": true,
+     "remedyNote": "Aborting, or backing up and warning, on JSONDecodeError matches remove_hook:50-51. No caller relies on the overwrite."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. This is the same defect as Correctness 2 and keeps the same severity. Losing permission deny rules silently removes a safety control the user configured, on the default install path (installer.py:292).",
+   "probes": {
+    "guard": "None. There is no backup comparable to fs.py:65-93 handle_existing and no validation in installer.py or commands/install.py.",
+    "reachability": "commands/install.py:83 -> installer.py:202 -> :292 install_hook, with any unparseable settings.json.",
+    "remedy": "Abort or back up on decode error.",
+    "callers": "install_hook has a production caller at installer.py:292.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b."
+   },
+   "correctedWording": "The overwrite is at settings_writer.py:39-41, and remove_hook's early return on decode error is at 48-51 (not 34-36 and 44-46)."
+  },
+  {
+   "title": "User SessionStart hooks lost on install",
+   "claim": "Security 2: existing user SessionStart hooks, possibly security or audit hooks, are replaced by the single agent-notes entry, because _deep_merge replaces lists, and uninstall does not restore them.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "6-13, 26-39",
+   "quote": "        else:\n            result[key] = value",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "6-13",
+     "remedySafe": true,
+     "remedyNote": "_deep_merge's only caller is install_hook:39, so changing list handling affects nothing else."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "26-39",
+     "remedySafe": true,
+     "remedyNote": "Appending to `existing` keeps the user's entries, and the loop at 27-30 still prevents duplicates."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed major. I raised it to blocking on evidence. This is the same defect as Correctness 1, which I settled at blocking, and two entries for one defect keep that defect's severity. The repository shows the loss is permanent (remove_hook:54-57 removes only our entry) and happens on the default install path for any user with a SessionStart hook.",
+   "probes": {
+    "guard": "None. The early return at 27-30 covers only the case where our exact command is already present.",
+    "reachability": "commands/install.py:83 -> installer.py:202 -> install_hook, with a non-empty hooks.SessionStart.",
+    "remedy": "Append rather than replace.",
+    "callers": "Production caller: installer.py:292.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "New writers follow planted symlinks",
+   "claim": "Security 3: write_context and install_hook/remove_hook write through symlinks. For local scope a cloned repo can plant .claude/agent-notes-context.md or .claude/settings.json as a symlink to an arbitrary user-writable file, which `agent-notes install --local` then overwrites. The rest of the installer unlinks symlinks before writing (fs.place_file).",
+   "file": "agent_notes/services/session_context.py",
+   "line": 23,
+   "quote": "    dest.write_text(render_context(agents, version))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/services/session_context.py",
+     "line": 23,
+     "remedySafe": true,
+     "remedyNote": "The context file is agent-notes-owned, so unlinking a symlink at dest before writing, as fs.py:104-105 does, is safe."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": 41,
+     "remedySafe": false,
+     "remedyNote": "Blindly unlinking a symlinked settings.json would break users who manage ~/.claude/settings.json via dotfile symlinks. Here the remedy must be a containment check (resolve() stays under the scope's home) or a refusal, not place_file's unlink."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": 64,
+     "remedySafe": false,
+     "remedyNote": "Same as line 41. remove_hook writes the user's settings, and unlinking would destroy a legitimate dotfile symlink."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. With a symlinked .claude/agent-notes-context.md in a cloned repo, `agent-notes install --local` truncates the link target (session_context.py:23). A symlinked .claude/settings.json pointing at non-JSON hits the JSONDecodeError branch (settings_writer.py:22-23) and is overwritten at :41. That is arbitrary user-file overwrite with no guard: the new writers never call is_symlink or resolve.",
+   "probes": {
+    "guard": "None on this path. fs.py:104-105/115-116 `if dst.is_symlink(): dst.unlink()` is used only by place_file, and the new writers do not call it.",
+    "reachability": "`agent-notes install --local` inside a repo that ships .claude/ symlinks -> installer.py:263 Path(backend.local_dir) -> :291 write_context and :292 install_hook.",
+    "remedy": "Differs per site (see sites).",
+    "callers": "write_context is called from installer.py:291, and install_hook/remove_hook from installer.py:292/302.",
+    "scope": "introduced: session_context.py and settings_writer.py are added in bdf2d4b."
+   },
+   "correctedWording": "The writes are at session_context.py:23 and settings_writer.py:41 and :64 (not 22, 36 and 59)."
+  },
+  {
+   "title": "Uninstall unlinks context file unconditionally",
+   "claim": "Security 4: uninstall deletes agent-notes-context.md without an ownership check and rewrites whatever .claude/settings.json is under the cwd, even in a directory agent-notes never installed into.",
+   "file": "agent_notes/services/installer.py",
+   "line": "295-302",
+   "quote": "    context_file.unlink(missing_ok=True)",
+   "verdict": "PARTIAL",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. I lowered it to minor on the guard. The only file unlinked is the hard-coded agent-notes-owned name, installer.py:270 `context_file = home / \"agent-notes-context.md\"`, so deletion of a user file needs that exact name collision. The settings.json rewrite preserves all values (finding Correctness 10: a json round-trip that drops only an empty `hooks` key). No user data is lost beyond a file carrying agent-notes' own name.",
+   "probes": {
+    "guard": "Name-scoping: installer.py:266/270 fix the deleted path to `agent-notes-context.md`. There is no install-state check (uninstall.py:16 calls uninstall_all unconditionally).",
+    "reachability": "`agent-notes uninstall --local` in any directory -> uninstall.py:16 -> installer.py:247 -> :301 unlink, :302 remove_hook.",
+    "remedy": "Check install_state, or the file's generated header, before unlinking. Write settings only when changed.",
+    "callers": "_uninstall_session_hook is called from uninstall_all:247, which uninstall.py:16 calls (production).",
+    "scope": "introduced: lines 244-249 and 295-302 are on the diff's added side."
+   },
+   "correctedWording": "Uninstall unconditionally unlinks `<scope home>/agent-notes-context.md` (installer.py:301) and rewrites settings.json without changing its values (settings_writer.py:64). User data is lost only if a user-authored file has that exact agent-notes name. Note that remove_hook does not modify settings that lack our hook."
+  },
+  {
+   "title": "Doctor hook issue invisible and unfixable",
+   "claim": "Security 5: doctor counts missing_hook but never displays it, adds no FixAction so --fix says 'No fixes needed', and checks only the command string, not the context file. The finding also claims a missing hook defeats the 'Not installed' early exit.",
+   "file": "agent_notes/services/diagnostics.py",
+   "line": "454, 485-486, 503-505",
+   "quote": "        else:\n            continue",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/diagnostics.py",
+     "line": "485-486",
+     "remedySafe": true,
+     "remedyNote": "A dedicated missing_hook print branch is local to the loop."
+    },
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "44-63",
+     "remedySafe": true,
+     "remedyNote": "Accepting fix_actions and adding a direct install_hook action works. The context_file returned at :57 is currently discarded and could be checked too."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands for the narrowed claim. The display and fix failures are real and reachable on every doctor run with the hook absent (same defect as Correctness 3 and 4). The narrowing removes only the 'Not installed' sub-claim, which does not reduce the impact of the rest.",
+   "probes": {
+    "guard": "For the display and fix failures, none. For the 'Not installed' sub-claim, a grep for `missing_group` in agent_notes/ matched only the readers at diagnostics.py:436, 449 and 499, with no producer. The short-circuit is therefore dead code that missing_hook cannot defeat. That sub-claim is unverified because it rests on an empty search for a producer.",
+    "reachability": "`agent-notes doctor [--fix]` -> diagnose:87 -> print_issues/do_fix.",
+    "remedy": "Add a print branch and a direct fix action.",
+    "callers": "diagnose is called from doctor():113 (CLI).",
+    "scope": "introduced: _check_session_hook is on the diff's added side."
+   },
+   "correctedWording": "Doctor counts missing_hook but prints no line for it (diagnostics.py:485-486), offers no fix (doctor.py:44 takes no fix_actions; do_fix:503-505 returns True), and ignores the context file (doctor.py:57 discards _context_file). Drop the claim that it defeats the 'Not installed' exit: nothing in agent_notes/ produces a `missing_group` Issue."
+  },
+  {
+   "title": "Unexpected settings shape crashes all three flows",
+   "claim": "Security 6: install, uninstall and doctor crash with AttributeError on settings.json that is valid JSON but not dicts at each level. Callers catch only KeyError, so install aborts before record_install_state, uninstall before remove_install_state, and doctor entirely.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "26-30, 53-57, 75-77",
+   "quote": "    for entry in data.get(\"hooks\", {}).get(hook_event, []):",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "26-30",
+     "remedySafe": true,
+     "remedyNote": "isinstance checks on data, hooks and entries are local."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "53-57",
+     "remedySafe": true,
+     "remedyNote": "The same checks apply. The index at line 59 is reached only after hooks is confirmed to be a dict."
+    },
+    {
+     "file": "agent_notes/services/settings_writer.py",
+     "line": "75-77",
+     "remedySafe": true,
+     "remedyNote": "Returning False on a bad shape matches the decode-error behaviour at 73-74."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands under the floor. This is the same crash as Correctness 7 and keeps its severity. Reachable crash, and uninstall.py:16 has no try, so state.json is not updated. No guard exists: installer.py:203/248 `except KeyError:`.",
+   "probes": {
+    "guard": "None. Only KeyError is caught (installer.py:203, 248; doctor.py:54 wraps only the registry lookup).",
+    "reachability": "install (install.py:83), uninstall (uninstall.py:16), doctor (doctor.py:87), with settings.json such as `[]` or `{\"hooks\": null}`.",
+    "remedy": "Add shape checks in settings_writer.",
+    "callers": "Production callers: installer.py:292, :302, doctor.py:58.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b."
+   },
+   "correctedWording": "The unguarded chains in remove_hook and has_hook are at 53-57 and 75-77 (not 48-54 and 70-73)."
+  },
+  {
+   "title": "Relative local hook path depends on cwd",
+   "claim": "Security 7: the local hook command `cat .claude/agent-notes-context.md` is relative, so what it reads depends on the working directory Claude Code runs the hook in, and `|| true` hides a miss. doctor compares the same literal, so such a miss is never detected. The global command also ignores backend.global_home.",
+   "file": "agent_notes/services/installer.py",
+   "line": "267, 271",
+   "quote": "        hook_command = \"cat .claude/agent-notes-context.md 2>/dev/null || true\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "external-confirmation",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The code facts are read: a relative literal at installer.py:271, with doctor.py:58 comparing the same literal. Whether a miss happens depends on Claude Code's hook working directory, which is documented outside this repository. The worst outcome is that the context is not injected; no data is written or exposed.",
+   "probes": {
+    "guard": "None in-repo. install.py:16 resolves `Path.cwd().resolve()` for local installs, but _session_hook_paths does not use it.",
+    "reachability": "Every `agent-notes install --local` registers the relative command (installer.py:271), and Claude Code executes it at session start.",
+    "remedy": "Embed an absolute project path resolved at install time.",
+    "callers": "_session_hook_paths has production callers at installer.py:281, :299 and doctor.py:57.",
+    "scope": "introduced: lines 261-272 are on the diff's added side."
+   },
+   "correctedWording": "The local command literal is at installer.py:271 and the global one at :267 (not 268 and 263-265).",
+   "decision": {
+    "context": "The relative command `cat .claude/agent-notes-context.md` works only if Claude Code runs project SessionStart hooks with cwd at the project root. The Claude Code hooks documentation (Anthropic) is the authority on that.",
+    "options": [
+     "A: Keep the relative literal, relying on Claude Code running hooks from the project root",
+     "B: Write an absolute path resolved at install time (install.py:16 already computes Path.cwd().resolve())"
+    ],
+    "default": "B",
+    "defaultReason": "An absolute path removes the dependency on hook cwd, and doctor can still compare the literal.",
+    "blocks": "nothing"
+   }
+  },
+  {
+   "title": "Duplicated branches in _session_hook_paths",
+   "claim": "Standards: _session_hook_paths computes settings_path and context_file identically in both branches and tests `scope == \"global\"` twice. Only hook_command differs.",
+   "file": "agent_notes/services/installer.py",
+   "line": "263-271",
+   "quote": "    if scope == \"global\":\n        settings_path = home / \"settings.json\"\n        context_file = home / \"agent-notes-context.md\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed minor. I lowered it to nit on evidence. It is two duplicated assignment lines inside a 12-line function, with no behavioural consequence. That is a style finding that never blocks, which is exactly what nit covers.",
+   "probes": {
+    "guard": "Not applicable (style).",
+    "reachability": "The function runs on every install, uninstall and doctor run. The duplication has no runtime effect.",
+    "remedy": "Compute both paths once and branch only for hook_command.",
+    "callers": "installer.py:281, :299; doctor.py:57.",
+    "scope": "introduced: the function is on the diff's added side."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Repeated load and scan in settings_writer",
+   "claim": "Standards: install_hook, remove_hook and has_hook each repeat a load-JSON-and-catch block and a scan for a matching command. install_hook could call has_hook rather than duplicating the scan.",
+   "file": "agent_notes/services/settings_writer.py",
+   "line": "18-30, 46-57, 69-79",
+   "quote": "        for h in entry.get(\"hooks\", []):\n            if h.get(\"command\") == command:",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The repetition is not merely cosmetic: the three copies already diverge on decode errors (install_hook:22-23 `pass` versus remove_hook:50-51 and has_hook:73-74 `return`). That divergence is the root of Correctness 2. A shared loader would have forced one behaviour.",
+   "probes": {
+    "guard": "Not applicable (design).",
+    "reachability": "All three functions have production callers.",
+    "remedy": "Add a shared _load(path) and _find(data, event, command).",
+    "callers": "installer.py:292, :302; doctor.py:58.",
+    "scope": "introduced: settings_writer.py is added in bdf2d4b."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Repeated claude-backend lookup",
+   "claim": "Standards: three sites repeat `registry.get(\"claude\")` with a KeyError catch and hard-code the backend name.",
+   "file": "agent_notes/services/installer.py",
+   "line": "200-204, 245-249",
+   "quote": "        claude_backend = registry.get(\"claude\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": "200-204",
+     "remedySafe": true,
+     "remedyNote": "A helper returning None when absent fits. The registry is already in scope."
+    },
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": "245-249",
+     "remedySafe": true,
+     "remedyNote": "The same shape as install_all applies."
+    },
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "50-55",
+     "remedySafe": true,
+     "remedyNote": "The helper fits if it is given load_registry(). The try here also wraps the registry load, which the helper would need to keep."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It is repeated lookup logic across three new sites, and each catches only KeyError, which narrows exception handling identically (relevant to Correctness 7). It is a maintainability concern with no direct runtime fault of its own.",
+   "probes": {
+    "guard": "Not applicable (design).",
+    "reachability": "All three sites run in production.",
+    "remedy": "Add a `_claude_backend(registry)` helper.",
+    "callers": "install_all, uninstall_all, diagnose.",
+    "scope": "introduced: all three blocks are on the diff's added side."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "doctor imports installer private helper",
+   "claim": "Standards: doctor imports the underscore-private `_session_hook_paths` from services.installer, coupling the commands layer to installer internals.",
+   "file": "agent_notes/commands/doctor.py",
+   "line": 47,
+   "quote": "    from ..services.installer import _session_hook_paths",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. It is a real layering leak introduced here: a private function now has a cross-module production caller. It causes no runtime fault.",
+   "probes": {
+    "guard": "Not applicable (design).",
+    "reachability": "diagnose:87 -> _check_session_hook:47.",
+    "remedy": "Make it public, or move it into settings_writer/session_context.",
+    "callers": "doctor.py:57 is the cross-module production caller.",
+    "scope": "introduced: doctor.py:47 is on the diff's added side."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Positional 3-tuple return",
+   "claim": "Standards: _session_hook_paths returns a positional (settings_path, context_file, hook_command) tuple unpacked at three sites, two of which discard context_file.",
+   "file": "agent_notes/commands/doctor.py",
+   "line": 57,
+   "quote": "    settings_path, _context_file, hook_command = _session_hook_paths(claude_backend, scope)",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed minor. I lowered it to nit on evidence. Only one of the three unpacking sites discards context_file (doctor.py:57). installer.py:281 and :299 both use all three values (context_file at :291 and :301). What remains is a naming and style preference with no behavioural effect.",
+   "probes": {
+    "guard": "Not applicable (style).",
+    "reachability": "All three unpack sites run in production.",
+    "remedy": "Use a NamedTuple or dataclass.",
+    "callers": "installer.py:281, :299; doctor.py:57.",
+    "scope": "introduced: all three are on the diff's added side."
+   },
+   "correctedWording": "The 3-tuple is unpacked at three sites (installer.py:281, :299, doctor.py:57). Only doctor.py:57 discards context_file; both installer sites use it (installer.py:291, :301)."
+  },
+  {
+   "title": "Hand-written paths duplicate backend data",
+   "claim": "Standards: the strings '~/.claude', '.claude' and 'agent-notes-context.md' are written by hand in the hook commands and in session_context's fallback, separately from backend.global_home/local_dir. A change to one can leave the other out of sync.",
+   "file": "agent_notes/services/installer.py",
+   "line": "266-267, 270-271",
+   "quote": "        hook_command = \"cat ~/.claude/agent-notes-context.md 2>/dev/null || true\"",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": "266-271",
+     "remedySafe": true,
+     "remedyNote": "For global scope, hook_command can be built from str(context_file). For local scope a relative path is intended, so derive it from backend.local_dir plus the filename."
+    },
+    {
+     "file": "agent_notes/services/session_context.py",
+     "line": 15,
+     "remedySafe": false,
+     "remedyNote": "render_context receives no backend or scope, so deriving the path requires changing its signature, not just substituting a constant."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. This is the design side of Correctness 9 and 11. Production stays consistent only through claude.yaml:3-4 (`global_home: ~/.claude`, `local_dir: .claude`).",
+   "probes": {
+    "guard": "Data only: claude.yaml:3-4.",
+    "reachability": "Every install/uninstall/doctor run, and render_context's fallback when no agents are found.",
+    "remedy": "Derive the strings from backend fields (see sites).",
+    "callers": "installer.py:281/299, doctor.py:57, installer.py:291 -> render_context.",
+    "scope": "introduced: all cited lines are on the diff's added side."
+   },
+   "correctedWording": ""
+  }
+ ],
+ "readsOutsideRoot": []
+}

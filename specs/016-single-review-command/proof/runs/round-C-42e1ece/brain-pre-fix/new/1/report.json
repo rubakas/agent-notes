@@ -1,0 +1,772 @@
+{
+ "findings": [
+  {
+   "title": "Unvalidated --project writes outside brain",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": 56,
+    "symbol": "add"
+   },
+   "what": "`args.project` is passed raw to `note_folder`, which joins it onto the brain root with no check. An absolute path, `..` or `a/b` escapes or nests, and `Review` or `_global` land in reserved folders.",
+   "why": "Under the auto-allowed `Bash(agent-notes brain *)`, the agent writes Markdown anywhere the user can write, including instruction folders. That bypasses the `Write(<brain>/**)` scope.",
+   "fix": "Validate project as a slug fullmatch of [a-z0-9][a-z0-9.-]*, reject '.', '..', _global and Review, and add a containment check in fs.note_folder.",
+   "trace": "read agent_notes/commands/brain.py:56; read agent_notes/brain/fs.py:21; read agent_notes/brain/note.py:57-71 (checks only non-empty)",
+   "evidence": "traced",
+   "severityReason": "A permission bypass: auto-allowed writes with mkdir parents land outside <brain>/**, including folders loaded as instructions.",
+   "sources": [
+    6,
+    15,
+    19,
+    25
+   ],
+   "dimension": [
+    "Security",
+    "Correctness",
+    "Delivery"
+   ]
+  },
+  {
+   "title": "Description bypasses body size cap",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "71-74"
+   },
+   "what": "The MAX_BODY_CHARS check runs before `--description` is prepended to the body. Nothing re-checks the length before the note is written.",
+   "why": "A note can exceed the 20,000-character limit through a reachable path.",
+   "fix": "Run the length check after prepending the description.",
+   "trace": "read agent_notes/commands/brain.py:71-74 and :89",
+   "evidence": "traced",
+   "severityReason": "The spec size check is bypassed on a reachable path with no later guard.",
+   "sources": [
+    16
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Query terms drop non-ASCII letters",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/index.py",
+    "line": "98-106",
+    "symbol": "query_terms"
+   },
+   "what": "`query_terms` keeps only ASCII [a-z0-9], so accented words are split and non-ASCII queries yield no terms. `search` then returns an empty list.",
+   "why": "A Cyrillic or accented query finds nothing, although the unicode61 index holds matching notes.",
+   "fix": "Use \\w+ with Unicode folding to match the unicode61 tokenizer.",
+   "trace": "read agent_notes/brain/index.py:98-106 and :195-197",
+   "evidence": "traced",
+   "severityReason": "Search returns the wrong result for non-ASCII queries.",
+   "sources": [
+    4
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Dot-leading slugs become hidden folders",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/project.py",
+    "line": "37,55"
+   },
+   "what": "`project_slug` keeps a leading '.' from folder names such as `.claude` and from remotes such as `../x`. `note_files` skips folders starting with '.'.",
+   "why": "Notes for these projects vanish from search and recall after reindex, and `status` reports permanent drift.",
+   "fix": "Strip leading dots in both slug branches (normalise_remote and the folder-name branch).",
+   "trace": "read agent_notes/brain/project.py:37,55; read agent_notes/brain/fs.py:37",
+   "evidence": "traced",
+   "severityReason": "Notes written by write-through disappear after reindex, so recall returns wrong results.",
+   "sources": [
+    7,
+    9
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Remote slug '..' escapes the brain",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/project.py",
+    "line": "33-37",
+    "symbol": "normalise_remote"
+   },
+   "what": "Remotes such as `..`, `...git` or `x@..` normalise to the slug `..`. Session digests and default notes are then written to the brain's parent folder.",
+   "why": "The note is written to the wrong place and is lost from recall.",
+   "fix": "Reject or rewrite '.' and '..' slugs in normalise_remote and in validate.",
+   "trace": "read agent_notes/brain/project.py:33-37; read agent_notes/brain/fs.py:21",
+   "evidence": "traced",
+   "severityReason": "A legal relative remote puts the digest outside the index walk, and no guard was found.",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Unknown brain options exit 2",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/cli.py",
+    "line": "165-170,341-342,384"
+   },
+   "what": "`_exit_one_on_error` patches only the brain subparsers. Unrecognised options reach the top-level parser, whose default error exits 2.",
+   "why": "Every mistyped option on a brain command exits 2, against spec 4g.",
+   "fix": "Patch the top-level error for brain commands, or use parse_known_args and exit 1.",
+   "trace": "read agent_notes/cli.py:165-170,228,384",
+   "evidence": "traced",
+   "severityReason": "Violates the exit-code contract on every mistyped brain option, with no guard.",
+   "sources": [
+    13
+   ],
+   "dimension": [
+    "Correctness",
+    "Delivery"
+   ]
+  },
+  {
+   "title": "Relative brain path resolves per cwd",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/config.py",
+    "line": 441
+   },
+   "what": "A relative brain path is stored as typed (config.py, review.py) and returned unresolved by `memory_dir_for_backend`. Each hook process resolves it against the session cwd.",
+   "why": "Session digests land inside client repositories, and the global index is rebuilt from the wrong folder.",
+   "fix": "Store Path(...).expanduser().resolve() at input and reject relative paths in config.py:46-47.",
+   "trace": "read agent_notes/commands/config.py:441; read agent_notes/commands/wizard/review.py:313; read agent_notes/config.py:46-47",
+   "evidence": "traced",
+   "severityReason": "Notes are written into the wrong folder, inside the client repository.",
+   "sources": [
+    20,
+    24
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Digest redacts after collapse and truncation",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/digest.py",
+    "line": "53-55,105,161"
+   },
+   "what": "The digest collapses whitespace, adds '- ' prefixes and cuts prompts to 300 characters before it calls `redact`. The line-anchored env pattern never matches, and a token cut short of its length bound survives.",
+   "why": "Secrets that `brain add` would redact reach session notes and are recalled at SessionStart.",
+   "fix": "Redact each raw prompt, outcome and command before collapsing and truncating.",
+   "trace": "read agent_notes/brain/digest.py:53-55,105,121,161; read agent_notes/brain/redact.py:10-13",
+   "evidence": "traced",
+   "severityReason": "A secret written to a session note is recalled at SessionStart.",
+   "sources": [
+    0,
+    1
+   ],
+   "dimension": [
+    "Security",
+    "Delivery"
+   ]
+  },
+  {
+   "title": "--body-file reads any path unprompted",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "24-29",
+    "symbol": "_read_body"
+   },
+   "what": "`--body-file` reads any path, and the credential guard and redaction miss files like ~/.aws/credentials and ~/.netrc. The `Bash(agent-notes brain *)` allow entry covers the call.",
+   "why": "Credentials are stored in the brain and returned by `brain search` without a prompt.",
+   "fix": "Accept only '-' or paths inside the cwd, and run the credential guard on the path.",
+   "trace": "read agent_notes/commands/brain.py:24-29; read agent_notes/_guard.py:46-80; read agent_notes/brain/redact.py:16",
+   "evidence": "traced",
+   "severityReason": "The secret is stored and returned by search with no prompt.",
+   "sources": [
+    14
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Unclassified sqlite errors crash the CLI",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/recall.py",
+    "line": "30-38"
+   },
+   "what": "sqlite3 errors in with_snippets, counts, find_duplicate and reindex inside add are not caught and surface as tracebacks. `connect` leaks the connection on a failed probe, and reindex leaves tmp files behind.",
+   "why": "Without FTS5, `brain add` fails before the note is written, so the note is lost.",
+   "fix": "Classify sqlite3.Error at each CLI call and unlink the tmp file in reindex's finally block.",
+   "trace": "read agent_notes/brain/recall.py:30-38; read agent_notes/commands/brain.py:32-49,150-158; read agent_notes/brain/index.py:144-175",
+   "evidence": "traced",
+   "severityReason": "On Python without FTS5, add raises before create_note, so the note is lost; only the hooks are guarded.",
+   "sources": [
+    10
+   ],
+   "dimension": [
+    "Correctness",
+    "Robustness"
+   ]
+  },
+  {
+   "title": "memory reset/vault/index delete or misreport brain",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/memory/commands/reset.py",
+    "line": "43-49"
+   },
+   "what": "With the brain backend, `memory reset` resolves the brain root and removes every project folder after a typed 'yes'. `memory vault` prints 'local', and `memory index` reports a nonexistent Index.md.",
+   "why": "All notes can be deleted while index rows stay behind, so hooks keep injecting notes whose files are gone. Spec 10h says reset is not implemented for brain.",
+   "fix": "Refuse do_reset for the brain backend and add brain branches to do_vault and do_index.",
+   "trace": "read agent_notes/memory/commands/reset.py:36-49; read agent_notes/memory/commands/vault.py:7-46; read agent_notes/config.py:46-47",
+   "evidence": "traced",
+   "severityReason": "Notes are deleted on a reachable, auto-allowed path with no brain-specific guard.",
+   "sources": [
+    27,
+    33
+   ],
+   "dimension": [
+    "Correctness",
+    "Delivery"
+   ]
+  },
+  {
+   "title": "Doctor hides brain issue messages",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/diagnostics/_display.py",
+    "line": "268-289",
+    "symbol": "print_issues"
+   },
+   "what": "The issue types missing_hook, missing_brain and brain_index fall into `else: continue`. `doctor --fix` prints 'No fixes needed.' because `_check_brain` adds no FixAction.",
+   "why": "Doctor reports a warning count but no message or fix hint, and `--fix` succeeds while the brain is broken.",
+   "fix": "Add display branches for the brain issues and add FixActions or a failing result in _fix.py.",
+   "trace": "read agent_notes/services/diagnostics/_display.py:268-289; read agent_notes/services/diagnostics/_fix.py:22-23",
+   "evidence": "traced",
+   "severityReason": "Doctor drops each brain message and --fix reports success on a broken brain.",
+   "sources": [
+    36
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Brain prompt text rendered for all CLIs",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/memory/instructions.py",
+    "line": "32-114"
+   },
+   "what": "The brain text is substituted once in rendering.py before the per-CLI loop. It is written into the agent files for Codex and OpenCode, which have no brain hooks.",
+   "why": "Those CLIs get instructions for commands and hooks they cannot use, and lose their native-memory text (spec 10i).",
+   "fix": "Substitute per CLI inside the loop at rendering.py:471 and give the instruction helpers a CLI argument.",
+   "trace": "read agent_notes/services/rendering.py:460-471; read agent_notes/memory/instructions.py:32-114",
+   "evidence": "traced",
+   "severityReason": "Spec 10i requires that other CLIs keep the native-memory text.",
+   "sources": [
+    34
+   ],
+   "dimension": [
+    "Correctness",
+    "Delivery"
+   ]
+  },
+  {
+   "title": "brain-eval compares different corpora",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "scripts/dev/brain-eval",
+    "line": "69-75, 89"
+   },
+   "what": "The brain score uses `index.connect()`, the configured global index. The baseline greps the folder given by `--brain`.",
+   "why": "When the paths differ, the two hit@5 figures that feed the Requirement 12 gate come from different corpora.",
+   "fix": "Reindex the given path into a temporary index, or refuse --brain when it differs from brain_root().",
+   "trace": "read scripts/dev/brain-eval:69-75,89; read agent_notes/brain/index.py:85-95",
+   "evidence": "traced",
+   "severityReason": "The printed figures that feed the gate are wrong, and no guard checks that the two match.",
+   "sources": [
+    37
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Brain folder change keeps stale index",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/memory/memory_backend.py",
+    "line": "45-50",
+    "symbol": "BrainBackend.init"
+   },
+   "what": "`init` reindexes only when the index file is missing, and the index records no brain root. After the folder changes, search and recall still serve the old folder's notes.",
+   "why": "Hooks inject notes from the wrong folder, and doctor misses the drift when the counts are equal.",
+   "fix": "Store the brain root in the index meta and reindex in init when it differs, or reindex unconditionally.",
+   "trace": "read agent_notes/memory/memory_backend.py:45-50; read agent_notes/brain/index.py:60-63,169,178-236; read agent_notes/commands/doctor.py:203",
+   "evidence": "traced",
+   "severityReason": "Wrong data reaches the session after a folder change.",
+   "sources": [
+    35
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Reindex replaces a live WAL database",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/index.py",
+    "line": "144-175",
+    "symbol": "reindex"
+   },
+   "what": "Reindex builds a new database and swaps it in with `os.replace` while other connections may be open. There is no lock or checkpoint, so old -wal and -shm files can pair with the new file.",
+   "why": "Upserts committed to the replaced file are lost and a stale WAL can corrupt results, so search is wrong until the next reindex.",
+   "fix": "Rebuild inside the live database in one transaction, or take an exclusive lock and checkpoint before the swap.",
+   "trace": "read agent_notes/brain/index.py:144-175",
+   "evidence": "traced",
+   "severityReason": "A concurrent upsert is lost and a stale -wal can be applied to the new file.",
+   "sources": [
+    5
+   ],
+   "dimension": [
+    "Correctness",
+    "Concurrency"
+   ]
+  },
+  {
+   "title": "Tests cannot catch doctor and concurrency defects",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/commands/test_doctor_brain.py",
+    "line": "16-23"
+   },
+   "what": "The doctor tests assert only on the Issue list and never call print_issues or do_fix. test_concurrency reindexes before it queries the index.",
+   "why": "The doctor display gap and the lost write-through rows from a concurrent reindex pass these tests.",
+   "fix": "Assert on print_issues output for brain issues, and assert the index row count before reindex in test_concurrency.",
+   "trace": "read tests/unit/commands/test_doctor_brain.py:16-91; read tests/functional/brain/test_concurrency.py:37-40",
+   "evidence": "traced",
+   "severityReason": "The doctor display defect is present in this change and the tests would have caught it had they asserted on print_issues.",
+   "sources": [
+    38
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Notes section dropped at body cap",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/digest.py",
+    "line": "124-142",
+    "symbol": "render_body"
+   },
+   "what": "`render_body` returns once the 6,000-character cap is reached. The Notes section is appended last and is never reached.",
+   "why": "A truncated long transcript loses the explanation that its title is a fallback.",
+   "fix": "Put the Notes section first or reserve room for it under the cap.",
+   "trace": "read agent_notes/brain/digest.py:124-142,153-156",
+   "evidence": "traced",
+   "severityReason": "The fallback title still marks the note; only the explanation is lost.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Drift advice cannot fix skipped files",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "166-177"
+   },
+   "what": "Status and doctor compare all .md files with indexed rows. Files that reindex skips cause permanent drift, yet the hint says to run reindex.",
+   "why": "The user is told to run a command that cannot clear the warning.",
+   "fix": "Count only parseable unique-id notes, or report skipped files separately.",
+   "trace": "read agent_notes/commands/brain.py:144-145,166-177; read agent_notes/commands/doctor.py:198-204",
+   "evidence": "traced",
+   "severityReason": "The count difference is true and reindex names skipped files; only the fix hint is wrong.",
+   "sources": [
+    17
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Unrequested index behaviours in add and digest",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "32-38,84,93-97"
+   },
+   "what": "`add` and the digest rebuild a missing index on their own. IndexMissing and IndexUnreadable print the 'busy' message, and external notes are never checked for duplicates.",
+   "why": "Users get a misleading 'index busy' message, and duplicate external notes are accepted.",
+   "fix": "Print distinct messages and hash-check Review/ files for external duplicates.",
+   "trace": "read agent_notes/commands/brain.py:32-38,84,93-97; read agent_notes/brain/digest.py:189-193; read agent_notes/brain/fs.py:37",
+   "evidence": "traced",
+   "severityReason": "The note file is already written in the busy and unreadable paths and Review/ is not indexed, so nothing is lost.",
+   "sources": [
+    18
+   ],
+   "dimension": [
+    "Delivery"
+   ]
+  },
+  {
+   "title": "Hook bodies repeat one sequence",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/hooks.py",
+    "line": "54-88"
+   },
+   "what": "`session_start` and `prompt` repeat the same sequence of settings, connect, query, frame and print. They differ only in the query call and the cap.",
+   "why": "About eight duplicated lines must be changed twice.",
+   "fix": "Extract a _recall_block(query, cap) helper.",
+   "trace": "read agent_notes/brain/hooks.py:54-88",
+   "evidence": "traced",
+   "severityReason": "A design smell with no behavioural fault.",
+   "sources": [
+    3
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Brain hook names repeated in four places",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/hook/__init__.py",
+    "line": "62-73"
+   },
+   "what": "The three brain hook names and their events appear in dispatch, install, remove and doctor. The hook error wrapper also duplicates `_safely`.",
+   "why": "Adding a hook needs four edits and invites drift.",
+   "fix": "Define one (event, command, timeout) table in constants and use it everywhere.",
+   "trace": "read agent_notes/commands/hook/__init__.py:62-73; read agent_notes/memory/install.py:43-62; read agent_notes/commands/doctor.py:167-168",
+   "evidence": "traced",
+   "severityReason": "No behaviour is wrong today; the outer wrapper exists to catch import failures.",
+   "sources": [
+    23
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Stale backend lists in comments and messages",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/domain/state.py",
+    "line": "10-11"
+   },
+   "what": "Comments, a docstring and two messages (state.py, doctor.py:64, _common.py:24, memory_backend.py:73) list only local and obsidian. Brain is now a valid backend.",
+   "why": "Readers and users on the removed-backend path see an incomplete list.",
+   "fix": "Add brain to those four lists and leave the installer.py:323-327 uninstall docstring unchanged.",
+   "trace": "read agent_notes/domain/state.py:10-11; read agent_notes/commands/doctor.py:55,64; read agent_notes/memory/commands/_common.py:24; read agent_notes/memory/memory_backend.py:73",
+   "evidence": "traced",
+   "severityReason": "Comments plus two messages shown only on the removed-wiki path; nothing is miswritten.",
+   "sources": [
+    21,
+    32
+   ],
+   "dimension": [
+    "Docs",
+    "Standards"
+   ]
+  },
+  {
+   "title": "Downgrade test checks only KeyError path",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "tests/unit/memory/test_brain_install.py",
+    "line": "137-144"
+   },
+   "what": "The test pops the registry entry and re-checks the existing unknown-backend error. It fails only if \"brain\" is missing from `_REGISTRY`.",
+   "why": "No other brain regression can fail it.",
+   "fix": "Drop the test, or assert that get_backend(\"brain\") returns a BrainBackend before the pop.",
+   "trace": "read tests/unit/memory/test_brain_install.py:137-144; read agent_notes/memory/memory_backend.py:75-78",
+   "evidence": "traced",
+   "severityReason": "It exercises the pre-existing KeyError path and catches only a missing registry entry.",
+   "sources": [
+    39
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Title weight test passes with equal weights",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/brain/test_index.py",
+    "line": "62-67"
+   },
+   "what": "`test_title_outweighs_body` still passes with equal column weights because the title-hit row is shorter.",
+   "why": "The 3.0 title weight is not covered, so a regression would go unnoticed.",
+   "fix": "Make the title-hit row's title longer than the body-hit row's body, or repeat the term in the body.",
+   "trace": "read tests/unit/brain/test_index.py:62-67; read agent_notes/brain/index.py:15",
+   "evidence": "traced",
+   "severityReason": "The weight itself is correct in this change; the test is only weak.",
+   "sources": [
+    41
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Env-assignment fixtures masked by inline pattern",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/brain/test_redact.py",
+    "line": "12, 36-38"
+   },
+   "what": "Both env-assignment fixtures also match the inline-assignment pattern. Deleting the env-assignment pattern leaves the tests green.",
+   "why": "A regression that lets `DB_PASS=...` lines leak would not be caught.",
+   "fix": "Use a fixture such as DB_PASS=fake-value-123 that only the env-assignment pattern matches.",
+   "trace": "read tests/unit/brain/test_redact.py:5-38; read agent_notes/brain/redact.py:12-16",
+   "evidence": "traced",
+   "severityReason": "The pattern is present today, so the leak is not live; only the test is hollow.",
+   "sources": [
+    42
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Hook strings tested against own constants",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/memory/test_brain_install.py",
+    "line": "41-47, 86-93"
+   },
+   "what": "Installer and doctor tests build expected hook and allow strings from the same Hooks.BRAIN_* constants the installer writes. The expectation is symmetric with the code.",
+   "why": "A wrong command string, which argparse would reject with exit 2, still passes.",
+   "fix": "Pin literal strings, or check each constant against the hook choices in cli.py.",
+   "trace": "read tests/unit/memory/test_brain_install.py:41-47,86-93; read tests/unit/services/test_installer_brain.py:15-34; read tests/unit/commands/test_doctor_brain.py:42-58",
+   "evidence": "traced",
+   "severityReason": "The command strings are correct in this change, so the exit-2 defect is not present.",
+   "sources": [
+    43
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Equal hit@5 values hide a label swap",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/scripts/test_brain_eval.py",
+    "line": "44-58"
+   },
+   "what": "The test pins brain and baseline hit@5 to the same 0.67. Swapping or mislabelling the two printed numbers is not detected.",
+   "why": "A label bug in the report would pass the test.",
+   "fix": "Seed a question that only one method hits so the two figures differ.",
+   "trace": "read tests/unit/scripts/test_brain_eval.py:44-58; read scripts/dev/brain-eval:103-104",
+   "evidence": "traced",
+   "severityReason": "The labels are correct today, so the assertion guards a defect that is not present.",
+   "sources": [
+    44
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Baseline rank test cannot detect missing sort",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/scripts/test_brain_eval.py",
+    "line": "69-71"
+   },
+   "what": "Only two files match, in proj-a and proj-b, so a path-only sort always puts the expected proj-a note first. The test therefore passes without the keyword-count key.",
+   "why": "Removing the count sort in `baseline_files` would go unnoticed.",
+   "fix": "Put the competing note in the same project folder, or in a folder that sorts first, so only the count key ranks it second.",
+   "trace": "read tests/unit/scripts/test_brain_eval.py:28-34,69-71; read scripts/dev/brain-eval:60",
+   "evidence": "traced",
+   "severityReason": "The count sort is present in the change, so the weak test guards a defect that is not there.",
+   "sources": [
+    45
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  }
+ ],
+ "questions": [
+  {
+   "question": "Should the output of `brain search` and `brain recall` be wrapped in the untrusted frame and escaped like the hook blocks?",
+   "context": "Spec 4b defines the CLI format as plain lines and 9d frames only injected hook blocks. The agent runs the CLI itself, so its output also reaches the model.",
+   "options": [
+    "Wrap CLI text output in the 9d frame and escape it, as the hooks do",
+    "Keep the 4b plain format and rely on the instructions text"
+   ],
+   "default": 0,
+   "defaultReason": "The same poisoning risk applies to --all-projects output, and frame_hits already exists.",
+   "blocks": "nothing",
+   "where": {
+    "file": "agent_notes/brain/recall.py",
+    "line": "41-54",
+    "symbol": "format_hits"
+   },
+   "sources": [
+    11
+   ]
+  },
+  {
+   "question": "Should the redaction pattern list be extended beyond the spec 9a list?",
+   "context": "The code matches the spec list, which calls itself proposed and incomplete. It misses export-prefixed env lines, Bearer headers, URL passwords and *_KEY=.",
+   "options": [
+    "Extend the patterns (export-prefixed env lines, Bearer headers, URL credentials, *_KEY=)",
+    "Keep the spec list and rely on demo step 11 and the Requirement 12 gate"
+   ],
+   "default": 0,
+   "defaultReason": "Digests are written automatically, and recall injects them in later sessions.",
+   "blocks": "nothing",
+   "where": {
+    "file": "agent_notes/brain/redact.py",
+    "line": "6-17"
+   },
+   "sources": [
+    12
+   ]
+  },
+  {
+   "question": "Do you accept moving the five unverified B05 checks to the owner's demo run?",
+   "context": "The spec asked for them to be verified in B05. The change records that they need the owner's machine or a real session and lists a procedure for each.",
+   "options": [
+    "Accept the move of the five checks to the owner's demo run",
+    "Require verification against a real transcript and session before merge"
+   ],
+   "default": 0,
+   "defaultReason": "Each check needs the owner's machine or a real session, and each is recorded with a procedure.",
+   "blocks": "nothing",
+   "where": {
+    "file": "docs/BRAIN-DEMO.md",
+    "line": "28-38"
+   },
+   "sources": [
+    29
+   ]
+  },
+  {
+   "question": "Should the agent keep Write and Edit access to the brain folder, given that it bypasses redaction and the Review quarantine?",
+   "context": "Spec 10f asks for Read, Write and Edit allow entries on <brain>/**. Reindex trusts frontmatter, so an agent-written note can claim global scope and be injected into every project.",
+   "options": [
+    "Allow only Read on <brain>/** for brain and amend spec 10f",
+    "Keep Write/Edit, but have reindex derive scope and source from the folder and redact",
+    "Keep as specified and record the accepted risk under spec Risks"
+   ],
+   "default": 0,
+   "defaultReason": "brain add is the documented write path, and dropping Write/Edit closes the bypass with no new code.",
+   "blocks": "nothing",
+   "where": {
+    "file": "agent_notes/memory/install.py",
+    "line": "128-134"
+   },
+   "sources": [
+    40
+   ]
+  }
+ ],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/commands/doctor.py",
+    "line": "157-177"
+   },
+   "problem": "The \"brain\" backend literal is used instead of the BRAIN_BACKEND constant.",
+   "fix": "Import BRAIN_BACKEND, or move it to constants.py.",
+   "sources": [
+    22
+   ]
+  },
+  {
+   "where": {
+    "file": "docs/BRAIN-DEMO.md",
+    "line": "40-53"
+   },
+   "problem": "The p95 latency figures cannot be reproduced because the measurement script is not committed.",
+   "fix": "Commit the measurement script under scripts/dev and reference it from the doc.",
+   "sources": [
+    46
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 47,
+  "refuted": 3,
+  "answered": 0
+ }
+}

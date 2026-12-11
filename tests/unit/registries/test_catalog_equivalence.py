@@ -1,8 +1,7 @@
-"""Equivalence gate: the generated catalog must reproduce the 14 hand-written models exactly.
+"""Invariants the committed catalog (seed.json + rules.yaml) must satisfy.
 
-Expected values are derived from the 14 YAML files and hardcoded here so the test
-remains valid after those files are deleted.  Run this test GREEN before deleting
-agent_notes/data/models/*.yaml.
+They hold for any valid catalog, so a refresh never needs a test edit. No test
+here names a live model id.
 """
 
 from __future__ import annotations
@@ -11,143 +10,9 @@ import json
 import re
 from collections import Counter
 
-import pytest
 
 from agent_notes.registries.catalog_loader import CATALOG_DIR, _load_yaml, load_catalog
 from agent_notes.registries.model_registry import load_model_registry
-
-
-# ---------------------------------------------------------------------------
-# Ground truth — derived verbatim from the 14 hand-written YAML files.
-# ---------------------------------------------------------------------------
-EXPECTED = [
-    {
-        "id": "claude-fable-5",
-        "label": "Claude Fable 5",
-        "family": "claude",
-        "model_class": "fable",
-        "aliases": {"anthropic": "claude-fable-5"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-haiku-4-5",
-        "label": "Claude Haiku 4.5",
-        "family": "claude",
-        "model_class": "haiku",
-        "aliases": {"anthropic": "claude-haiku-4-5"},
-        "capabilities": {"vision": True, "long_context": False, "tool_use": True, "effort_support": False},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-opus-4-5",
-        "label": "Claude Opus 4.5",
-        "family": "claude",
-        "model_class": "opus",
-        "aliases": {"anthropic": "claude-opus-4-5"},
-        "capabilities": {"vision": True, "long_context": False, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-opus-4-6",
-        "label": "Claude Opus 4.6",
-        "family": "claude",
-        "model_class": "opus",
-        "aliases": {"anthropic": "claude-opus-4-6"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-opus-4-7",
-        "label": "Claude Opus 4.7",
-        "family": "claude",
-        "model_class": "opus",
-        "aliases": {"anthropic": "claude-opus-4-7"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-opus-4-8",
-        "label": "Claude Opus 4.8",
-        "family": "claude",
-        "model_class": "opus",
-        "aliases": {"anthropic": "claude-opus-4-8"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-sonnet-4-5",
-        "label": "Claude Sonnet 4.5",
-        "family": "claude",
-        "model_class": "sonnet",
-        "aliases": {"anthropic": "claude-sonnet-4-5"},
-        "capabilities": {"vision": True, "long_context": False, "tool_use": True, "effort_support": True},
-        "deprecated": True,
-    },
-    {
-        "id": "claude-sonnet-4-6",
-        "label": "Claude Sonnet 4.6",
-        "family": "claude",
-        "model_class": "sonnet",
-        "aliases": {"anthropic": "claude-sonnet-4-6"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "claude-sonnet-5",
-        "label": "Claude Sonnet 5",
-        "family": "claude",
-        "model_class": "sonnet",
-        "aliases": {"anthropic": "claude-sonnet-5"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "gpt-5-4",
-        "label": "GPT-5.4",
-        "family": "gpt",
-        "model_class": "sonnet",
-        "aliases": {"openai": "gpt-5.4"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "gpt-5-4-mini",
-        "label": "GPT-5.4 Mini",
-        "family": "gpt",
-        "model_class": "haiku",
-        "aliases": {"openai": "gpt-5.4-mini"},
-        "capabilities": {"vision": True, "long_context": False, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-    {
-        "id": "gpt-5-5",
-        "label": "GPT-5.5",
-        "family": "gpt",
-        "model_class": "opus",
-        "aliases": {"openai": "gpt-5.5"},
-        "capabilities": {"vision": True, "long_context": True, "tool_use": True, "effort_support": True},
-        "deprecated": False,
-    },
-]
-
-EXPECTED_BY_ID = {e["id"]: e for e in EXPECTED}
-FIELDS = ("id", "label", "family", "model_class", "aliases", "capabilities", "deprecated")
-
-
-@pytest.mark.parametrize("expected", EXPECTED, ids=[e["id"] for e in EXPECTED])
-def test_catalog_model_matches_expected(expected):
-    """Each generated model must match the hand-written YAML field for field."""
-    registry = load_model_registry()
-    model = registry.get(expected["id"])
-    for field in FIELDS:
-        actual = getattr(model, field)
-        want = expected[field]
-        assert actual == want, (
-            f"Model '{expected['id']}' field '{field}':\n"
-            f"  want: {want!r}\n"
-            f"  got:  {actual!r}"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -283,38 +148,23 @@ def test_model_ids_well_formed():
     assert not violations, "Malformed model ids:\n  " + "\n  ".join(violations)
 
 
-def test_registry_all_preserves_catalog_rank_order():
-    """`all()` must hand back the catalog's rank order (frontier first) — the
-    resolver walks it top-down, so a re-sort here silently inverts selection.
-
-    A model ranked by rules.yaml's provisional_coding_index is left out of the
-    position check on purpose: the seed's rank is upstream's and knows nothing
-    of the stand-in, which exists to move that model. Where it lands is pinned
-    by TestRealRegistryResolution and the resolver's provisional tests."""
-    registry = load_model_registry()
-    seed = json.loads((CATALOG_DIR / "seed.json").read_text())
-
-    by_id = {m.id: m for m in registry.all()}
-    for provider, entries in seed.get("providers", {}).items():
-        ranked = [
-            (e["id"].replace(".", "-") if provider == "openai" else e["id"])
-            for e in entries
-        ]
-        assert [m.rank for m in (by_id[mid] for mid in ranked)] == list(range(1, len(ranked) + 1))
-
-        upstream_ranked = [
-            mid for mid in ranked
-            if not (by_id[mid].coding_index is None
-                    and by_id[mid].provisional_coding_index is not None)
-        ]
-        positions = [list(by_id).index(mid) for mid in upstream_ranked]
-        assert positions == sorted(positions), (
-            f"registry.all() reorders {provider} away from rank order"
-        )
+def test_registry_all_is_tier_then_newest_version_then_id():
+    """`all()` hands back frontier first — the resolver walks it top-down, so a
+    re-sort here silently inverts selection. Tiered models come first, lower tier
+    first, newer version first inside a tier."""
+    models = load_model_registry().all()
+    for first, second in zip(models, models[1:]):
+        first_tier = (first.tier is None, first.tier or 0)
+        second_tier = (second.tier is None, second.tier or 0)
+        assert first_tier <= second_tier, f"{first.id} sorts after {second.id} by tier"
+        if first_tier == second_tier:
+            assert first.version >= second.version, f"{first.id} is older than {second.id}"
+            if first.version == second.version:
+                assert first.id < second.id
 
 
 def test_enrichment_fields_reach_the_model_objects():
-    """rank / coding_index / price fields must survive the seed → Model hop.
+    """price and context fields must survive the seed → Model hop.
 
     A field pinned in rules.yaml ``price_overrides`` is expected to differ from
     the seed — the pin is the authority, deliberately outliving a refresh that
@@ -329,8 +179,7 @@ def test_enrichment_fields_reach_the_model_objects():
             model_id = entry["id"].replace(".", "-") if provider == "openai" else entry["id"]
             model = registry.get(model_id)
             pinned = price_overrides.get(model_id) or {}
-            for field in ("rank", "coding_index", "intelligence_index", "price_in",
-                          "price_out", "context_length", "created_at"):
+            for field in ("price_in", "price_out", "context_length"):
                 if field in pinned:
                     assert getattr(model, field) == pinned[field], (
                         f"{model_id}.{field}: rules.yaml pins {pinned[field]!r} "
@@ -354,76 +203,3 @@ def test_seed_prices_have_no_float_noise():
         if e.get(key) is not None and round(e[key], 6) != e[key]
     ]
     assert not offenders, "Unrounded prices in seed.json: " + ", ".join(offenders)
-
-
-def test_intelligence_index_round_trips_zero_and_null_distinctly(tmp_path):
-    """0.0 is a real upstream score; absent must not collapse into it (or vice
-    versa) anywhere on the seed → Model path."""
-    seed = {
-        "fetched_at": "2026-01-01T00:00:00Z",
-        "providers": {
-            "anthropic": [
-                {"id": "claude-opus-4-7", "display_name": "Claude Opus 4.7",
-                 "coding_index": 73.6, "intelligence_index": 0.0, "rank": 1},
-                {"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8",
-                 "coding_index": 74.3, "rank": 2},
-            ]
-        },
-    }
-    (tmp_path / "seed.json").write_text(json.dumps(seed))
-    (tmp_path / "rules.yaml").write_text((CATALOG_DIR / "rules.yaml").read_text())
-
-    by_id = {m.id: m for m in load_catalog(catalog_dir=tmp_path)}
-
-    assert by_id["claude-opus-4-7"].intelligence_index == 0.0
-    assert by_id["claude-opus-4-8"].intelligence_index is None
-
-
-def _catalog_with_provisional(tmp_path, provisional: dict) -> dict:
-    """A one-provider catalog: claude-opus-4-8 unrated, claude-opus-4-7 rated."""
-    seed = {
-        "fetched_at": "2026-01-01T00:00:00Z",
-        "providers": {
-            "anthropic": [
-                {"id": "claude-opus-4-7", "display_name": "Claude Opus 4.7",
-                 "coding_index": 73.6, "rank": 1},
-                {"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8",
-                 "rank": 2},
-            ]
-        },
-    }
-    rules = _load_yaml(CATALOG_DIR / "rules.yaml")
-    rules["provisional_coding_index"] = provisional
-    (tmp_path / "seed.json").write_text(json.dumps(seed))
-    (tmp_path / "rules.yaml").write_text(json.dumps(rules))  # JSON is valid YAML
-    return {m.id: m for m in load_catalog(catalog_dir=tmp_path)}
-
-
-def test_provisional_score_ranks_an_unrated_model(tmp_path):
-    """The provisional score is what ranks a model upstream has not rated yet —
-    but it never masquerades as the benchmark value itself."""
-    by_id = _catalog_with_provisional(tmp_path, {"claude-opus-4-8": 74.0})
-
-    assert by_id["claude-opus-4-8"].rank_score == 74.0
-    assert by_id["claude-opus-4-8"].coding_index is None
-
-
-def test_real_score_retires_the_provisional_one(tmp_path):
-    """Once upstream rates a model its real score wins with no rules.yaml edit."""
-    by_id = _catalog_with_provisional(tmp_path, {"claude-opus-4-7": 99.0})
-
-    assert by_id["claude-opus-4-7"].rank_score == 73.6
-
-
-def test_without_provisional_score_an_unrated_model_has_no_rank_score(tmp_path):
-    by_id = _catalog_with_provisional(tmp_path, {})
-
-    assert by_id["claude-opus-4-8"].rank_score is None
-
-
-def test_every_provisional_score_names_a_catalog_model():
-    """A typo'd id would silently promote nothing."""
-    provisional = _load_yaml(CATALOG_DIR / "rules.yaml").get("provisional_coding_index") or {}
-    catalog_ids = {m.id for m in load_catalog(CATALOG_DIR)}
-    unknown = sorted(set(provisional) - catalog_ids)
-    assert not unknown, f"provisional_coding_index names unknown models: {unknown}"

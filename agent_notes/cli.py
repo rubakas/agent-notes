@@ -162,6 +162,14 @@ class _AgentNotesHelp(argparse.RawDescriptionHelpFormatter):
         return text
 
 
+def _exit_one_on_error(parser: argparse.ArgumentParser) -> None:
+    """The brain commands exit 0 or 1 only, so a usage error exits 1 instead of argparse's 2."""
+    def error(message: str):
+        parser.print_usage(sys.stderr)
+        parser.exit(1, f"{parser.prog}: error: {message}\n")
+    parser.error = error
+
+
 class _AgentNotesParser(argparse.ArgumentParser):
     """Parser with custom help layout: description → usage → commands → options → examples."""
 
@@ -305,10 +313,40 @@ def _main():
     p_memory.add_argument("--body-file", metavar="PATH", default=None,
         help="add: read the note body from PATH; '-' reads stdin")
 
+    # brain
+    p_brain = subparsers.add_parser("brain", help="Single-brain memory (preview)")
+    p_brain_sub = p_brain.add_subparsers(dest="action", metavar="{add,search,recall,reindex,status}", required=True)
+    p_brain_add = p_brain_sub.add_parser("add", help="Save a note to the brain")
+    p_brain_add.add_argument("title", help="Note title")
+    p_brain_add.add_argument("--type", default="context",
+        choices=["pattern", "decision", "mistake", "context", "feedback", "session"])
+    p_brain_add.add_argument("--scope", default="project", choices=["project", "global", "private"])
+    p_brain_add.add_argument("--source", default="agent", choices=["user", "agent", "external"])
+    p_brain_add.add_argument("--project", default="", help="Project slug (default: from the current directory)")
+    p_brain_add.add_argument("--session", default="", help="Session id (required for type session)")
+    p_brain_add.add_argument("--description", default="", help="One-line summary placed above the body")
+    p_brain_add.add_argument("--body-file", metavar="PATH", default=None,
+        help="Read the note body from PATH; '-' reads stdin")
+    p_brain_search = p_brain_sub.add_parser("search", help="Search the brain")
+    p_brain_search.add_argument("query", help="Search text")
+    p_brain_search.add_argument("--limit", type=int, default=None, help="Hits to show (default 10, max 20)")
+    p_brain_search.add_argument("--all-projects", action="store_true", help="Search every project")
+    p_brain_search.add_argument("--scope", choices=["project", "global", "private"], default=None)
+    p_brain_search.add_argument("--json", action="store_true", help="Print hits as JSON")
+    p_brain_recall = p_brain_sub.add_parser("recall", help="Show the newest notes for this project")
+    p_brain_recall.add_argument("--limit", type=int, default=None, help="Notes to show (default 10, max 20)")
+    p_brain_recall.add_argument("--json", action="store_true", help="Print notes as JSON")
+    p_brain_reindex = p_brain_sub.add_parser("reindex", help="Rebuild the search index from the note files")
+    p_brain_status = p_brain_sub.add_parser("status", help="Show brain and index health")
+    for parser_ in (p_brain, p_brain_add, p_brain_search, p_brain_recall, p_brain_reindex, p_brain_status):
+        _exit_one_on_error(parser_)
+
     # hook
     p_hook = subparsers.add_parser("hook", help="Claude Code hook integrations")
-    p_hook.add_argument("subaction", choices=["memory-bridge", "precompact-memory-bridge", "session-discover", "guard-credentials"],
-        help="Hook to run")
+    # No `choices`: argparse would exit 2 on an unknown name, and a hook that exits 2 blocks the
+    # user's prompt. An unknown name is reported by the handler and exits 0.
+    p_hook.add_argument("subaction", help="Hook to run: memory-bridge, precompact-memory-bridge, "
+        "session-discover, guard-credentials, brain-session-start, brain-prompt, brain-session-end")
 
     # cost-report
     p_cost_report = subparsers.add_parser("cost-report", help="Report token usage and cost for the current AI session")
@@ -318,9 +356,7 @@ def _main():
     # models
     p_models = subparsers.add_parser("models", help="Manage the model catalog")
     p_models_sub = p_models.add_subparsers(dest="subaction", metavar="")
-    p_refresh = p_models_sub.add_parser("refresh", help="Fetch latest models from providers and update cache")
-    p_refresh.add_argument("--provider", choices=["anthropic", "openai"],
-        help="Limit to one provider")
+    p_refresh = p_models_sub.add_parser("refresh", help="Fetch latest models from vendor docs and update cache")
     p_refresh.add_argument("--dry-run", action="store_true", dest="dry_run",
         help="Print diff but do not write cache")
     p_models_sub.add_parser("freeze", help="Promote cache to seed.json for committing")
@@ -413,14 +449,14 @@ def _main():
         memory(args.action, args.name, getattr(args, "extra", None),
                description=getattr(args, "description", ""),
                body_file=getattr(args, "body_file", None))
+    elif args.command == "brain":
+        from .commands.brain import brain
+        sys.exit(brain(args))
     elif args.command == "models":
         subaction = getattr(args, "subaction", None)
         if subaction == "refresh":
             from .commands.models import refresh
-            refresh(
-                provider=getattr(args, "provider", None),
-                dry_run=getattr(args, "dry_run", False),
-            )
+            refresh(dry_run=getattr(args, "dry_run", False))
         elif subaction == "freeze":
             from .commands.models import freeze
             freeze()

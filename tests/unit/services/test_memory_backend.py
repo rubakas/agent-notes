@@ -5,9 +5,9 @@ import pytest
 from pathlib import Path
 
 from agent_notes.services._memory_utils import (
-    _slug,
+    slugify,
     _now,
-    _now_iso,
+    now_iso,
     _today,
 )
 from agent_notes.memory.obsidian_backend import (
@@ -15,40 +15,40 @@ from agent_notes.memory.obsidian_backend import (
 )
 
 
-# ── _slug() ───────────────────────────────────────────────────────────────────
+# ── slugify() ───────────────────────────────────────────────────────────────────
 
 class TestSlug:
     def test_plain_title_lowercased_and_dashes(self):
-        assert _slug("Hello World") == "hello-world"
+        assert slugify("Hello World") == "hello-world"
 
     def test_plain_title_non_alphanum_replaced_with_dashes(self):
-        assert _slug("My Title: Subtitle!") == "my-title-subtitle"
+        assert slugify("My Title: Subtitle!") == "my-title-subtitle"
 
     def test_plain_title_trimmed_of_leading_trailing_dashes(self):
-        result = _slug("  !! Leading and trailing !! ")
+        result = slugify("  !! Leading and trailing !! ")
         assert not result.startswith("-")
         assert not result.endswith("-")
 
     def test_date_prefix_stripped_before_slugify(self):
-        result = _slug("2026-04-28 my title")
+        result = slugify("2026-04-28 my title")
         assert result == "my-title"
 
     def test_full_datetime_prefix_stripped_before_slugify(self):
-        result = _slug("2026-04-28-14-35-22 my title")
+        result = slugify("2026-04-28-14-35-22 my title")
         assert result == "my-title"
 
     def test_no_date_prefix_not_mangled(self):
-        result = _slug("already clean title")
+        result = slugify("already clean title")
         assert result == "already-clean-title"
 
     def test_long_title_truncated_to_60_chars(self):
         long = "a" * 80
-        result = _slug(long)
+        result = slugify(long)
         assert len(result) <= 60
 
     def test_exactly_60_chars_not_truncated(self):
         sixty = "a" * 60
-        result = _slug(sixty)
+        result = slugify(sixty)
         assert len(result) == 60
 
 
@@ -80,7 +80,7 @@ class TestTimestampHelpers:
 
 class TestUtcTimestamps:
     def test_now_iso_format_has_z_suffix(self):
-        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", _now_iso())
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", now_iso())
 
     def test_now_uses_utc(self, monkeypatch):
         # _now is a UTC-based filename timestamp; should match ISO UTC date prefix

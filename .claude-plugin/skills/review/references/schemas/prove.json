@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "title": "reviewProve",
+  "properties": {
+    "result": { "type": "string", "enum": ["proved", "not-reproduced", "could-not-run"] },
+    "command": { "type": "string", "maxLength": 600 },
+    "output": { "type": "string", "maxLength": 4000 },
+    "note": { "type": "string", "maxLength": 600 }
+  },
+  "required": ["result", "command", "output", "note"],
+  "additionalProperties": false
+}

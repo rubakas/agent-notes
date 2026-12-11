@@ -1,0 +1,6 @@
+id: brain-pre-fix
+title: The brain memory feature as first written, before its five fix commits
+materialise: this-repo
+# Reviewed range: 4be102e..ff625c1 in this repository. 4be102e is the merge-base with develop at the time; the base is pinned because develop now contains the change (a branch name as base gave an empty range).
+base: "4be102e"
+head: ff625c1

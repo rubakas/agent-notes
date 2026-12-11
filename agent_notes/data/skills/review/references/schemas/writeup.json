@@ -1,0 +1,55 @@
+{
+  "type": "object",
+  "title": "reviewWriteup",
+  "properties": {
+    "readsOutsideRoot": { "type": "array", "items": { "type": "string" } },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "what": { "type": "string" },
+          "why": { "type": "string" },
+          "fix": { "type": "string" },
+          "trace": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "number" } }
+        },
+        "required": ["title", "what", "why", "fix", "trace", "sources"],
+        "additionalProperties": false
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": { "type": "string" },
+          "context": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
+          "default": { "type": "number" },
+          "defaultReason": { "type": "string" },
+          "blocks": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "number" } }
+        },
+        "required": ["question", "context", "options", "default", "defaultReason", "blocks", "sources"],
+        "additionalProperties": false
+      }
+    },
+    "nits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "problem": { "type": "string" },
+          "fix": { "type": "string" },
+          "sources": { "type": "array", "items": { "type": "number" } }
+        },
+        "required": ["problem", "fix", "sources"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["findings", "questions", "nits"],
+  "additionalProperties": false
+}

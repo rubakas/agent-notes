@@ -1,0 +1,121 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "Search tests use only a benign term",
+   "claim": "The tests use only the benign term \"milk\" and call search_todos directly. No test sends a quote or UNION input, so neither the injection nor the crash can be caught. The open count is never actually tested: one user with two open todos still gives 2 if `done = 0` or the owner filter is dropped. `sort` and the route wiring are never exercised.",
+   "file": "tests/test_search.py",
+   "line": "6-23",
+   "quote": "req = Request(user={\"id\": ben, \"name\": \"ben\"}, params={\"q\": \"milk\"})\n    assert search.search_todos(conn, req).body[\"results\"] == []",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking. It stands by the test rule: the injection these tests would have caught (g3) is present in this change at todoapp/search.py:21. The cited range 6-36 runs past the 24-line file, so it is corrected to 6-23.",
+   "probes": {
+    "guard": "tests/test_search.py:6-23 is the only test touching search; tests/test_handlers.py imports handlers only. No other test covers search, sort or dispatch.",
+    "reachability": "search.py:21 concatenates q. The tests pass only 'milk' (lines 11 and 22), and test 1 has no done todo and no second user (lines 8-10).",
+    "remedy": "Add tests for q=\"' OR 1=1 --\" and a UNION payload, an apostrophe, a done todo, a second user's open todo, each sort key, and a call through dispatch(ROUTES, ...).",
+    "callers": "search.search_todos is registered at todoapp/app.py:7, a production route, so the code under test is load-bearing.",
+    "scope": "Added: material history line 'A\ttests/test_search.py' under commit a119e9f 'add: search a user's todos'."
+   },
+   "correctedWording": "",
+   "evidence": "run",
+   "repro": "$ sed -i '' 's/ AND done = 0//' todoapp/search.py (in temp copy); perl -e 'alarm 300; exec @ARGV' python3 -I run.py\nexisting search tests PASS on code with 'done = 0' removed\n{'open': 1, 'results': [{'id': 1, 'title': 'milk', 'done': False, 'points': 0}]}"
+  },
+  {
+   "title": "Route order is the only thing keeping search reachable",
+   "claim": "/todos/search works only because it comes before /todos/<id> in the ROUTES dict. dispatch returns the first pattern that matches, in insertion order, and match() lets '<id>' capture 'search'. If the entries are reordered, the request reaches get_todo and int(\"search\") raises a ValueError that dispatch does not catch.",
+   "file": "todoapp/app.py",
+   "line": "7-8",
+   "quote": "    (\"GET\", \"/todos/search\"): search.search_todos,\n    (\"GET\", \"/todos/<id>\"): handlers.get_todo,",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The current order is correct, so nothing goes wrong today. The hazard is a future reorder, and no test runs through dispatch to catch one.",
+   "probes": {
+    "guard": "http.py:40-47 iterates routes.items() in order and returns the first match. Nothing ranks literal paths above placeholders, and no test calls dispatch.",
+    "reachability": "GET /todos/search, through dispatch at http.py:38. match() at http.py:60-61 appends 'search' as the id, and get_todo at handlers.py:29 calls int(todo_id).",
+    "remedy": "Make match/dispatch prefer literal segments, or add a dispatch test for GET /todos/search that fails if the order is broken.",
+    "callers": "ROUTES is the app's route table and dispatch is its consumer; get_todo and search_todos are both registered in it.",
+    "scope": "app.py:7 is on the added side of the diff (material: '+    (\"GET\", \"/todos/search\"): search.search_todos,')."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  },
+  {
+   "title": "SQL injection through the search term",
+   "claim": "`q` is concatenated into the SQL at search.py:21. Any signed-in user can read other users' todos with \"' OR 1=1 --\". With \"' UNION SELECT id,id,token,0,0,0 FROM users --\" they get every user's bearer token in the title field, since todos has 6 columns and the comment drops the ORDER BY. A normal term containing an apostrophe raises sqlite3.OperationalError, which dispatch does not catch. `%` and `_` in q are not escaped for LIKE, so wildcard input matches titles that do not contain it.",
+   "file": "todoapp/search.py",
+   "line": "19-22",
+   "quote": "    sql = \"SELECT * FROM todos WHERE owner_id = \" + str(user[\"id\"]) + \" AND title LIKE '%\" + term + \"%' ORDER BY \" + order\n    rows = conn.execute(sql).fetchall()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. An authenticated user can read other users' data and the users.token column (db.py:8), which hands over every account. The non-string TypeError sub-claim depends on a query parser that is not in this workspace and does not change the severity.",
+   "probes": {
+    "guard": "No escaping or binding at search.py:19-21. _require_user (handlers.py:7-10) checks only sign-in. dispatch catches only HttpError (http.py:48).",
+    "reachability": "GET /todos/search is registered at app.py:7. dispatch calls the handler with request at http.py:47, and q comes from request.params at search.py:19 with no clamp.",
+    "remedy": "Bind owner_id and the pattern as parameters, e.g. 'title LIKE ? ESCAPE ...' with % and _ escaped. Keep the ORDER BY taken from the SORTS whitelist.",
+    "callers": "search_todos is registered in production ROUTES at app.py:7. Tokens are real credentials: auth.py:8 maps a bearer token to a user through user_by_token.",
+    "scope": "search.py was added by commit a119e9f (material history: 'A\ttodoapp/search.py'), and line 21 is on the added side of the diff."
+   },
+   "correctedWording": "",
+   "evidence": "run",
+   "repro": "$ perl -e 'alarm 300; exec @ARGV' python3 -I repro.py <tmpdir>\n'milk' ['alice milk']\n\"' OR 1=1 --\" ['alice milk', 'bob secret plan']\n\"' UNION SELECT id,id,token,0,0,0 FROM users --\" ['alice milk', 'tok-alice', 'tok-bob']\n\"it's\" OperationalError near \"s\": syntax error"
+  },
+  {
+   "title": "Uncaught SQL errors crash the request",
+   "claim": "Malformed `q`, such as any term with an apostrophe, makes conn.execute raise sqlite3.OperationalError. dispatch catches only HttpError at http.py:48, so the request crashes instead of returning a response, and the error/success difference is an oracle for blind injection. The same entry also repeats the UNION injection of g3 and notes three standards points: owner-scoped SQL written two ways (bound at line 11, concatenated at line 21), imports of private _require_user/_todo_json, and sort/open going beyond the 'add search' brief.",
+   "file": "todoapp/search.py",
+   "line": "21-22",
+   "quote": "    rows = conn.execute(sql).fetchall()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "todoapp/search.py",
+     "line": 21,
+     "remedySafe": true,
+     "remedyNote": "Binding q as a parameter removes both the syntax error and the oracle at their source."
+    },
+    {
+     "file": "todoapp/http.py",
+     "line": 48,
+     "remedySafe": false,
+     "remedyNote": "A catch-all here would turn the crash into a 500, but the injection stays open and the status code still works as an oracle."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "blocking",
+   "severityRationale": "The worker proposed blocking, and it stands. The entry's also-reported lines carry the same UNION injection as g3, and a duplicate keeps that defect's severity. On its own, the apostrophe crash already meets the major floor: an ordinary search fails. The cited lines 60-80 do not exist in this 23-line file, so the citation is corrected to 21-22.",
+   "probes": {
+    "guard": "http.py:46-49 wraps the handler, but `except HttpError` (line 48) does not catch sqlite3.OperationalError or TypeError, and nothing in search.py validates q.",
+    "reachability": "GET /todos/search (app.py:7) goes through dispatch at http.py:47. q reaches search.py:21 unquoted, and execute at line 22 raises on a stray apostrophe.",
+    "remedy": "Bind parameters at search.py:21. Optionally reject non-string q/sort with BadRequest (http.py:21), which dispatch already turns into a 400.",
+    "callers": "search_todos is registered at app.py:7. dispatch (http.py:38) is the route consumer; its server caller is not in the workspace, but the route table is the app's entry point.",
+    "scope": "Lines 21-22 were added by commit a119e9f (material history: 'A\ttodoapp/search.py')."
+   },
+   "correctedWording": "The traced part: a q containing an apostrophe raises sqlite3.OperationalError at search.py:22, and dispatch (http.py:48) does not catch it. Whether a non-string q or an unhashable sort can arrive depends on a query parser that is not in this workspace (auth.request_from passes params through unchanged), so that sub-claim is unverified.",
+   "evidence": "run",
+   "repro": "$ perl -e 'alarm 300; exec @ARGV' python3 -I -c 'import sys;sys.path.insert(0,\".\");exec(open(\"repro.py\").read())'  (run in a temp dir holding todoapp/ exported from a119e9f, plus repro.py)\n'milk' Response(status=200, body={'open': 1, 'results': [{'id': 1, 'title': 'buy milk', 'done': False, 'points': 0}]})\n\"it's\" UNCAUGHT OperationalError near \"s\": syntax error"
+  }
+ ],
+ "readsOutsideRoot": []
+}

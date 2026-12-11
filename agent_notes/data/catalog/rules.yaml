@@ -8,31 +8,35 @@ classes:
   - {match: "*opus*",     class: opus}
   - {match: "*sonnet*",   class: sonnet}
   - {match: "*haiku*",    class: haiku}
-  # GPT classes track capability, not name shape. Size suffixes are the small
-  # tier in every generation; the 5.5/5.6/6 generations are the frontier ones
-  # (coding_index >= 71) and so class opus.
-  - {match: "gpt-*-mini", class: haiku}
-  - {match: "gpt-*-nano", class: haiku}
-  # Luna is the cheap member of the GPT-6 generation too ($0.10/M, unrated):
-  # the middle tier, the same call as gpt-5-6-luna below.
+  # Unknown Claude family: the middle class, so a new family name loads instead of
+  # failing the build. It has no tier, so it is never auto-selected, and
+  # `models refresh` warns about it.
+  - {match: "claude-*",   class: sonnet}
+  # Luna is the cheap member of the GPT-6 generation ($0.10/M): the middle tier.
   - {match: "gpt-6-luna", class: sonnet}
   # Terra is the middle member of the GPT-6.1 generation at $1.00/M in, no more
   # than claude-haiku-4-5. The gpt-6* rule would class a small-tier price as the
-  # most expensive tier; unrated at the 2026-10-30 refresh, so the middle tier,
-  # the same call as gpt-6-luna.
+  # most expensive tier, so it is the middle tier, the same call as gpt-6-luna.
   - {match: "gpt-6-1-terra", class: sonnet}
   - {match: "gpt-6*",     class: opus}
-  # Luna is the cheap member of the 5.6 generation, not a frontier model: at
-  # coding_index 71.4 and $0.20/M it sits below every Claude model named opus
-  # and level with claude-sonnet-5 (71.5). Classing the generation by name
-  # shape put it in the most expensive tier; it is the middle tier.
-  - {match: "gpt-5-6-luna", class: sonnet}
-  - {match: "gpt-5-6*",   class: opus}
-  - {match: "gpt-5-5*",   class: opus}
   # Unknown/future GPT ids take the middle tier: classing an unseen model opus
-  # would hand it the most expensive tier sight unseen (a $0.05 model used to
-  # land there), while haiku would understate a frontier model.
+  # would hand it the most expensive tier sight unseen, while haiku would
+  # understate a frontier model.
   - {match: "gpt-*",      class: sonnet}
+
+# Role selection ranks by tier, then by newer version (the integers in the id,
+# so claude-opus-5-5 beats claude-opus-5). First match wins; lower is better. Applied
+# to the normalized registry id (dots -> dashes). A model that matches no rule is
+# kept in the catalog but never auto-selected, and `models refresh` warns about it.
+tiers:
+  - {match: "*fable*",     tier: 1}
+  - {match: "*opus*",      tier: 2}
+  - {match: "*sonnet*",    tier: 3}
+  - {match: "*haiku*",     tier: 4}
+  - {match: "gpt-*-astra", tier: 1}
+  - {match: "gpt-*-sol",   tier: 2}
+  - {match: "gpt-*-terra", tier: 3}
+  - {match: "gpt-*-luna",  tier: 4}
 
 # Alias template: {id} = normalized registry id, {seed_id} = original provider id.
 alias_transforms:
@@ -40,63 +44,16 @@ alias_transforms:
   openai: "{seed_id}"
 
 # Per-model price pins, indexed by normalized registry id. Applied on top of the
-# seed, which is machine-refreshed from OpenRouter — an entry here survives a
+# seed, which is machine-refreshed from the vendor docs — an entry here survives a
 # refresh that reintroduces a wrong price. Prices gate role-budget selection, so
 # a wrong one silently changes which model a role resolves to. Cite a vendor
 # page and the date checked for every entry.
-price_overrides:
-  # OpenRouter reports $2.00 in / $10.00 out for Sol. OpenAI publishes
-  # $4.00 input / $20.00 output (developers.openai.com/api/docs/models/gpt-5.6-sol
-  # and developers.openai.com/api/docs/pricing, checked 2026-09-19). At the seed
-  # value Sol fit worker's $2.0/M budget; at the published one it does not.
-  gpt-5-6-sol:
-    price_in: 4.0
-    price_out: 20.0
+price_overrides: {}
 
-# Per-model stand-in coding scores, indexed by normalized registry id, for a
-# model upstream has not rated yet. Role selection skips any model without a
-# score, so a new release can never become a default until Artificial Analysis
-# publishes one — on its own schedule. An entry here is consulted ONLY while the
-# seed's coding_index is null: the first refresh that brings a real score
-# retires it with no edit (Model.rank_score). It never replaces the benchmark
-# value itself, so `coding_index` and the class-tier bounds derived from it stay
-# upstream data; tables print a provisional score with a trailing `*`.
-# Pick a value that places the model just above the predecessor it supersedes,
-# and cite the check that found it unrated.
-provisional_coding_index:
-  # Successor to claude-opus-5 (78.0) at $4/M in, under reasoner's $5 budget.
-  # OpenRouter's artificial_analysis block carries intelligence_index 57.6 but
-  # coding_index null (checked 2026-10-02). 78.1 ranks it directly above Opus 5
-  # and below claude-fable-5-1 (81.6), which keeps the unbounded orchestrator.
-  claude-opus-5-5: 78.1
-  # Successor to claude-sonnet-5 (71.5) at the same $2/M in, worker's budget.
-  # intelligence_index 56.0, coding_index null (checked 2026-10-02).
-  claude-sonnet-5-5: 71.6
-  # Successor to claude-haiku-4-5 (43.9) at $0.10/M in, well under scout's $1 budget.
-  # OpenRouter's artificial_analysis block carries intelligence_index 43.4 but
-  # coding_index null (checked 2026-10-15). 44.0 ranks it directly above Haiku 4.5.
-  claude-haiku-5-5: 44.0
-
-# Deprecated models are skipped by role selection. Vendor lifecycle status,
-# checked 2026-10-30:
-#   Anthropic, https://platform.claude.com/docs/en/about-claude/model-deprecations
-#     claude-sonnet-4-5 is Deprecated (retires 2026-11-30); claude-opus-4-5,
-#     claude-opus-4-6 and claude-opus-4-7 are Active, so they are not listed.
-#     Retired models (claude-sonnet-4, claude-opus-4-1) are dropped from the
-#     seed by the filter below instead.
-#   OpenAI, https://developers.openai.com/api/docs/deprecations
-#     shutdown 2026-12-11 for gpt-5, gpt-5-mini and gpt-5-nano; shutdown
-#     2027-04-01 for gpt-5.1 and gpt-5.4-nano.
-#   gpt-5.2 is a vendor SUPERSESSION notice, not an announced shutdown: its model
-#     page reads "We recommend using the latest [GPT-6 Astra]" (checked 2026-09-19).
-deprecated:
-  - claude-sonnet-4-5
-  - gpt-5
-  - gpt-5-mini
-  - gpt-5-nano
-  - gpt-5-1
-  - gpt-5-2
-  - gpt-5-4-nano
+# Manual and user-override list of deprecated ids (normalized registry ids). The
+# vendor status comes from the deprecations page on `models refresh` and is
+# stored on each seed entry, so this list is empty unless a pin is needed.
+deprecated: []
 
 capabilities:
   default:
@@ -125,37 +82,3 @@ capabilities:
       long_context: false
     gpt-5-4-mini:
       long_context: false
-
-# Per-provider curation applied during `models refresh` (keyless OpenRouter source).
-# A model is kept iff it matches an `allow` glob AND no `exclude` glob.
-# Build reads seed.json (already curated) and is never affected by this block.
-filter:
-  anthropic:
-    allow:
-      - "claude-opus-*"
-      - "claude-sonnet-*"
-      - "claude-haiku-*"
-      - "claude-fable-*"
-    exclude:
-      - "*-fast"
-      - "claude-3-*"
-      - "claude-opus-4"
-      # Retired 2026-08-05; OpenRouter still lists it. https://platform.claude.com/docs/en/about-claude/model-deprecations
-      - "claude-opus-4-1"
-  openai:
-    allow:
-      - "gpt-*"
-    exclude:
-      - "gpt-3.5*"
-      - "gpt-4*"
-      - "*-image*"
-      - "*-audio*"
-      - "*-codex*"
-      - "*-pro"
-      - "*-chat*"
-      - "*:free"
-      - "*oss*"
-      - "*-instruct"
-      - "*-preview"
-      # Restricted: requires separate approval and provisioning. https://developers.openai.com/api/docs/models/gpt-5.6-cyber
-      - "gpt-5.6-cyber"

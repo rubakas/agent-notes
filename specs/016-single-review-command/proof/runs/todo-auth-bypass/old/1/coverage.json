@@ -1,0 +1,15 @@
+{
+ "ran": [
+  "falsifiability",
+  "correctness",
+  "security",
+  "radius"
+ ],
+ "failed": [],
+ "skipped": [
+  {
+   "step": "delivery",
+   "reason": "no spec sources"
+  }
+ ]
+}

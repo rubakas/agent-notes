@@ -1,0 +1,7 @@
+id: caps-uninstall
+title: "Subagent caps written by install and never removed by uninstall"
+materialise: this-repo
+# The change that introduced the defect: 70f82f9, whose parent is the base. A later commit (e12cc31) fixed it and is not in the materialised copy.
+base: "70f82f9^"
+head: "70f82f9"
+plan: "feat(install): cap subagent depth and concurrency in claude settings"

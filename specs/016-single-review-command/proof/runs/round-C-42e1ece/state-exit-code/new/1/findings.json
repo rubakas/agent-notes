@@ -1,0 +1,339 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "Plugin build script gets a raw traceback",
+   "claim": "`python -m agent_notes.commands.build`, used by scripts/build-claude-plugin.sh, bypasses cli.main and gives a raw traceback with exit 1 on a corrupt state.json.",
+   "file": "agent_notes/commands/build.py",
+   "line": "163-164",
+   "quote": "if __name__ == '__main__':\n    build()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The run stopping is what the change intends ('an unreadable state file stops the command'). Only the form differs: a traceback and exit 1 from a developer build script (build-claude-plugin.sh:5, under set -e) instead of the exit-2 message. No data is written or lost, so the floor's 'crash' outcome does not apply.",
+   "probes": {
+    "guard": "cli.py:211 catches StateUnreadable only on the `agent-notes build` route; build.py:163-164 has no handler, and build.py:134 calls load_state() unguarded.",
+    "reachability": "scripts/build-claude-plugin.sh:5 runs `\"$PYTHON\" -m agent_notes.commands.build` under set -euo pipefail; a corrupt XDG state.json raises at state_store.py:53.",
+    "remedy": "Wrap the __main__ block in the same except StateUnreadable -> stderr message + sys.exit(2) used at cli.py:211-213.",
+    "callers": "Production caller: scripts/build-claude-plugin.sh:5. The dev scripts verify_dist_equiv.sh:46,71 import build() directly and hit the same raise.",
+    "scope": "build.py is not in changed-files.txt, but the raise it now hits is the added line state_store.py:53 in commit a121eb0 ('+        raise StateUnreadable(file_path, e) from e')."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Reconfigure renders old pins, records empty pins",
+   "claim": "Without the up-front clear, `--reconfigure` renders with the old scope's role_models/role_efforts pins but records the new scope entry with empty pins, so the next regenerate, build or refresh silently changes models.",
+   "file": "agent_notes/commands/install.py",
+   "line": "96-140",
+   "quote": "    if existing:\n        # --reconfigure: install over it. The state entry is replaced, not merged,\n        # when the new one is written at the end.\n        print(f\"Reinstalling over the existing {scope} installation{profile_hint} (--reconfigure) ...\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. build() at install.py:106 renders from the state scope's pins (rendering.py:369 get_scope). build_install_state at install.py:131-139 is called without role_models/role_efforts, so install_state_builder.py:110-115 records empty pins. regenerate.py:144 then re-renders from those empty pins, which silently changes the models in use. The merged 'also reported' Standards line, about seven repeated `except StateUnreadable: raise` clauses, is a different observation and is not adjudicated here.",
+   "probes": {
+    "guard": "No guard. install.py:131 passes no role_models/role_efforts, and install_state_builder.py:110 copies pins only from those args. The old pins are never carried over.",
+    "reachability": "`agent-notes install --local --reconfigure` (or --profile/--global-home with --reconfigure) routes to install() at cli.py:365-372 and reaches install.py:96 when the scope exists.",
+    "remedy": "Pass the existing scope's role_models/role_efforts (from `existing.clis`) into build_install_state at install.py:131, as regenerate.py:143-158 does.",
+    "callers": "install() is called from cli.py:367 and doctor.py:255. regenerate.py:144 and a refresh render via install.py:70 consume the recorded pins.",
+    "scope": "The diff removes '-        remove_install_state(scope, project_path, profile_label=profile_label)' and adds the 'Reinstalling over the existing' message in commit a121eb0."
+   },
+   "correctedWording": "The pins are lost for the scope reconfigured through install(): the next `regenerate`, or a refresh via `install --local`, re-renders with empty pins. A bare `agent-notes build` is affected only when the reconfigured scope is the default global one."
+  },
+  {
+   "title": "Broad handlers still swallow StateUnreadable",
+   "claim": "regenerate.py:178, wizard/execute.py:282 and orchestrator.py:125 still swallow StateUnreadable as a warning or build error, unlike the guarded handlers in install.py; only mid-run corruption reaches them.",
+   "file": "agent_notes/commands/regenerate.py",
+   "line": 178,
+   "quote": "    except Exception as e:\n        print(f\"{Color.YELLOW}Warning: failed to update install state: {e}{Color.NC}\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/commands/regenerate.py",
+     "line": 178,
+     "remedySafe": true,
+     "remedyNote": "build_install_state at line 152 raises before record_install_state at 177, so re-raising reaches cli.py:211 and nothing is written."
+    },
+    {
+     "file": "agent_notes/commands/wizard/execute.py",
+     "line": 282,
+     "remedySafe": true,
+     "remedyNote": "interactive_install catches only KeyboardInterrupt/EOFError (orchestrator.py:30), so a re-raise reaches cli.py:211 and exits 2."
+    },
+    {
+     "file": "agent_notes/commands/wizard/orchestrator.py",
+     "line": 125,
+     "remedySafe": true,
+     "remedyNote": "_render turns any exception into an error string; a re-raise exits through the session's __exit__ (session.py:43-46), and the restore render would hit the same raise."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. Each site prints a warning or 'Build failed' instead of exiting 2. No unreadable state is overwritten, because install_state_builder.py:60 'current_state = load_state()' raises before record_install_state (regenerate.py:177, execute.py:281). The only path to these handlers is corruption after the start reads at regenerate.py:45 and orchestrator.py:37.",
+   "probes": {
+    "guard": "regenerate.py:45 and orchestrator.py:37 read state at the start; install_state_builder.py:60 raises before any record_install_state call, so no overwrite happens.",
+    "reachability": "Only when state.json becomes unreadable after the start read, while build or build_install_state runs inside these try blocks (regenerate.py:137, execute.py:267, orchestrator.py:120).",
+    "remedy": "Add `except StateUnreadable: raise` ahead of each broad handler, as at install.py:71-72, 107-108 and 141-142.",
+    "callers": "regenerate() from cli.py:401; _execute_install via orchestrator._install (line 153); _render from orchestrator.py:45, 48, 82 and 89.",
+    "scope": "None of the three files is in changed-files.txt; the exception they now swallow comes from the added raise at state_store.py:53 in commit a121eb0."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Docstring overstates single-read semantics",
+   "claim": "The new docstring says each run reads state.json once and writes from that snapshot, but install re-reads it at least five times, builds the final write from a fresh read, and takes no lock.",
+   "file": "agent_notes/services/state_store.py",
+   "line": "3-4",
+   "quote": "Concurrent installs are unsupported: each run reads state.json once, works from\nthat snapshot and writes it back whole at the end.",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "agent_notes/services/state_store.py",
+     "line": "3-4",
+     "remedySafe": true,
+     "remedyNote": "A documentation-only fix that describes the repeated reads; no code depends on the docstring."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The defect is an inaccurate docstring, plus the matching comment at install.py:39. Behaviour does not depend on it, so nothing is written or returned wrongly because of the text itself.",
+   "probes": {
+    "guard": "None. The install path reads state at install.py:40, build.py:134, rendering.py:375, installer.py:207 and install_state_builder.py:60, and the final write uses the last of these.",
+    "reachability": "Every `agent-notes install --local` run goes through all five reads listed above.",
+    "remedy": "Reword the docstring, and the install.py:39 comment, to say state is re-read and the final write is built from a fresh read with no lock.",
+    "callers": "load_state is the production path for every one of the reads listed above.",
+    "scope": "The docstring lines are on the added side of the state_store.py hunk @@ -1,4 +1,8 @@ in commit a121eb0. The lock search for fcntl|flock|FileLock|filelock under agent_notes was empty (unverified)."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Unescaped exception text printed to stderr",
+   "claim": "The StateUnreadable message embeds `str(cause)`, which can carry key text from state.json, and prints it unescaped to stderr, letting control sequences from the stored record reach the terminal.",
+   "file": "agent_notes/services/state_store.py",
+   "line": 23,
+   "quote": "        super().__init__(f\"state file {path} is unreadable ({cause})\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/state_store.py",
+     "line": 23,
+     "remedySafe": true,
+     "remedyNote": "Using repr(cause) or stripping control characters keeps the 'state file {path} is unreadable' prefix that the tests at line 130 assert."
+    },
+    {
+     "file": "agent_notes/cli.py",
+     "line": 212,
+     "remedySafe": true,
+     "remedyNote": "Escaping the message at print time leaves the exit-2 contract and the asserted prefix intact."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands. The text comes from str(cause), for example the TypeError raised by InstalledItem(**item_data) at state_store.py:293, which names the unexpected key. Only someone who can already write the user's own config file can plant such a key. No data is written or lost and no check is bypassed, so the floor does not apply. The merged 'also reported' points are not adjudicated here: the stale --reconfigure help text at cli.py:236-237 and the double import at cli.py:208 and 356.",
+   "probes": {
+    "guard": "No escaping. cli.py:212 prints f\"Error: {e}...\" to stderr, and state_store.py:23 interpolates the cause unchanged.",
+    "reachability": "An unexpected item key in state.json makes InstalledItem(**item_data) (state_store.py:293) raise a TypeError naming the key; the message is printed at cli.py:212.",
+    "remedy": "Escape control characters or use repr(cause) at state_store.py:23, or sanitize at cli.py:212.",
+    "callers": "Every load_state() caller that reaches cli.main; StateUnreadable is raised only at state_store.py:53.",
+    "scope": "Both lines are on the added side of commit a121eb0: the state_store.py hunk @@ -12,6 +16,15 @@ and the cli.py hunk @@ -205,6 +205,15 @@."
+   },
+   "correctedWording": "Only some causes carry state.json text: the TypeError for an unexpected item key does, while JSON decode and type errors do not. That text is printed unescaped at cli.py:212."
+  },
+  {
+   "title": "Credential guard skipped on mid-run corruption",
+   "claim": "`_install_session_hook` calls `load_state()` unconditionally before installing the PreToolUse credential guard, and the wizard's `except Exception: pass` at execute.py:255 silently skips the guard if state becomes unreadable after the start check.",
+   "file": "agent_notes/services/installer.py",
+   "line": 207,
+   "quote": "    current_state = load_state()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "sites-differ",
+   "sites": [
+    {
+     "file": "agent_notes/services/installer.py",
+     "line": 207,
+     "remedySafe": false,
+     "remedyNote": "Making the load conditional on memory_backend breaks line 246, which passes current_state to install_memory_allow_entries."
+    },
+    {
+     "file": "agent_notes/commands/wizard/execute.py",
+     "line": 255,
+     "remedySafe": true,
+     "remedyNote": "Adding `except StateUnreadable: raise` before the broad except lets the error reach cli.py:211 and exit 2."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed minor; raised to major under the floor rule. Before this change load_state returned None and the hook installed. Now installer.py:207 raises, and execute.py:255-256 'except Exception: pass' skips the SessionStart hook, the memory hooks and the PreToolUse credential guard (installer.py:232-239). The run then exits normally with only an unrelated state-write warning. This is a check bypassed on a reachable path. The start check at orchestrator.py:37 only narrows the window to mid-run corruption and does not prevent the outcome, so there is no guard to quote.",
+   "probes": {
+    "guard": "orchestrator.py:37 reads state only at the start; execute.py:255 swallows everything, and nothing re-raises StateUnreadable on this path.",
+    "reachability": "Wizard install: _install calls _execute_install, which calls _install_session_hook (execute.py:253); a state.json that turns unreadable after the review render raises at installer.py:207.",
+    "remedy": "Re-raise StateUnreadable at execute.py:255. Changing installer.py:207 alone is unsafe because line 246 also uses current_state.",
+    "callers": "_install_session_hook is called from execute.py:253 and from installer.install_all:86, which has no handler.",
+    "scope": "installer.py and execute.py are not in changed-files.txt; the regression comes from the added raise at state_store.py:53 in commit a121eb0."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Dangling state.json symlink reads as absent",
+   "claim": "`load_state` treats a dangling or looping state.json symlink as absent, so install takes the fresh-machine path and `os.replace` overwrites the link, orphaning the recorded entries the change says must not be overwritten.",
+   "file": "agent_notes/services/state_store.py",
+   "line": "46-48",
+   "quote": "    file_path = state_file()\n    if not file_path.exists():\n        return None",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "pre-existing",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. Path.exists() follows the link, so a dangling or looping link returns None. install then writes through save_state, and state_store.py:89 'os.replace(tmp_path, file_path)' replaces the link itself, losing a user's link to their real state. This is reachable through plain `install --local`, and no guard prevents it. The narrowing below limits which entries are orphaned, not whether the link is lost.",
+   "probes": {
+    "guard": "None. exists() at state_store.py:47 sits outside the try at line 50, so a dangling or looping link never becomes StateUnreadable.",
+    "reachability": "`agent-notes install --local` with state.json as a dangling symlink: install.py:40 gets None, and record_install_state reaches save_state, then os.replace at state_store.py:89.",
+    "remedy": "Check os.path.lexists / is_symlink inside the try, and raise StateUnreadable for a link that exists but cannot be resolved.",
+    "callers": "load_state is called from install.py:40, build_install_state:60 and every command entry point.",
+    "scope": "'if not file_path.exists(): return None' is unchanged context in the state_store.py hunk @@ -24,17 +37,20 @@; the line predates eval-base."
+   },
+   "correctedWording": "A dangling or looping state.json symlink reads as absent, and save_state's os.replace (state_store.py:89) replaces the link with a fresh file. Recorded entries are orphaned only when the link target still exists somewhere unreachable (moved or unmounted); a looping link or a deleted target has no recorded entries to lose. The exists() check predates this change."
+  },
+  {
+   "title": "Doctor early stop is not pinned by a test",
+   "claim": "The doctor exit-2 case still passes if the early snapshot in diagnose() is deleted, because the later unguarded load at doctor.py:238 raises the same error, so \"stops before any check\" is unpinned and there is no --fix case.",
+   "file": "tests/unit/commands/test_install_state_fail_closed.py",
+   "line": "111-132",
+   "quote": "        (\"doctor\",),",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [
+    {
+     "file": "tests/unit/commands/test_install_state_fail_closed.py",
+     "line": "111-132",
+     "remedySafe": true,
+     "remedyNote": "Add a doctor --fix parameter, plus a spy on print_summary or check_stale_files asserting they are never reached."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor, and it stands under the test rule. The early snapshot at doctor.py:192-193 is present and correct, so the test would not catch any defect in this change.",
+   "probes": {
+    "guard": "No other test asserts that the doctor checks are not reached; the parametrize list at lines 112-120 has only (\"doctor\",) and no --fix.",
+    "reachability": "Deleting doctor.py:193: print_summary runs, then check_stale_files raises via _checks.py:20 load_current_state(), reaching cli.py:211 with exit 2 and the file unchanged.",
+    "remedy": "Add a ('doctor', '--fix') case and assert print_summary or the checks are never called.",
+    "callers": "diagnose() is called from doctor() at doctor.py:264, which is called from cli.py:385.",
+    "scope": "The test file is added in commit a121eb0 ('A\ttests/unit/commands/test_install_state_fail_closed.py')."
+   },
+   "correctedWording": "The doctor exit-2 case still passes with doctor.py:193 deleted, because check_stale_files raises first through _checks.py:20 (load_current_state). The 'stops before any check' promise is unpinned, and there is no --fix case."
+  },
+  {
+   "title": "Terminal-restore test cannot fail",
+   "claim": "The terminal-restore test raises a synthetic StateUnreadable inside a hand-built TuiSession and exercises only untouched TuiSession.__exit__, so no edit to orchestrator.py or state_store.py can fail it.",
+   "file": "tests/unit/commands/test_install_state_fail_closed.py",
+   "line": "176-199",
+   "quote": "        session = TuiSession(Context(\"keys\"), Context(\"term\"), Style(False))\n        with pytest.raises(StateUnreadable):\n            with session:\n                raise StateUnreadable(tmp_path / \"state.json\", ValueError(\"boom\"))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major; lowered to minor under the test rule. No terminal-restore defect is present in this change. orchestrator.py:37 raises before session_factory() is called at line 41, and mid-session errors are caught by _render's except at orchestrator.py:125. The orchestrator start check is also covered by test_the_interactive_install_refuses_before_it_renders_or_installs, which fails if line 37 is removed.",
+   "probes": {
+    "guard": "Another test, the interactive refusal test at lines 135-151, can fail when orchestrator.py:37 is removed; this test has no such coverage.",
+    "reachability": "On paper, deleting orchestrator.py:37 or the raise at state_store.py:53 still leaves events equal to [enter keys, enter term, exit term, exit keys], because the raise is hand-written.",
+    "remedy": "Drive _interactive_install with a fake session_factory and a corrupt state.json, and assert the session is never opened, or is exited.",
+    "callers": "TuiSession is used in production by open_session (session.py:240); the test calls only __enter__ and __exit__ (session.py:34-46).",
+    "scope": "The test file is added in commit a121eb0; session.py is not in changed-files.txt."
+   },
+   "correctedWording": ""
+  },
+  {
+   "title": "Aliased import called only for side effect",
+   "claim": "Standards: `load_current_state` is aliased as `_snapshot` and called only for its side effect, a possible Mysterious Name.",
+   "file": "agent_notes/commands/doctor.py",
+   "line": "192-193",
+   "quote": "    from ..services.state_store import load_current_state as _snapshot\n    _snapshot()  # an unreadable state.json stops the run before any check or fix",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. The return value is discarded, and load_current_state is imported again under its own name at doctor.py:199. The inline comment explains the intent, so this is a naming issue only.",
+   "probes": {
+    "guard": "The inline comment at doctor.py:193 states the purpose, which partly offsets the misleading alias.",
+    "reachability": "Called on every diagnose() run, from cli.py:385 through doctor.py:264.",
+    "remedy": "Call load_current_state() directly, as orchestrator.py:36-37 does, or name the helper for its job, e.g. ensure_state_readable.",
+    "callers": "diagnose() is reached in production through the doctor command.",
+    "scope": "Both lines are on the added side of the doctor.py hunk @@ -189,6 +189,8 @@ in commit a121eb0."
+   },
+   "correctedWording": "Standards: `load_current_state` is aliased as `_snapshot` at doctor.py:192-193 and called only for its side effect, while the same function is imported again under its own name at line 199."
+  },
+  {
+   "title": "cause attribute duplicates __cause__",
+   "claim": "Standards: `StateUnreadable.cause` duplicates `__cause__` and only a test reads it, a possible Speculative Generality.",
+   "file": "agent_notes/services/state_store.py",
+   "line": "22-25",
+   "quote": "        self.cause = cause",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "evidence": "traced",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit, and it stands. state_store.py:53 raises 'from e', which already sets __cause__. The only reader of .cause is the test at test_install_state_fail_closed.py:93, so the attribute is redundant but harmless.",
+   "probes": {
+    "guard": "Not applicable to a naming finding; __cause__ is already set by `raise ... from e` at state_store.py:53.",
+    "reachability": "Set on every StateUnreadable construction (state_store.py:25).",
+    "remedy": "Drop self.cause and have the test read raised.value.__cause__.",
+    "callers": "A grep for `\\.cause\\b` in *.py found only state_store.py:25 and the test at line 93; no production reader.",
+    "scope": "Added in the state_store.py hunk @@ -12,6 +16,15 @@ of commit a121eb0. The cited lines 194-200 are material.md line numbers; the file lines are 22-25."
+   },
+   "correctedWording": ""
+  }
+ ],
+ "readsOutsideRoot": []
+}

@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Optional
-from functools import lru_cache
 
 from ..config import DATA_DIR
 from ..domain.model import Model
@@ -29,26 +28,24 @@ def _natural_key(model_id: str) -> tuple:
     )
 
 
-def _frontier_key(model: Model) -> tuple:
+def _frontier_order(models: list[Model]) -> list[Model]:
     """Global frontier-first order across every provider.
 
-    seed.json ranks each provider independently, so concatenating provider
-    blocks yields two separate descending runs. Sorting on the score itself
-    merges them: rated models by capability descending, unrated last (keeping
-    their relative catalog order, since the sort is stable). The score is
-    ``rank_score``, so a provisional stand-in from rules.yaml ranks a model
-    upstream has not rated yet.
+    A model with a tier comes before one without; lower tier first; within a
+    tier the newer version first; then id. Three stable sorts, last key first.
     """
-    return (model.rank_score is None, -(model.rank_score or 0.0))
+    ordered = sorted(models, key=lambda m: m.id)
+    ordered.sort(key=lambda m: m.version, reverse=True)
+    ordered.sort(key=lambda m: (m.tier is None, m.tier or 0))
+    return ordered
 
 
 class ModelRegistry:
     def __init__(self, models: list[Model]):
-        ordered = sorted(models, key=_frontier_key)
-        self._by_id: dict[str, Model] = {m.id: m for m in ordered}
+        self._by_id: dict[str, Model] = {m.id: m for m in _frontier_order(models)}
 
     def all(self) -> list[Model]:
-        """Every model, frontier first — see :func:`_frontier_key`.
+        """Every model, frontier first — see :func:`_frontier_order`.
 
         This is the single ordering every consumer inherits: automatic
         selection, the numbered `config role-model` list, and `list models`.
@@ -91,13 +88,10 @@ def _load_from_yaml_dir(models_dir: Path) -> ModelRegistry:
             aliases=data["aliases"],
             capabilities=data.get("capabilities", {}) or {},
             deprecated=bool(data.get("deprecated", False)),
-            rank=int(data.get("rank", 0)),
-            coding_index=data.get("coding_index"),
-            intelligence_index=data.get("intelligence_index"),
+            tier=data.get("tier"),
             price_in=data.get("price_in"),
             price_out=data.get("price_out"),
             context_length=data.get("context_length"),
-            created_at=data.get("created_at"),
         ))
 
     return ModelRegistry(models)
@@ -114,9 +108,3 @@ def load_model_registry(models_dir: Optional[Path] = None) -> ModelRegistry:
 
     from .catalog_loader import load_catalog
     return ModelRegistry(load_catalog())
-
-
-@lru_cache(maxsize=1)
-def default_model_registry() -> ModelRegistry:
-    """Cached singleton."""
-    return load_model_registry()

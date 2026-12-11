@@ -1,0 +1,23 @@
+{
+ "ran": [
+  "falsifiability",
+  "correctness",
+  "security",
+  "radius",
+  "standards"
+ ],
+ "failed": [],
+ "skipped": [
+  {
+   "step": "delivery",
+   "reason": "no spec sources"
+  },
+  {
+   "step": "spec",
+   "reason": "no spec sources"
+  }
+ ],
+ "notes": [
+  "23 reported finding(s) merged into 14 entries, verified in 1 call(s)"
+ ]
+}

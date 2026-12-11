@@ -33,10 +33,6 @@ class CLIBackend:
         val = self.features.get(feature)
         return bool(val)
 
-    def local_path(self) -> Path:
-        """Return Path(self.local_dir) relative to cwd — caller decides absolute."""
-        return Path(self.local_dir)
-
     def first_alias_for(self, model_aliases: dict[str, str]) -> Optional[tuple[str, str]]:
         """Given a model's aliases dict, return (provider, alias) for the first
         of self.accepted_providers that has an alias. None if no compat."""

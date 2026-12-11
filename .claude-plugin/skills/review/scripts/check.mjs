@@ -1,0 +1,572 @@
+#!/usr/bin/env node
+// Validates a review step's JSON output against the two schemas in
+// ../references/schemas/. Node >= 18, node builtins only.
+//
+// This is a deliberately small JSON-schema checker: it supports exactly the keywords
+// those schemas use and THROWS on any other keyword, so a future schema edit cannot
+// be silently left unchecked. It is the gate the review runs on verify and delivery output.
+//
+//   node check.mjs <findings|delivery> <file.json> [--root <dir>]
+//   node check.mjs verdict <runDir>
+//   node check.mjs report <runDir>
+//   exit 0 valid; exit 1 invalid - an unreadable file, text that is not JSON (a fenced code
+//   block, say) or a schema/rule violation - with one readable line per problem on stdout;
+//   exit 2 only for a usage error (bad argv, unknown schema name), on stderr
+//
+// `findings` also holds each entry to the repository under review (--root, else the root in the run's meta.json):
+// an absolute `file` outside it, or a relative one that leaves it or does not exist under it, is a problem.
+//
+// `verdict` computes the merge verdict line from <runDir>/out/verify.json (checked against the
+// findings schema), <runDir>/out/coverage.json and, when it is sound, <runDir>/out/report.json: exit 0
+// and the line "<WORD> · <reason>" on stdout, also written to <runDir>/out/verdict.txt, when a verdict is
+// established, ready or not; exit 1 and "READINESS NOT ESTABLISHED · <why>" when an input is missing or
+// invalid. The unit counted is the merged finding, and report.mjs prints this same sentence in its
+// Verdict row (verdictOfRun, over verdict.mjs).
+//
+// `report` checks <runDir>/out/report.json (the merged findings the report is drawn from) against
+// its schema and against <runDir>/out/verify.json: every CONFIRMED or PARTIAL entry is in exactly
+// one `sources` list, a merged finding is never less severe than its sources, a nit never holds a
+// critical or major entry, a finding is never older (pre-existing) than a source, and a question
+// is well formed. Exit 0 and "report ok", or exit 1 and one line per problem.
+
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { reportRuleErrors } from "./reportRules.mjs";
+import { REASON_MAX as VERDICT_REASON_MAX, cut, heavy, oneLine as flatten, shapeFindings, shapeMerged, verdictLine, verdictOf } from "./verdict.mjs";
+
+/** Keywords that carry no validation meaning. */
+const ANNOTATIONS = new Set(["$schema", "title", "description"]);
+
+/** Keywords validated below. */
+const SUPPORTED = new Set([
+  "type",
+  "properties",
+  "required",
+  "additionalProperties",
+  "items",
+  "enum",
+  "const",
+  "maxItems",
+  "maxLength",
+  "pattern",
+  "allOf",
+  "anyOf",
+  "if",
+  "then",
+  "not",
+]);
+
+const SCHEMAS = ["findings", "delivery"];
+
+function typeOf(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function deepEqual(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Control characters (ESC, NUL, DEL, the C1 range ...) become spaces, so nothing echoed can drive
+ * a terminal. Filtered by code point: a regex literal over control characters trips no-control-regex.
+ */
+const clean = (text) =>
+  Array.from(String(text), (ch) => {
+    const code = ch.codePointAt(0);
+    return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : ch;
+  }).join("");
+
+const display = (value) => clean(JSON.stringify(value) ?? String(value));
+
+/** Throws on any keyword this checker does not implement. */
+function assertSupported(schema, path) {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+    throw new Error(`schema at ${path || "(root)"} is not an object`);
+  }
+  for (const keyword of Object.keys(schema)) {
+    if (!ANNOTATIONS.has(keyword) && !SUPPORTED.has(keyword)) {
+      throw new Error(`unsupported schema keyword "${keyword}" at ${path || "(root)"}`);
+    }
+  }
+}
+
+/** Checks every subschema up front, so a keyword in a branch that never fires still throws. */
+function assertTreeSupported(schema, path) {
+  assertSupported(schema, path);
+  for (const [name, sub] of Object.entries(schema.properties ?? {})) {
+    assertTreeSupported(sub, `${path}/properties/${name}`);
+  }
+  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
+    throw new Error(`unsupported additionalProperties value at ${path || "(root)"}`);
+  }
+  for (const key of ["items", "if", "then", "not"]) {
+    if (schema[key] !== undefined) assertTreeSupported(schema[key], `${path}/${key}`);
+  }
+  for (const key of ["allOf", "anyOf"]) {
+    (schema[key] ?? []).forEach((sub, index) => assertTreeSupported(sub, `${path}/${key}/${String(index)}`));
+  }
+}
+
+function collect(schema, value, path, errors) {
+  const at = path === "" ? "(root)" : path;
+
+  if (schema.type !== undefined) {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (!types.includes(typeOf(value))) {
+      errors.push(`${at}: must be ${types.join(" or ")} — got ${display(value)}`);
+      return;
+    }
+  }
+  if (schema.enum !== undefined && !schema.enum.some((option) => deepEqual(option, value))) {
+    errors.push(
+      `${at}: must be one of ${schema.enum.map(display).join(", ")} — got ${display(value)}`
+    );
+  }
+  if (schema.const !== undefined && !deepEqual(schema.const, value)) {
+    errors.push(`${at}: must be ${display(schema.const)} — got ${display(value)}`);
+  }
+  if (typeof value === "string") {
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+      errors.push(`${at}: must be at most ${String(schema.maxLength)} characters - got ${String(value.length)}`);
+    }
+    if (schema.pattern !== undefined && !new RegExp(schema.pattern, "u").test(value)) {
+      errors.push(`${at}: must match pattern ${schema.pattern} — got ${display(value)}`);
+    }
+  }
+  if (Array.isArray(value)) {
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+      errors.push(`${at}: must have at most ${String(schema.maxItems)} items`);
+    }
+    if (schema.items !== undefined) {
+      value.forEach((item, index) =>
+        collect(schema.items, item, `${path}/${String(index)}`, errors)
+      );
+    }
+  }
+  if (typeOf(value) === "object") {
+    for (const name of schema.required ?? []) {
+      if (!Object.hasOwn(value, name)) errors.push(`${at}: missing required field "${name}"`);
+    }
+    const properties = schema.properties ?? {};
+    for (const [name, sub] of Object.entries(properties)) {
+      if (Object.hasOwn(value, name)) collect(sub, value[name], `${path}/${name}`, errors);
+    }
+    if (schema.additionalProperties === false) {
+      for (const name of Object.keys(value)) {
+        if (!Object.hasOwn(properties, name))
+          errors.push(`${at}: unexpected field "${clean(name)}"`);
+      }
+    }
+  }
+  for (const sub of schema.allOf ?? []) collect(sub, value, path, errors);
+  if (schema.anyOf !== undefined) {
+    const misses = schema.anyOf.map((sub) => {
+      const probe = [];
+      collect(sub, value, path, probe);
+      return probe;
+    });
+    if (misses.every((probe) => probe.length > 0)) {
+      // A union of bare types reads as the type list it replaced: "must be string or number".
+      const types = schema.anyOf.map((sub) => sub.type);
+      errors.push(
+        types.every((type) => typeof type === "string")
+          ? `${at}: must be ${types.join(" or ")} — got ${display(value)}`
+          : `${at}: matches none of the allowed forms — got ${display(value)}`
+      );
+    }
+  }
+  if (schema.if !== undefined) {
+    const probe = [];
+    collect(schema.if, value, path, probe);
+    if (probe.length === 0 && schema.then !== undefined) {
+      const failed = [];
+      collect(schema.then, value, path, failed);
+      // The rule's own description is the actionable part; the sub-errors say where.
+      if (failed.length > 0) {
+        const rule = schema.description ?? "a conditional requirement is not met";
+        errors.push(`${at}: ${rule} [${failed.join("; ")}]`);
+      }
+    }
+  }
+  if (schema.not !== undefined) {
+    const probe = [];
+    collect(schema.not, value, path, probe);
+    if (probe.length === 0)
+      errors.push(`${at}: must not match the forbidden form — got ${display(value)}`);
+  }
+}
+
+/**
+ * @param schema a parsed JSON schema (only the keywords listed above)
+ * @param value the parsed value to check
+ * @returns one `path: message` string per violation; empty when valid
+ * @throws when the schema uses a keyword this checker does not implement
+ */
+export function validate(schema, value) {
+  assertTreeSupported(schema, "");
+  const errors = [];
+  collect(schema, value, "", errors);
+  return errors;
+}
+
+export function loadSchema(name) {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return JSON.parse(
+    readFileSync(join(here, "..", "references", "schemas", `${name}.json`), "utf8")
+  );
+}
+
+/** The review's worker axes, as the engine names them. */
+/**
+ * Findings whose location is not in the repository under review. A finding is read against the
+ * wrong code when its file is outside the root; this catches it from the file alone.
+ *   - an absolute `file` outside the root: any entry that is not DECLINED (a declined `outside-root`
+ *     entry is the verifier doing its job);
+ *   - a relative `file` that leaves the root through `..`, or that does not exist under it: a
+ *     CONFIRMED or PARTIAL entry, unless its evidence is the absence of that file.
+ * `sites` are held to the same rules. Returns one line per problem.
+ */
+export function confinementErrors(value, root) {
+  const errors = [];
+  if (typeOf(value) !== "object" || !Array.isArray(value.codeReviewFindings)) return errors;
+  const roots = new Set([resolve(root)]);
+  try {
+    roots.add(realpathSync(root));
+  } catch {
+    // a root that does not exist leaves only the lexical form
+  }
+  const under = (path) => [...roots].some((base) => path === base || path.startsWith(base + sep));
+  const check = (where, entry, file) => {
+    if (typeof file !== "string" || file === "") return;
+    const real = entry.verdict === "CONFIRMED" || entry.verdict === "PARTIAL";
+    if (isAbsolute(file)) {
+      let path = resolve(file);
+      if (!under(path)) {
+        try {
+          path = realpathSync(path);
+        } catch {
+          // keep the lexical form
+        }
+      }
+      if (!under(path) && entry.verdict !== "DECLINED") {
+        errors.push(`${where}: ${display(file)} is outside the repository under review (${display(root)})`);
+      }
+      return;
+    }
+    if (!real) return;
+    const path = resolve(root, file);
+    if (!under(path)) errors.push(`${where}: ${display(file)} leaves the repository under review (${display(root)})`);
+    else if (entry.evidenceBasis !== "absence-of-file" && !existsSync(path)) {
+      errors.push(`${where}: ${display(file)} does not exist under the repository under review (${display(root)})`);
+    }
+  };
+  value.codeReviewFindings.forEach((entry, index) => {
+    if (typeOf(entry) !== "object") return;
+    check(`codeReviewFindings[${String(index)}].file`, entry, entry.file);
+    if (Array.isArray(entry.sites)) {
+      entry.sites.forEach((site, at) => {
+        if (typeOf(site) === "object") check(`codeReviewFindings[${String(index)}].sites[${String(at)}].file`, entry, site.file);
+      });
+    }
+  });
+  return errors;
+}
+
+/** The root of the run a findings file belongs to: <runDir>/meta.json, one or two levels above it. */
+function runRootOf(file) {
+  for (const dir of [dirname(file), dirname(dirname(file))]) {
+    try {
+      const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+      if (typeOf(meta) === "object" && typeof meta.root === "string" && meta.root !== "") return meta.root;
+    } catch {
+      // no meta here
+    }
+  }
+  return undefined;
+}
+
+export const AXES = ["falsifiability", "correctness", "security", "radius", "delivery", "standards", "spec"];
+
+const oneLine = (text) => flatten(clean(text));
+
+const REASON_MAX = 200;
+const capped = (text) => {
+  const line = oneLine(text);
+  return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1)}\u2026` : line;
+};
+
+/** Returns the coverage as `{ran, failed, skipped}` or throws an Error saying what is wrong. */
+function readCoverage(file) {
+  let coverage;
+  try {
+    coverage = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new Error(
+      `${file} is not readable bare JSON - ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
+    );
+  }
+  if (typeOf(coverage) !== "object") throw new Error(`${file} must be a JSON object`);
+  const unexpected = (where, object, allowed) => {
+    const extra = Object.keys(object).find((key) => !allowed.includes(key));
+    if (extra !== undefined) {
+      throw new Error(
+        `${file}: ${where} has unexpected key "${extra}" (allowed: ${allowed.join(", ")})`
+      );
+    }
+  };
+  unexpected("coverage", coverage, ["ran", "failed", "skipped", "notes"]);
+  const seen = [];
+  const parted = new Set();
+  const whole = new Set();
+  // A failed part of a dimension reviewed in parts is `correctness[part 3]`; it is only valid under failed.
+  const partOf = (where, step) => {
+    const axis = typeof step === "string" && where === "failed" ? /^(\w+)\[part [1-9][0-9]*\]$/.exec(step)?.[1] : undefined;
+    return axis !== undefined && AXES.includes(axis) ? axis : undefined;
+  };
+  const stepOf = (where, step) => {
+    const part = partOf(where, step);
+    if (part !== undefined) {
+      seen.push(part);
+      parted.add(part);
+      return step;
+    }
+    if (!AXES.includes(step)) {
+      throw new Error(`${file}: ${where} names ${display(step)}, not one of ${AXES.join(", ")}`);
+    }
+    seen.push(step);
+    whole.add(step);
+    return step;
+  };
+  if (!Array.isArray(coverage.ran)) throw new Error(`${file}: "ran" must be an array of step ids`);
+  const ran = coverage.ran.map((step) => stepOf("ran", step));
+  const withReasons = (key) => {
+    if (!Array.isArray(coverage[key])) throw new Error(`${file}: "${key}" must be an array`);
+    return coverage[key].map((entry) => {
+      if (typeOf(entry) !== "object" || typeof entry.reason !== "string") {
+        throw new Error(`${file}: every "${key}" entry needs a step and a string reason`);
+      }
+      unexpected(`a "${key}" entry`, entry, ["step", "reason"]);
+      return { step: stepOf(key, entry.step), reason: capped(entry.reason) };
+    });
+  };
+  const failed = withReasons("failed");
+  const skipped = withReasons("skipped");
+  // A dropped axis reads as a clean one, so every axis must be accounted for exactly once.
+  for (const axis of AXES) {
+    const count = seen.filter((step) => step === axis).length;
+    if (count !== 1 && !(parted.has(axis) && count > 1 && !whole.has(axis))) {
+      throw new Error(
+        `${file}: ${axis} must appear exactly once across ran, failed and skipped - found ${String(count)}`
+      );
+    }
+  }
+  return { ran, failed, skipped };
+}
+
+/**
+ * Delivery only counts as examined when its output passes the delivery schema and does not
+ * contradict the coverage. A problem with the output is a failure of its own kind (`output`),
+ * so the verdict line says the output did not pass, not that the step did not run.
+ */
+function checkedCoverage(out, coverage) {
+  if (!coverage.ran.includes("delivery")) return coverage;
+  let problem;
+  try {
+    const value = JSON.parse(readFileSync(join(out, "delivery.json"), "utf8"));
+    if (validate(loadSchema("delivery"), value).length > 0) {
+      problem = "out/delivery.json is missing or breaks the delivery schema";
+    } else if (value.specSourcesProvided === false) {
+      problem = "coverage says delivery ran but out/delivery.json reports no spec sources";
+    }
+  } catch {
+    problem = "out/delivery.json is missing or breaks the delivery schema";
+  }
+  if (problem === undefined) return coverage;
+  return {
+    ran: coverage.ran.filter((step) => step !== "delivery"),
+    failed: [...coverage.failed, { step: "delivery", reason: problem, output: true }],
+    skipped: coverage.skipped,
+  };
+}
+
+const ESTABLISH = "READINESS NOT ESTABLISHED";
+
+/**
+ * The verdict of a run: {word, reason}, plus `refused: true` when it could not be established at all (an input is
+ * unreadable, breaks its schema, or the verifier read outside the repository). It counts merged findings when
+ * out/report.json is sound, the verifier's entries when there is none, and refuses to count on one that breaks its
+ * rules. `report.mjs` puts this same sentence in its Verdict row.
+ */
+export function verdictOfRun(runDir) {
+  const out = join(runDir, "out");
+  const refuse = (why) => ({ word: ESTABLISH, reason: cut(oneLine(why), VERDICT_REASON_MAX), refused: true });
+  const reason = (err) => (err instanceof Error ? err.message : String(err));
+  let verify;
+  const verifyFile = join(out, "verify.json");
+  try {
+    const value = JSON.parse(readFileSync(verifyFile, "utf8"));
+    const errors = validate(loadSchema("findings"), value);
+    if (errors.length > 0) {
+      return refuse(`out/verify.json breaks the findings schema (${errors[0]}); run check.mjs findings on it`);
+    }
+    verify = value;
+    if (Array.isArray(value.readsOutsideRoot) && value.readsOutsideRoot.length > 0) {
+      return refuse(`the verifier read outside the repository under review: ${value.readsOutsideRoot.join(", ")}`);
+    }
+    const root = runRootOf(verifyFile);
+    const outside = root === undefined ? [] : confinementErrors(value, root);
+    if (outside.length > 0) return refuse(`out/verify.json: ${outside[0]}`);
+  } catch (err) {
+    return refuse(`out/verify.json is not a readable bare JSON object - ${reason(err)}`);
+  }
+  let coverage;
+  try {
+    coverage = checkedCoverage(out, readCoverage(join(out, "coverage.json")));
+  } catch (err) {
+    return refuse(reason(err));
+  }
+
+  const entries = verify.codeReviewFindings;
+  let units;
+  const reportFile = join(out, "report.json");
+  if (existsSync(reportFile)) {
+    let problems;
+    let merged;
+    try {
+      merged = JSON.parse(readFileSync(reportFile, "utf8"));
+      problems = checkReport(verify, merged);
+    } catch (err) {
+      problems = [reason(err)];
+    }
+    if (problems.length > 0) {
+      const more = problems.length > 1 ? ` and ${String(problems.length - 1)} more` : "";
+      return refuse(`out/report.json breaks its rules (${oneLine(problems[0])})${more}`);
+    }
+    units = shapeMerged(merged, entries);
+  } else {
+    units = shapeFindings(entries);
+  }
+  const unverifiable = entries.filter(
+    (entry) => entry.kind === "defect" && entry.verdict === "UNVERIFIABLE" && heavy(entry) && entry.scope !== "pre-existing"
+  ).length;
+  // Reasons come from model output: control characters are stripped before they reach a line.
+  const safe = (list) => list.map((item) => ({ ...item, reason: oneLine(item.reason) }));
+  const verdict = verdictOf({
+    defects: units.defects,
+    decisions: units.decisions,
+    unproven: units.unproven,
+    nits: units.nits,
+    coverage: { ...coverage, failed: safe(coverage.failed), skipped: safe(coverage.skipped) },
+    unverifiable,
+  });
+  return { ...verdict, reason: oneLine(verdict.reason) };
+}
+
+function verdictMain(runDir) {
+  const verdictFile = join(runDir, "out", "verdict.txt");
+  // A verdict file left by an earlier run must never outlive a refusal.
+  try {
+    rmSync(verdictFile, { force: true });
+  } catch (err) {
+    const line = verdictLine({ word: ESTABLISH, reason: cut(oneLine(`${verdictFile} cannot be cleared - ${err instanceof Error ? err.message : String(err)}`), VERDICT_REASON_MAX) });
+    process.stdout.write(line + "\n");
+    return 1;
+  }
+  const verdict = verdictOfRun(runDir);
+  const line = verdictLine(verdict);
+  if (verdict.refused) {
+    process.stdout.write(line + "\n");
+    return 1;
+  }
+  try {
+    writeFileSync(verdictFile, line + "\n");
+  } catch (err) {
+    process.stdout.write(verdictLine({ word: ESTABLISH, reason: cut(oneLine(`${verdictFile} cannot be written - ${err instanceof Error ? err.message : String(err)}`), VERDICT_REASON_MAX) }) + "\n");
+    return 1;
+  }
+  process.stdout.write(line + "\n");
+  return 0;
+}
+
+/**
+ * The rules out/report.json must keep against the verifier's entries. Code, not the model, holds
+ * them (scripts/reportRules.mjs, the same functions the engine checks its writeup with): the report is built from
+ * merged findings only if none of the verified entries was lost.
+ * @returns one message per problem; empty when the report is sound
+ */
+export function checkReport(verify, report) {
+  const errors = validate(loadSchema("report"), report);
+  if (errors.length > 0) return errors;
+  return reportRuleErrors(verify.codeReviewFindings, report);
+}
+
+function reportMain(runDir) {
+  const out = join(runDir, "out");
+  let verify;
+  let report;
+  try {
+    verify = JSON.parse(readFileSync(join(out, "verify.json"), "utf8"));
+    const problems = validate(loadSchema("findings"), verify);
+    if (problems.length > 0) throw new Error(`verify.json breaks the findings schema (${problems[0]})`);
+    report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+  } catch (err) {
+    process.stdout.write(`report not checked: ${oneLine(err instanceof Error ? err.message : String(err))}\n`);
+    return 1;
+  }
+  const errors = checkReport(verify, report);
+  if (errors.length > 0) {
+    process.stdout.write(errors.map(oneLine).join("\n") + "\n");
+    return 1;
+  }
+  process.stdout.write("report ok\n");
+  return 0;
+}
+
+function main(argv) {
+  if (argv[0] === "verdict") {
+    if (argv.length === 2) return verdictMain(argv[1]);
+    process.stderr.write("usage: node check.mjs verdict <runDir>\n");
+    return 2;
+  }
+  if (argv[0] === "report") {
+    if (argv.length === 2) return reportMain(argv[1]);
+    process.stderr.write("usage: node check.mjs report <runDir>\n");
+    return 2;
+  }
+  const [name, file] = argv;
+  const rootFlag = argv.length === 4 && argv[2] === "--root" ? argv[3] : undefined;
+  if ((argv.length !== 2 && rootFlag === undefined) || !SCHEMAS.includes(name)) {
+    process.stderr.write(
+      "usage: node check.mjs <findings|delivery> <file.json> [--root <dir>] | node check.mjs verdict|report <runDir>\n"
+    );
+    return 2;
+  }
+  let value;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    const why = clean(err instanceof Error ? err.message : String(err));
+    process.stdout.write(
+      `(root): ${file} is not a readable bare JSON object (no code fences, no prose) - ${why}\n`
+    );
+    return 1;
+  }
+  const errors = validate(loadSchema(name), value);
+  // The location rule needs the root: --root, else the meta.json of the run the file belongs to.
+  const root = name === "findings" ? (rootFlag ?? runRootOf(file)) : undefined;
+  if (errors.length === 0 && root !== undefined) errors.push(...confinementErrors(value, root));
+  if (errors.length > 0) process.stdout.write(errors.join("\n") + "\n");
+  return errors.length > 0 ? 1 : 0;
+}
+
+// realpath: import.meta.url is symlink-resolved, argv[1] is not (symlinked skill dir).
+if (
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+) {
+  process.exitCode = main(process.argv.slice(2));
+}

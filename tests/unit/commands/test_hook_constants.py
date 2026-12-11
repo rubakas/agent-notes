@@ -44,7 +44,7 @@ class TestHookSubactionStrings:
         patched.assert_called_once_with()
 
     def test_install_uses_hooks_memory_bridge_constant(self):
-        """install_memory_hooks() installs exactly Hooks.MEMORY_BRIDGE, not a hardcoded string."""
+        """install_memory_hooks() installs exactly Hooks.fail_open(Hooks.MEMORY_BRIDGE), not a hardcoded string."""
         from agent_notes.memory.install import install_memory_hooks
         import unittest.mock as mock
         from pathlib import Path
@@ -57,7 +57,7 @@ class TestHookSubactionStrings:
             install_memory_hooks(Path("/fake/settings.json"), "obsidian")
 
         session_start_commands = [cmd for _, hook_type, cmd in captured if hook_type == "SessionStart"]
-        assert any(cmd == Hooks.MEMORY_BRIDGE for cmd in session_start_commands), (
+        assert any(cmd == Hooks.fail_open(Hooks.MEMORY_BRIDGE) for cmd in session_start_commands), (
             f"Expected {Hooks.MEMORY_BRIDGE!r} in SessionStart hooks, got {session_start_commands!r}"
         )
 
@@ -75,6 +75,6 @@ class TestHookSubactionStrings:
             install_memory_hooks(Path("/fake/settings.json"), "obsidian")
 
         precompact_commands = [cmd for _, hook_type, cmd in captured if hook_type == "PreCompact"]
-        assert any(cmd == Hooks.PRECOMPACT_MEMORY_BRIDGE for cmd in precompact_commands), (
+        assert any(cmd == Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE) for cmd in precompact_commands), (
             f"Expected {Hooks.PRECOMPACT_MEMORY_BRIDGE!r} in PreCompact hooks, got {precompact_commands!r}"
         )

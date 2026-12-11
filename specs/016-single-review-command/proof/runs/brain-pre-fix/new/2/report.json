@@ -1,0 +1,746 @@
+{
+ "findings": [
+  {
+   "title": "Memory reset and import reach the whole brain",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/memory/commands/reset.py",
+    "line": "43-49",
+    "symbol": "do_reset"
+   },
+   "what": "With backend brain, `memory reset` deletes every project folder, `_global/` and `Review/` in the brain root after a typed 'yes'. `memory import` overwrites brain folders that match memory-backup/ entries, and no backend check exists in reset.py or transfer.py.",
+   "why": "A user, or an agent running under the always-allowed `Bash(agent-notes memory *)` entry, can destroy every project's notes with no backup. Spec 10h says reset is not implemented for brain.",
+   "fix": "Refuse backend 'brain' in do_reset and do_import, and optionally in do_export.",
+   "trace": "read reset.py:43-49; _common.py:28 and config.py:46-47 resolve the brain root; grep for 'brain' in memory/commands finds branches only in notes.py.",
+   "evidence": "traced",
+   "sources": [
+    0,
+    14
+   ],
+   "dimension": [
+    "Correctness",
+    "Security"
+   ]
+  },
+  {
+   "title": "brain add --project escapes the brain folder",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": 56,
+    "symbol": "_build_note"
+   },
+   "what": "`--project` is used as a path component without validation, and note_folder returns `brain / note.project`. A value such as `../../.claude/rules` or `a/b` writes a .md file outside the brain or nests a folder.",
+   "why": "The auto-allowed `Bash(agent-notes brain *)` lets a prompt-injected agent create instruction files in ~/.claude/rules without a permission prompt. It also breaks spec 1g, 3b and 4a.",
+   "fix": "Validate --project against the slug alphabet ([a-z0-9.-], at most 80 characters, not '.' or '..') with exit 1, and check containment in note_folder.",
+   "trace": "read commands/brain.py:56 and brain/fs.py:16-21; note.py validate only checks non-empty; cli.py:325 has no choices.",
+   "evidence": "traced",
+   "sources": [
+    13,
+    38
+   ],
+   "dimension": [
+    "Security",
+    "Spec"
+   ]
+  },
+  {
+   "title": "brain add --body-file reads any file",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "24-29",
+    "symbol": "_read_body"
+   },
+   "what": "`--body-file PATH` reads any file into a note under the auto-allowed `Bash(agent-notes brain *)`. The 20,000-character check runs only after the whole file is read.",
+   "why": "An agent can copy a file it would be prompted for into the brain and read it back through Read(<brain>/**) without a prompt. The credential guard and redaction cover only credential-named paths and key patterns.",
+   "fix": "Restrict --body-file to '-' or paths under the repository (owner sign-off needed), and read at most MAX_BODY_CHARS+1 before the size check.",
+   "trace": "read commands/brain.py:24-29; hook/__init__.py:104-116 and redact.py cover only credential names and key patterns.",
+   "evidence": "traced",
+   "sources": [
+    16
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Title-weight test passes with equal weights",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/brain/test_index.py",
+    "line": "62-67",
+    "symbol": "test_title_outweighs_body"
+   },
+   "what": "The 'zebra' title note is also the shorter row (4 tokens against 5), so bm25 length normalisation ranks it first even with weights 0,1,1.",
+   "why": "Changing _BM25_WEIGHTS would go unnoticed. This is the only test of the ranking that feeds the hit@5 gate.",
+   "fix": "Use a fixture where the body-match note is the shorter row, so only the 3.0 title weight puts the title note first.",
+   "trace": "read test_index.py:62-67 and index.py:15, 205-206; grep for bm25 or weight under tests/ finds only this test.",
+   "evidence": "traced",
+   "sources": [
+    20
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "memory index and vault print wrong text",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/memory/commands/vault.py",
+    "line": 46,
+    "symbol": "do_index"
+   },
+   "what": "Under brain, `memory index` prints 'Index.md regenerated at <brain>/Index.md', a file the brain never writes. `memory vault` prints 'Memory storage: local'.",
+   "why": "The operator is told about a file that does not exist and a wrong storage type.",
+   "fix": "Add brain branches to do_index and do_vault that print the index_path() location or point to `agent-notes brain`.",
+   "trace": "read vault.py:10-15 and 38-46; no brain branch in vault.py.",
+   "evidence": "traced",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Existing hook entries keep their old timeout",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "117-120",
+    "symbol": "install_hook"
+   },
+   "what": "install_hook treats a handler with the same command as installed whatever its timeout, and has_hook matches on command only.",
+   "why": "A hand-added or later-changed brain hook keeps its old timeout (SessionEnd default 1.5 s), so the digest can be killed.",
+   "fix": "Compare and update the timeout on a matching handler when a timeout is given, and let has_hook take an optional timeout.",
+   "trace": "read settings_writer.py:117-120 and 276-281.",
+   "evidence": "traced",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "prompt_recall turns off only for JSON false",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": 262,
+    "symbol": "_state_from_dict"
+   },
+   "what": "`prompt_recall` is read with `is not False`, so a hand-edited `0`, `\"false\"` or `\"no\"` loads as True.",
+   "why": "BRAIN-DEMO.md tells users to hand-edit state.json to switch recall off, and a wrong value leaves it on with no warning.",
+   "fix": "Accept falsy JSON values and common false strings, or warn on a non-bool value.",
+   "trace": "read state_store.py:262; writer at 207-208 writes only literal False.",
+   "evidence": "traced",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Index reused after brain folder change",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/memory/memory_backend.py",
+    "line": "49-50",
+    "symbol": "BrainBackend.init"
+   },
+   "what": "init reindexes only when the index file is absent, and the index is one global file. After a brain path change, rows still point at the old folder. reindex's os.replace also swaps the file without handling the old -wal and -shm.",
+   "why": "`brain status` and doctor report drift until `brain reindex` runs. A reindex during a concurrent reader can pair the new file with old WAL files.",
+   "fix": "Reindex on init, or when the root differs from the last indexed one. Use a safe swap for the WAL case, such as journal_mode=DELETE or the SQLite backup API.",
+   "trace": "read memory_backend.py:49-50 and index.py:171-174.",
+   "evidence": "traced",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Nested Review folders are indexed",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/brain/fs.py",
+    "line": 37,
+    "symbol": "note_files"
+   },
+   "what": "note_files skips only the top-level Review/, so a nested <project>/Review/ is walked and its notes, `source: external` ones included, are indexed and recalled. Stray .md files are counted as files by status and doctor.",
+   "why": "The external quarantine can be bypassed with a hand-made folder, and non-note files cause permanent drift reports.",
+   "fix": "Skip any directory named Review at any depth, and count only parsable notes in status and doctor.",
+   "trace": "read fs.py:37 and index.py:178-189; adding a source predicate to _scope_filter would break test_poisoning.py:42-49.",
+   "evidence": "traced",
+   "sources": [
+    11,
+    15
+   ],
+   "dimension": [
+    "Correctness",
+    "Security"
+   ]
+  },
+  {
+   "title": "Sanitised session ids can collide",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/note.py",
+    "line": "53-54",
+    "symbol": "safe_session_id"
+   },
+   "what": "Session ids that differ only in characters safe_session_id strips map to the same `session-<id>.md`, and rewrite_note overwrites the earlier note.",
+   "why": "One session's digest can silently replace another's.",
+   "fix": "In write_digest, refuse to digest with a stderr message when safe_session_id changed the raw id.",
+   "trace": "read note.py:53-54, 141; create_note's os.link refuses an existing file but rewrite_note uses os.replace.",
+   "evidence": "traced",
+   "sources": [
+    12
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Digest truncates before redacting",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/digest.py",
+    "line": 105,
+    "symbol": "parse_transcript"
+   },
+   "what": "Prompts, outcomes and commands are cut to 300, 400 and 120 characters before redact() runs in build_note. Notes and folders are created with the default umask.",
+   "why": "A secret cut at the boundary leaves an unmatched prefix (up to 35 characters of a ghp_ token), and the notes are readable by other users.",
+   "fix": "Redact each item before truncating, and create note files with mode 0o600.",
+   "trace": "read digest.py:74, 79-80, 105 and fs.py:44-50.",
+   "evidence": "traced",
+   "sources": [
+    17
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Brain folder can be home or root",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/memory/install.py",
+    "line": "128-134",
+    "symbol": "install_memory_allow_entries"
+   },
+   "what": "The folder prompts and _validate_brain_path reject only a file, so a brain set to ~ or / yields Write(~/**) and Edit(~/**) allow entries.",
+   "why": "Write and Edit on all of home are granted without prompts, and `memory reset` could list and delete home contents.",
+   "fix": "Reject home, filesystem roots and ancestors of home in _wizard_memory, _validate_brain_path and install_memory_allow_entries.",
+   "trace": "read install.py:128-134, commands/config.py:437-442 and wizard/review.py:300-302.",
+   "evidence": "traced",
+   "sources": [
+    18
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Hook limits and caps are untested",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/functional/brain/test_hooks.py",
+    "line": "52-58"
+   },
+   "what": "No hook test seeds enough notes or text to reach PROMPT_LIMIT, SESSION_START_LIMIT, PROMPT_CAP or SESSION_START_CAP.",
+   "why": "Raising the limits to 50 or 10**6 leaves every assertion passing, and Claude Code replaces stdout over 10,000 characters with a file path.",
+   "fix": "Seed more than 3 matching notes and bodies long enough to reach the 2,000 and 6,000 character caps, then assert the limits.",
+   "trace": "read test_hooks.py:52-58; grep for the four constants under tests/ finds nothing.",
+   "evidence": "traced",
+   "sources": [
+    21
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "SC-010 unit test pins the session id",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "tests/unit/brain/test_digest.py",
+    "line": "105-112"
+   },
+   "what": "The test calls write_digest with the id and path already supplied, so it cannot catch a session_end that derives the id from the newest transcript.",
+   "why": "A hook-level id bug is invisible to this test, though test_hooks.py:77-87 would catch the common case.",
+   "fix": "Drive SC-010 through hooks.session_end with two transcripts, the older one modified last.",
+   "trace": "read test_digest.py:105-112 and test_hooks.py:77-87.",
+   "evidence": "traced",
+   "sources": [
+    22
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "Eval test cannot separate the two scores",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/scripts/test_brain_eval.py",
+    "line": "44-58"
+   },
+   "what": "The test pins both the brain and baseline hit@5 at 0.67.",
+   "why": "A main() that prints the brain figure as the baseline would still pass, so the gate's 'brain exceeds baseline by 0.10' could be misreported.",
+   "fix": "Use a question set where the brain and baseline scores differ.",
+   "trace": "read test_brain_eval.py:44-58 and brain-eval:94-104.",
+   "evidence": "traced",
+   "sources": [
+    23
+   ],
+   "dimension": [
+    "Falsifiability"
+   ]
+  },
+  {
+   "title": "status compares only counts",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "176-177",
+    "symbol": "status"
+   },
+   "what": "status and doctor compare only row and file counts and never name the file without a row or the row without a file. Non-note .md files are counted as files.",
+   "why": "Offsetting drift passes as healthy, and one stray markdown file reports drift forever. Spec 6b requires both cases to be reported.",
+   "fix": "Compare the set of indexed paths with the parsable note files from fs.note_files and name the differences.",
+   "trace": "read commands/brain.py:176-177 and doctor.py:203.",
+   "evidence": "traced",
+   "sources": [
+    25
+   ],
+   "dimension": [
+    "Delivery"
+   ]
+  },
+  {
+   "title": "Default brain path built in three places",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/config.py",
+    "line": 47,
+    "symbol": "memory_dir_for_backend"
+   },
+   "what": "`Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME` is built in config.py, commands/config.py:438 and review.py:227-228.",
+   "why": "If one copy changes, the config prompt, the review row and the resolved path for an empty state path disagree.",
+   "fix": "Add one default_brain_dir() helper and use it at all three sites.",
+   "trace": "read config.py:47, commands/config.py:438, wizard/review.py:227-228.",
+   "evidence": "traced",
+   "sources": [
+    30
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "CLI choices copy the note schema tuples",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/cli.py",
+    "line": "321-324, 334"
+   },
+   "what": "The `brain add` and `brain search` choices repeat the TYPES, SCOPES and SOURCES values from note.py.",
+   "why": "If the schema gains a type, argparse rejects it before validate() sees it.",
+   "fix": "Use notemod.TYPES, SCOPES and SOURCES as the choices.",
+   "trace": "read cli.py:321-334 against note.py tuples.",
+   "evidence": "traced",
+   "sources": [
+    31
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Snippet logic and limit duplicated",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/recall.py",
+    "line": "12, 25-27, 71-74"
+   },
+   "what": "hit_block and _framed_block repeat the same snippet cleaning, and SNIPPET_CHARS = 200 is defined in both index.py and recall.py.",
+   "why": "The two constants can drift apart so CLI and hook snippets disagree.",
+   "fix": "Import SNIPPET_CHARS from index.py and add one shared snippet cleaner.",
+   "trace": "read recall.py:12, 25-27, 71-74 and index.py:14.",
+   "evidence": "traced",
+   "sources": [
+    33
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Index health check written twice",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/commands/doctor.py",
+    "line": "187-205",
+    "symbol": "_brain_index_problem"
+   },
+   "what": "commands/brain.py status and doctor each connect, count rows, compare with fs.note_files and build the same 'index differs' message.",
+   "why": "The health rule must be fixed twice, including for the count-only gap in status.",
+   "fix": "Extract one index_health(root) helper and use it in both places.",
+   "trace": "read doctor.py:187-205 and commands/brain.py:161-178.",
+   "evidence": "traced",
+   "sources": [
+    34
+   ],
+   "dimension": [
+    "Standards"
+   ]
+  },
+  {
+   "title": "Non-Claude CLIs get brain instructions",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/rendering.py",
+    "line": "466-468"
+   },
+   "what": "Memory placeholders are substituted once per agent before the per-CLI loop, so Codex, OpenCode and Copilot agents get the brain text. Spec 10i says other CLIs keep the native-memory text.",
+   "why": "Those users are told digests are written automatically on session end, but no hooks run for them.",
+   "fix": "Substitute inside the per-CLI loop, with native-memory text for CLIs without brain_hooks.",
+   "trace": "read rendering.py:466-471; installer.py:283 gates hooks on brain_hooks, set only in claude.yaml:26.",
+   "evidence": "traced",
+   "sources": [
+    39
+   ],
+   "dimension": [
+    "Spec"
+   ]
+  },
+  {
+   "title": "Notes notice is cut by the body cap",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/brain/digest.py",
+    "line": 133,
+    "symbol": "render_body"
+   },
+   "what": "The `## Notes` section is appended last, so on long transcripts the 6,000-character cap cuts it first.",
+   "why": "The truncation notice required by spec 8a is lost on exactly the transcripts over 8 MB that need it.",
+   "fix": "Reserve room for the Notes section, or add it before the capped sections.",
+   "trace": "read digest.py:133; render_body returns at the first line that does not fit.",
+   "evidence": "traced",
+   "sources": [
+    42
+   ],
+   "dimension": [
+    "Spec"
+   ]
+  }
+ ],
+ "questions": [
+  {
+   "question": "Should the merge wait for the owner to run the 11a demo and fill in the Results table?",
+   "context": "SC-011 needs the owner to run the 11a script and record each step in docs/BRAIN-DEMO.md. The run needs a build installed from this change.",
+   "options": [
+    "Merge now and let the owner fill in the Results table afterwards",
+    "Hold the merge until the owner has run the demo from this branch"
+   ],
+   "default": 0,
+   "defaultReason": "The demo needs an installable build, and tasks.md B09 sequences the owner run last.",
+   "blocks": "nothing",
+   "where": {
+    "file": "docs/BRAIN-DEMO.md",
+    "line": "60-76"
+   },
+   "sources": [
+    27
+   ]
+  },
+  {
+   "question": "Should the merge wait for the owner's 20-question set in questions.yaml?",
+   "context": "Requirement 12 needs hit@5 on at least 20 owner-written questions. The change ships an empty list with a template and the scorer.",
+   "options": [
+    "Merge with the empty list and let the owner write the questions after installing the brain",
+    "Hold the merge until the owner commits the question set"
+   ],
+   "default": 0,
+   "defaultReason": "The questions reference notes that exist only once the brain runs on real work.",
+   "blocks": "nothing",
+   "where": {
+    "file": "tests/eval/brain/questions.yaml",
+    "line": 16
+   },
+   "sources": [
+    28,
+    40
+   ]
+  },
+  {
+   "question": "Should brain-eval check the 10/10 mix of session-digest and brain-add answers?",
+   "context": "Spec 11d asks the owner's question set for at least 10 of each kind. Only the questions.yaml header states it, and no code checks it.",
+   "options": [
+    "Leave the mix to the owner, as documented in the header",
+    "Add a mix check to brain-eval before the owner run"
+   ],
+   "default": 0,
+   "defaultReason": "The spec puts the mix on the owner-written set, and the header already states it.",
+   "blocks": "nothing",
+   "where": {
+    "file": "scripts/dev/brain-eval",
+    "line": "100-101"
+   },
+   "sources": [
+    29
+   ]
+  },
+  {
+   "question": "How should SessionEnd report a busy or unreadable index after the digest file is written?",
+   "context": "Spec 6d defines busy-index handling for `brain add` and `brain-prompt` only. At SessionEnd the user sees a raw exception line and the index row is missing.",
+   "options": [
+    "Catch IndexBusy and IndexUnreadable in _index and print the 6d 'index busy, run: agent-notes brain reindex' message on stderr",
+    "Keep the raw stderr line and rely on status or doctor to show the drift"
+   ],
+   "default": 0,
+   "defaultReason": "It matches 6d's existing wording and hint at no extra cost.",
+   "blocks": "nothing",
+   "where": {
+    "file": "agent_notes/brain/digest.py",
+    "line": "189-193"
+   },
+   "sources": [
+    43
+   ]
+  }
+ ],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/memory/install.py",
+    "line": 117
+   },
+   "problem": "Stale brain allow entries are not removed when state holds backend brain with an empty path.",
+   "fix": "Resolve memory_dir_for_backend even for an empty path and remove those entries.",
+   "sources": [
+    3
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/services/rendering.py",
+    "line": "460-462"
+   },
+   "problem": "Brain agents get no Discoveries include and the Done Gate stays obsidian-only, though the spec defers this to Phase 2.",
+   "fix": "Revisit both texts in Phase 2 (13g).",
+   "sources": [
+    4
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/domain/state.py",
+    "line": 10
+   },
+   "problem": "Backend lists omit brain in state.py:10, capability.py:5, _common.py:24 and memory_backend.py:73, and the installer.py:240-243 docstring omits brain_hooks.",
+   "fix": "Add brain to the lists and brain_hooks to the docstring.",
+   "sources": [
+    5
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/cli.py",
+    "line": 166
+   },
+   "problem": "The docstring says brain commands exit 0 or 1 only, but an unreadable state file still exits 2.",
+   "fix": "Reword it to name the state-file exit 2.",
+   "sources": [
+    6
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/memory/memory_router.py",
+    "line": "17-25"
+   },
+   "problem": "init_brain_memory swallows init failures, and the config commands still print 'Done.'.",
+   "fix": "Return a status from init_brain_memory and have the callers report it without raising.",
+   "sources": [
+    10
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/recall.py",
+    "line": "30-38"
+   },
+   "problem": "with_snippets runs SQL in the hit-formatting module.",
+   "fix": "Move the query to index.py.",
+   "sources": [
+    32
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/commands/hook/__init__.py",
+    "line": "65-73"
+   },
+   "problem": "Two hook error wrappers print the same stderr line.",
+   "fix": "Share the message formatter and keep both try/except blocks.",
+   "sources": [
+    35
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/settings.py",
+    "line": "27-29"
+   },
+   "problem": "brain_root only wraps brain_settings.",
+   "fix": "Let callers use brain_settings() directly.",
+   "sources": [
+    36
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/index.py",
+    "line": "85, 126, 144"
+   },
+   "problem": "The optional index-path parameters are only used by tests.",
+   "fix": "Keep them as test seams.",
+   "sources": [
+    37
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/digest.py",
+    "line": "153-156"
+   },
+   "problem": "The title falls back on any truncated transcript, not only when the first prompt is unread.",
+   "fix": "Scan the unread prefix for a user line, or keep the conservative fallback.",
+   "sources": [
+    41
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/index.py",
+    "line": "101"
+   },
+   "problem": "query_terms drops one-character words, which spec 5d does not list.",
+   "fix": "Drop the length rule or document it as part of the stop list.",
+   "sources": [
+    44
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/index.py",
+    "line": "148"
+   },
+   "problem": "The reindex temp file name adds a pid, unlike spec 5f.",
+   "fix": "Record the naming in the spec.",
+   "sources": [
+    45
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/index.py",
+    "line": "163-165"
+   },
+   "problem": "reindex skips duplicate ids, a reason that specs 2b and 6c do not list.",
+   "fix": "Add the reason to spec 6c.",
+   "sources": [
+    46
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/brain/recall.py",
+    "line": "67-68"
+   },
+   "problem": "_escape also escapes `&`, and parse_transcript adds filters that spec 8b does not mention.",
+   "fix": "Note the additions in the spec.",
+   "sources": [
+    47
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/commands/brain.py",
+    "line": "96-97"
+   },
+   "problem": "The busy message is printed for a missing or corrupt index too.",
+   "fix": "Print a message per exception type.",
+   "sources": [
+    48
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/commands/wizard/review.py",
+    "line": "259-264"
+   },
+   "problem": "Cycling the Memory row to Brain with the arrow keys sets the default folder without asking.",
+   "fix": "Call edit_brain when set_backend switches to brain.",
+   "sources": [
+    50
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 53,
+  "refuted": 7,
+  "answered": 0
+ }
+}

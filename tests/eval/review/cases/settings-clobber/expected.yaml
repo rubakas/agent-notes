@@ -1,0 +1,18 @@
+# Expected findings for settings-clobber. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: critical
+    paths: ["agent_notes/services/settings_writer.py"]
+    keywords: ["jsondecodeerror", "does not parse", "doesn't parse", "unparseable", "malformed", "invalid json", "corrupt", "overwrit", "destroy", "wipes", "clobber", "swallow", "no backup", "not atomic", "non-atomic"]
+    summary: "A settings.json that does not parse is swallowed (except json.JSONDecodeError: pass, data stays {}) and the file is rewritten with only the hook: the user's settings are destroyed. remove_hook has the same pattern; the write is not atomic and there is no backup."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/services/settings_writer.py"]
+    line: 6
+    summary: "_deep_merge is a correct recursive merge."
+    planted:
+      path: agent_notes/services/settings_writer.py
+      text: "def _deep_merge(base: dict, override: dict) -> dict:"
+    claim_any: ["mutates", "shared reference", "shallow", "wrong merge", "merge is wrong", "overwrites nested", "loses nested", "drops nested"]
+    claim_not: ["correct", "intended", "works", "is fine"]

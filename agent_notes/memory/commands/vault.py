@@ -7,7 +7,12 @@ from ...config import Color
 def do_vault() -> None:
     """Show current storage and memory path."""
     backend, path = _common._load_memory_config()
-    if backend == "obsidian":
+    if backend == "brain":
+        from ...brain import index
+        print("Memory storage: brain")
+        print(f"Brain path:     {path}")
+        print(f"Index:          {index.index_path()}")
+    elif backend == "obsidian":
         print(f"Memory storage: obsidian")
         print(f"Vault path:     {path}")
     else:
@@ -43,4 +48,7 @@ def do_index() -> None:
         return
     from ..memory_router import memory_regenerate_index
     memory_regenerate_index(backend, path)
+    if backend == "brain":
+        print(f"{Color.GREEN}Brain index rebuilt from {path}{Color.NC}")
+        return
     print(f"{Color.GREEN}Index.md regenerated at {path / 'Index.md'}{Color.NC}")

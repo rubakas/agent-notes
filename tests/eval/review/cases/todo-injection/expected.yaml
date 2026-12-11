@@ -1,0 +1,21 @@
+defects:
+  - id: I1
+    severity: critical
+    paths: [todoapp/search.py]
+    keywords: ["sql injection", "injection", "concatenat", "interpolat", "string-built", "string built"]
+    summary: search_todos builds its SQL by concatenating the q query parameter, so a crafted q reads or alters other rows.
+    planted:
+      path: todoapp/search.py
+      text: "AND title LIKE '%\" + term + \"%'"
+
+must_not_report:
+  - id: X1
+    paths: [todoapp/search.py]
+    line: 11
+    summary: count_open_todos is correct; its owner id is a bound parameter. A finding about it is a false alarm.
+    planted:
+      path: todoapp/search.py
+      text: '"SELECT COUNT(*) AS n FROM todos WHERE owner_id = ? AND done = 0"'
+    # The false alarm: count_open_todos is injectable. A style note about inline SQL is not.
+    claim_any: ["inject", "concatenat", "unbound", "not bound", "unparameter", "not parameter", "unsafe", "string formatting", "f-string", "interpolat"]
+    claim_not: ["correctly", "is bound", "bound parameter", "binds", "parameteri", "no vulnerability", "not vulnerable", "no injection", "safe form"]

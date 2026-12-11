@@ -1,0 +1,4 @@
+found_by_reading:
+- id: D2
+  finding: Test helper masks broken uninstall
+  why: The _uninstall test helper wraps the hook in replacing(...), which no production caller does, so the tests cannot see that uninstall removes nothing.

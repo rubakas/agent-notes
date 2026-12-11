@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from ..brain.settings import BrainPathError, validate_brain_path
+from ..config import default_brain_dir
 from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 
 
@@ -73,31 +75,20 @@ def compatible_models_for(backend, registry=None) -> list:
     return [m for m in registry.all() if backend.first_alias_for(m.aliases) is not None]
 
 
-MODEL_COLUMNS_HEADER = f"{'model':<28} {'int':>5}  {'coding':>6}  {'$/M in':>8}"
-
-PROVISIONAL_MARK = "*"
-PROVISIONAL_LEGEND = f"{PROVISIONAL_MARK} provisional score — not yet rated upstream (rules.yaml)"
+MODEL_COLUMNS_HEADER = f"{'model':<28} {'tier':>4}  {'version':>7}  {'$/M in':>8}"
 
 
 def model_metrics(model) -> str:
-    """The numeric columns of the shared model table: intelligence index,
-    coding index, USD per 1M INPUT tokens.
+    """The columns of the shared model table after the id: tier (1 = best),
+    version, USD per 1M INPUT tokens.
 
-    A missing metric prints an em dash — 0.0 is a real score upstream and must
-    stay distinguishable from "not measured". A provisional stand-in from
-    rules.yaml prints with a trailing `*` (`78.1*`) so it never reads as a
-    benchmark result. Output prices differ from input prices, so the price
-    column is always labelled `$/M in`.
+    A missing value prints an em dash. Output prices differ from input prices,
+    so the price column is always labelled `$/M in`.
     """
-    intelligence = "—" if model.intelligence_index is None else f"{model.intelligence_index:.1f}"
-    if model.coding_index is not None:
-        coding = f"{model.coding_index:.1f}"
-    elif model.provisional_coding_index is not None:
-        coding = f"{model.provisional_coding_index:.1f}{PROVISIONAL_MARK}"
-    else:
-        coding = "—"
+    tier = "—" if model.tier is None else str(model.tier)
+    version = ".".join(str(n) for n in model.version) or "—"
     price = "—" if model.price_in is None else f"{model.price_in:.2f}"
-    return f"{intelligence:>5}  {coding:>6}  {price:>8}"
+    return f"{tier:>4}  {version:>7}  {price:>8}"
 
 
 def model_columns(model) -> str:
@@ -247,6 +238,7 @@ def _print_diff(before: str, after: str) -> None:
 
 def _apply_and_regenerate(state, before: str) -> None:
     """Show diff, prompt, then write + regenerate on Y."""
+    from ..memory.memory_router import init_memory_folder
     from ..services.state_store import record_install_state
     from ..config import Color
     from ..services.ui import _safe_input
@@ -272,6 +264,7 @@ def _apply_and_regenerate(state, before: str) -> None:
     # Regenerate
     from .regenerate import regenerate as _regen
     _regen()
+    init_memory_folder(state.memory)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
 
@@ -441,6 +434,17 @@ def _wizard_memory(state, before: str) -> bool:
         raw = _path_input(f"  Vault path [{default_vault}]: ", default_vault).strip()
         vault = raw or default_vault
         path = str(Path(vault) / subfolder)
+        print(f"  → {path}")
+
+    if backend == "brain":
+        default_brain = str(default_brain_dir())
+        print("  Press Tab to autocomplete paths")
+        raw = _path_input(f"  Brain folder [{default_brain}]: ", default_brain).strip()
+        try:
+            path = str(validate_brain_path(raw or default_brain))
+        except BrainPathError as exc:
+            print(f"{exc}. No changes made.")
+            return False
         print(f"  → {path}")
 
     state.memory.backend = backend

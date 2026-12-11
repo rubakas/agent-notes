@@ -16,15 +16,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import agent_notes.config as config_mod
+from tests.unit import synthetic_catalog as syn
 from agent_notes.services.rendering import generate_agent_files, load_agents_config
 
 
 # Wizard-shaped selections: {cli: {role: value}}
 CLAUDE_ROLE_MODELS = {
     "claude": {
-        "scout": "claude-haiku-4-5",
-        "worker": "claude-sonnet-4-6",
-        "reasoner": "claude-opus-4-8",
+        "scout": syn.HAIKU_NO_EFFORT,
+        "worker": syn.SONNET,
+        "reasoner": syn.OPUS,
     }
 }
 CLAUDE_ROLE_EFFORTS = {
@@ -51,6 +52,8 @@ def _render(tmp_path, monkeypatch, agents_config, **kwargs):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     dist = tmp_path / "dist"
     with patch.object(config_mod, "DIST_DIR", dist), \
+         patch("agent_notes.registries.model_registry.load_model_registry",
+               lambda *a, **k: syn.registry()), \
          patch("agent_notes.services.user_config.load_user_config", return_value={}):
         generate_agent_files(agents_config, **kwargs)
     return dist
@@ -89,17 +92,17 @@ class TestWizardSelectionsReachFrontmatter:
                        role_models=CLAUDE_ROLE_MODELS, role_efforts=CLAUDE_ROLE_EFFORTS)
 
         explorer = _frontmatter(dist / "claude" / "agents" / "explorer.md")
-        assert "model: claude-haiku-4-5" in explorer
-        # The effort pin is stored, but claude-haiku-4-5 supports no effort
+        assert f"model: {syn.HAIKU_NO_EFFORT}" in explorer
+        # The effort pin is stored, but the pinned haiku supports no effort
         # setting (effort_support: false), so nothing is emitted for it.
         assert "effort:" not in explorer
 
         coder = _frontmatter(dist / "claude" / "agents" / "coder.md")
-        assert "model: claude-sonnet-4-6" in coder
+        assert f"model: {syn.SONNET}" in coder
         assert "effort: high" in coder
 
         architect = _frontmatter(dist / "claude" / "agents" / "architect.md")
-        assert "model: claude-opus-4-8" in architect
+        assert f"model: {syn.OPUS}" in architect
         assert "effort: xhigh" in architect
 
     def test_no_bare_class_aliases_for_pinned_roles(self, tmp_path, monkeypatch):
@@ -120,26 +123,26 @@ class TestWizardSelectionsReachFrontmatter:
         """Wizard-run ordering: dist is built BEFORE the new state.json is
         written, so the in-memory selections must override stale pins."""
         agents_config = _agents_subset("coder")
-        state = _write_state(tmp_path, monkeypatch, {"worker": "claude-sonnet-4-5"}, {"worker": "low"})
+        state = _write_state(tmp_path, monkeypatch, {"worker": syn.SONNET_DEPRECATED}, {"worker": "low"})
 
         dist = _render(tmp_path, monkeypatch, agents_config,
                        state=state, scope="global",
-                       role_models={"claude": {"worker": "claude-sonnet-4-6"}},
+                       role_models={"claude": {"worker": syn.SONNET}},
                        role_efforts={"claude": {"worker": "high"}})
 
         coder = _frontmatter(dist / "claude" / "agents" / "coder.md")
-        assert "model: claude-sonnet-4-6" in coder
+        assert f"model: {syn.SONNET}" in coder
         assert "effort: high" in coder
 
     def test_selections_apply_to_opencode_backend_too(self, tmp_path, monkeypatch):
         """Same overlay drives opencode rendering (exact provider alias)."""
         agents_config = _agents_subset("coder")
         dist = _render(tmp_path, monkeypatch, agents_config,
-                       role_models={"opencode": {"worker": "claude-sonnet-4-6"}})
+                       role_models={"opencode": {"worker": syn.SONNET}})
 
         coder = _frontmatter(dist / "opencode" / "agents" / "coder.md")
         # opencode's first accepted provider for this model is anthropic
-        assert "model: claude-sonnet-4-6" in coder
+        assert f"model: {syn.SONNET}" in coder
 
 
 class TestPersistedStatePinsReachFrontmatter:
@@ -149,19 +152,19 @@ class TestPersistedStatePinsReachFrontmatter:
     def test_state_pins_render_exact_strings_without_overlay(self, tmp_path, monkeypatch):
         agents_config = _agents_subset("explorer", "coder")
         state = _write_state(tmp_path, monkeypatch,
-                             {"scout": "claude-haiku-4-5", "worker": "claude-sonnet-4-6"},
+                             {"scout": syn.HAIKU_NO_EFFORT, "worker": syn.SONNET},
                              {"scout": "medium", "worker": "high"})
 
         dist = _render(tmp_path, monkeypatch, agents_config,
                        state=state, scope="global")
 
         explorer = _frontmatter(dist / "claude" / "agents" / "explorer.md")
-        assert "model: claude-haiku-4-5" in explorer
+        assert f"model: {syn.HAIKU_NO_EFFORT}" in explorer
         # See above: a haiku pin carries no effort into frontmatter.
         assert "effort:" not in explorer
 
         coder = _frontmatter(dist / "claude" / "agents" / "coder.md")
-        assert "model: claude-sonnet-4-6" in coder
+        assert f"model: {syn.SONNET}" in coder
         assert "effort: high" in coder
 
 
@@ -174,11 +177,11 @@ class TestNamedProfilePinsReachFrontmatter:
         from agent_notes.domain.state import BackendState, ScopeState, State
         return State(
             global_install=ScopeState(
-                clis={"claude": BackendState(role_models={"worker": "claude-sonnet-4-5"},
+                clis={"claude": BackendState(role_models={"worker": syn.SONNET_DEPRECATED},
                                              role_efforts={"worker": "low"})}),
             global_installs={"work": ScopeState(
                 profile_label="work",
-                clis={"claude": BackendState(role_models={"worker": "claude-sonnet-4-6"},
+                clis={"claude": BackendState(role_models={"worker": syn.SONNET},
                                              role_efforts={"worker": "high"})})},
         )
 
@@ -189,7 +192,7 @@ class TestNamedProfilePinsReachFrontmatter:
                        profile_label="work")
 
         coder = _frontmatter(dist / "claude" / "agents" / "coder.md")
-        assert "model: claude-sonnet-4-6" in coder
+        assert f"model: {syn.SONNET}" in coder
         assert "effort: high" in coder
 
     def test_default_label_still_renders_default_pins(self, tmp_path, monkeypatch):
@@ -198,7 +201,7 @@ class TestNamedProfilePinsReachFrontmatter:
                        state=self._state_with_profiles(), scope="global")
 
         coder = _frontmatter(dist / "claude" / "agents" / "coder.md")
-        assert "model: claude-sonnet-4-5" in coder
+        assert f"model: {syn.SONNET_DEPRECATED}" in coder
         assert "effort: low" in coder
 
 
@@ -209,14 +212,14 @@ class TestDistRendersDoNotCreateBackups:
     def test_two_renders_with_different_content_leave_no_bak_files(self, tmp_path, monkeypatch):
         agents_config = _agents_subset("coder")
         dist = _render(tmp_path, monkeypatch, agents_config,
-                       role_models={"claude": {"worker": "claude-sonnet-4-5"}})
+                       role_models={"claude": {"worker": syn.SONNET_DEPRECATED}})
         _render(tmp_path, monkeypatch, agents_config,
-                role_models={"claude": {"worker": "claude-sonnet-4-6"}})
+                role_models={"claude": {"worker": syn.SONNET}})
 
         baks = sorted(dist.rglob("*.bak.*"))
         assert baks == [], f"dist renders must not create backups: {baks}"
         coder = _frontmatter(dist / "claude" / "agents" / "coder.md")
-        assert "model: claude-sonnet-4-6" in coder
+        assert f"model: {syn.SONNET}" in coder
 
 
 class TestUnpinnedRolesKeepClassRendering:

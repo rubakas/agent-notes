@@ -127,7 +127,7 @@ class TestListMode:
 
 
 class TestRankedColumns:
-    def test_list_shows_rank_order_with_coding_index_and_input_price(self, state_file, capsys):
+    def test_list_shows_tier_order_with_version_and_input_price(self, state_file, capsys):
         with _patch_state_file(state_file), \
              patch("agent_notes.commands.config._apply_and_regenerate"):
             role_model("orchestrator", cli_filter="claude")
@@ -135,47 +135,38 @@ class TestRankedColumns:
         out = capsys.readouterr().out
         assert "$/M in" in out, "price column must say it is the INPUT price"
 
-        # Ordered by rank_score: the benchmark, or rules.yaml's provisional
-        # stand-in while upstream has none (spec 004).
         models = _claude_models()
-        rated = [m for m in models if m.rank_score is not None]
-        assert [m.rank_score for m in rated] == sorted(
-            (m.rank_score for m in rated), reverse=True
-        ), "list must read frontier-first"
-        assert all(m.rank_score is not None for m in models[:len(rated)]), \
-            "unrated models must sort last"
+        tiered = [m for m in models if m.tier is not None]
+        assert [m.tier for m in tiered] == sorted(m.tier for m in tiered), \
+            "list must read frontier-first"
+        assert all(m.tier is not None for m in models[:len(tiered)]), \
+            "untiered models must sort last"
 
         best = models[0]
-        assert f"{best.id}" in out and f"{best.rank_score:.1f}" in out
-        assert f"{best.price_in:.2f}" in out
+        row = next(line for line in out.splitlines() if f" {best.id} " in line)
+        assert row.split()[1:] == [
+            best.id, str(best.tier), ".".join(map(str, best.version)), f"{best.price_in:.2f}",
+        ]
 
-    def test_intelligence_column_is_shown_next_to_coding(self, state_file, capsys):
+    def test_columns_are_tier_and_version_not_scores(self, state_file, capsys):
         with _patch_state_file(state_file), \
              patch("agent_notes.commands.config._apply_and_regenerate"):
             role_model("orchestrator", cli_filter="claude")
 
         out = capsys.readouterr().out
-        header = next(line for line in out.splitlines() if "coding" in line)
+        header = next(line for line in out.splitlines() if "tier" in line)
         columns = [c.strip() for c in re.split(r"\s{2,}", header.strip())]
-        assert columns == ["#", "model", "int", "coding", "$/M in"]
+        assert columns == ["#", "model", "tier", "version", "$/M in"]
+        assert "coding" not in out
 
-        rated = next(m for m in _claude_models() if m.intelligence_index is not None)
-        row = next(line for line in out.splitlines() if f" {rated.id} " in line)
-        assert f"{rated.intelligence_index:.1f}" in row
-
-    def test_models_without_an_intelligence_score_render_a_dash(self, state_file, capsys, monkeypatch):
-        from dataclasses import replace
+    def test_models_without_a_tier_or_price_render_a_dash(self, state_file, capsys, monkeypatch):
         from agent_notes.commands.config import model_columns
+        from agent_notes.domain.model import Model
         from agent_notes.registries import model_registry as mr
 
-        # A synthetic rated model with no intelligence index, so the assertion
-        # holds whatever the live catalog carries: a refresh can fill every gap in.
-        real = mr.load_model_registry().all()
-        template = next(m for m in real if "claude" in m.aliases or m.family == "claude")
-        gap = replace(template, id="synthetic-no-intelligence", coding_index=51.3,
-                      intelligence_index=None, provisional_coding_index=None,
-                      price_in=3.0)
-        patched = mr.ModelRegistry(real + [gap])
+        gap = Model(id="synthetic-no-tier", label="gap", family="claude", model_class="opus",
+                    aliases={"anthropic": "synthetic-no-tier"})
+        patched = mr.ModelRegistry(mr.load_model_registry().all() + [gap])
         monkeypatch.setattr(mr, "load_model_registry", lambda: patched)
         assert gap in _claude_models()
 
@@ -185,23 +176,7 @@ class TestRankedColumns:
 
         out = capsys.readouterr().out
         assert model_columns(gap) in out
-        assert "—" in model_columns(gap)
-        assert "0.0" not in model_columns(gap)
-
-    def test_unrated_models_render_a_dash(self, state_file, capsys):
-        from agent_notes.commands.config import model_columns
-
-        # No score at all — a provisional stand-in prints `78.1*`, not a dash.
-        unrated = [m for m in _claude_models() if m.rank_score is None]
-        assert unrated, "fixture assumption: the claude catalog has unrated models"
-
-        with _patch_state_file(state_file), \
-             patch("agent_notes.commands.config._apply_and_regenerate"):
-            role_model("orchestrator", cli_filter="claude")
-
-        out = capsys.readouterr().out
-        assert model_columns(unrated[0]) in out
-        assert "—" in model_columns(unrated[0])
+        assert model_columns(gap).split() == ["synthetic-no-tier", "—", "—", "—"]
 
 
 class TestMultiProviderOrdering:
@@ -214,23 +189,21 @@ class TestMultiProviderOrdering:
 
     def test_merged_list_is_globally_frontier_first(self):
         models = self._opencode_models()
-        rated = [m for m in models if m.rank_score is not None]
+        tiered = [m for m in models if m.tier is not None]
 
-        assert len(models) > len(rated), "fixture assumption: catalog has unrated models"
-        assert [m.rank_score for m in rated] == sorted(
-            (m.rank_score for m in rated), reverse=True
-        ), "merged multi-provider list must be sorted by capability, not by provider block"
-        assert all(m.rank_score is not None for m in models[:len(rated)]), \
-            "unrated models must sort last"
+        assert [m.tier for m in tiered] == sorted(m.tier for m in tiered), \
+            "merged multi-provider list must be sorted by tier, not by provider block"
+        assert all(m.tier is not None for m in models[:len(tiered)]), \
+            "untiered models must sort last"
 
     def test_providers_interleave_rather_than_forming_blocks(self):
-        families = [m.family for m in self._opencode_models() if m.coding_index is not None]
+        families = [m.family for m in self._opencode_models() if m.tier is not None]
         distinct_runs = sum(1 for a, b in zip(families, families[1:]) if a != b) + 1
 
-        assert set(families) == {"claude", "gpt"}, "fixture assumption: both providers rated"
+        assert set(families) == {"claude", "gpt"}, "fixture assumption: both providers tiered"
         assert distinct_runs > 2, (
-            f"rated models form {distinct_runs} provider run(s) — the two per-provider "
-            f"seed rankings were concatenated instead of merged: {families}"
+            f"tiered models form {distinct_runs} provider run(s) — the providers "
+            f"were concatenated instead of merged: {families}"
         )
 
     def test_printed_list_matches_the_merged_order(self, tmp_path, capsys):

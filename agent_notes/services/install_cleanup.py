@@ -227,6 +227,11 @@ def _owned(old: ScopeState, scope: str, project_path: Optional[Path], registry) 
 def is_claimed(path: Path, cli: str, claims: Claims) -> bool:
     """True when another install still uses *path* (a CLI's dir or config file, or a mirror entry)."""
     if _key(path.parent) == _key(_mirror_dir()):
+        # A dead link is used by nobody, whatever another install's manifest still lists: without this a
+        # skill the new release dropped lingers in the shared mirror while a second global install, not
+        # yet reinstalled, still records it.
+        if path.is_symlink() and not path.exists():
+            return False
         return claims.mirror_all or _key(path) in claims.mirror
     claimed = claims.paths.get(cli, set())
     return _key(path.parent) in claimed or _key(path) in claimed or _key(path) in claims.configs

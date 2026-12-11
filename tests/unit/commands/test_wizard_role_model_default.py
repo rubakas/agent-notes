@@ -2,30 +2,9 @@
 non-deprecated model its budget allows.
 
 All tests use a fixture ModelRegistry so catalog changes cannot force test changes.
-Fixture registries are built in rank order: the first model listed is rank 1.
 """
-import pytest
-
 from agent_notes.domain.model import Model
 from agent_notes.registries.model_registry import ModelRegistry
-
-
-def _make_model(id_, model_class, deprecated=False, coding_index=50.0, price_in=1.0):
-    """Build a minimal Model for use in fixture registries."""
-    return Model(
-        id=id_,
-        label=id_,
-        family="claude",
-        model_class=model_class,
-        aliases={"anthropic": id_},
-        deprecated=deprecated,
-        coding_index=coding_index,
-        price_in=price_in,
-    )
-
-
-def _make_registry(*models):
-    return ModelRegistry(list(models))
 
 
 class TestWizardRoleModelDefault:
@@ -57,9 +36,13 @@ class TestWizardRoleModelDefault:
 class TestCatalogRetention:
     """Models excluded from auto-selection must remain listable and pinnable."""
 
-    def test_claude_fable_5_still_in_registry(self):
-        """claude-fable-5 must remain in the catalog and be listable."""
-        from agent_notes.registries.model_registry import load_model_registry
-        registry = load_model_registry()
-        ids = registry.ids()
-        assert "claude-fable-5" in ids, "claude-fable-5 must still be present in the registry"
+    def test_untiered_model_stays_in_the_registry(self):
+        """A model no tiers rule matches is never auto-selected, but it is still
+        listable and can be pinned by id."""
+        untiered = Model(id="claude-test-untiered", label="u", family="claude",
+                         model_class="opus", aliases={"anthropic": "claude-test-untiered"},
+                         tier=None, price_in=1.0)
+        registry = ModelRegistry([untiered])
+
+        assert "claude-test-untiered" in registry.ids()
+        assert registry.get("claude-test-untiered") is untiered

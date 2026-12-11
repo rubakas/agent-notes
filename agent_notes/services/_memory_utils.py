@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 
 
-def _slug(title: str) -> str:
+def slugify(title: str) -> str:
     title = re.sub(r"^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\s*", "", title)
     title = re.sub(r"^\d{4}-\d{2}-\d{2}\s*", "", title)
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60]
@@ -15,8 +15,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M-%S")
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 
 def _today() -> str:

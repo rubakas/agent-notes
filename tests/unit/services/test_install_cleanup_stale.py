@@ -298,6 +298,7 @@ class TestClaimsOfOtherInstalls:
     def _mirror_entry(self, name, dist) -> Path:
         mirror = config.AGENTS_HOME / "skills"
         mirror.mkdir(parents=True, exist_ok=True)
+        (dist / "skills" / name).mkdir(parents=True, exist_ok=True)  # a live link: a dead one is nobody's
         (mirror / name).symlink_to(dist / "skills" / name)
         return mirror / name
 
@@ -309,6 +310,16 @@ class TestClaimsOfOtherInstalls:
         kept, dropped = self._mirror_entry("kept", dist), self._mirror_entry("dropped", dist)
         old = self._global_with_mirror(kept, dropped)
         state = State(global_install=old, global_installs={"work": self._global_with_mirror(kept)})
+
+        assert _stale(old, registry, claims=self._claims(state, registry)) == {dropped}
+
+    def test_a_dead_mirror_link_is_nobodys_even_when_another_install_records_it(self, env):
+        _home, dist, registry = env
+        kept, dropped = self._mirror_entry("kept", dist), self._mirror_entry("dropped", dist)
+        old = self._global_with_mirror(kept, dropped)
+        others = {"work": self._global_with_mirror(kept, dropped), "legacy": _scope(agents=[])}
+        state = State(global_install=old, global_installs=others)
+        (dist / "skills" / "dropped").rmdir()  # the new release no longer ships it
 
         assert _stale(old, registry, claims=self._claims(state, registry)) == {dropped}
 

@@ -2,9 +2,9 @@
 
 ## Overview
 
-AgentNotes is a **hub** that registers and installs AI agent configurations across multiple CLIs (Claude Code, OpenCode, GitHub Copilot, etc.). At its core, the engine reads declarative YAML (and, for models, JSON) files from four registries — **CLIs, Models, Roles, and Providers** — and orchestrates the build-and-install pipeline. Beyond the core engine, two subsystems handle **agent memory** (session notes, knowledge bases) and **cost tracking** (token/pricing accounting). The engine's promise: **adding a new CLI, model, role, agent, skill, or rule requires zero Python changes** — only drop a YAML file in the right data directory.
+AgentNotes is a **hub** that registers and installs AI agent configurations across multiple CLIs (Claude Code, OpenCode, GitHub Copilot, etc.). At its core, the engine reads declarative YAML (and, for models, JSON) files from four registries — **CLIs, Models, Roles, and Providers** — and orchestrates the build-and-install pipeline. Beyond the core engine, subsystems handle **agent memory** (session notes, knowledge bases, and the single brain) and **cost tracking** (token/pricing accounting). The engine's promise: **adding a new CLI, model, role, agent, skill, or rule requires zero Python changes** — only drop a YAML file in the right data directory.
 
-This document describes the 4-layer core architecture and two subsystems that enforce this promise.
+This document describes the 4-layer core architecture and the subsystems that enforce this promise.
 
 ---
 
@@ -51,7 +51,7 @@ AgentNotes is organized into four strictly layered packages. Dependencies flow *
 
 ## Subsystems
 
-Beyond the 4-layer core, two independent subsystems handle cross-cutting concerns:
+Beyond the 4-layer core, independent subsystems handle cross-cutting concerns:
 
 ### Memory Subsystem (`agent_notes/memory/`)
 
@@ -74,6 +74,12 @@ agent_notes/memory/
 │   └── transfer.py        # export/import
 └── __init__.py
 ```
+
+### Brain (`agent_notes/brain/`)
+
+One folder of Markdown notes for all projects (the source of truth) with a derived, rebuildable SQLite FTS5 index under `$XDG_CACHE_HOME/agent-notes/brain/`. It sits beside the memory subsystem, not inside it, and is reached from the rest of the program in two ways only: the `BrainBackend` registered in `memory/memory_backend.py` (which creates the folder and the index) and the hook command `agent-notes hook brain-*` (`commands/hook/__init__.py`, the one place that catches every error so a hook exits 0). The `agent-notes brain` command (`commands/brain.py`) is the user-facing CLI.
+
+**Allowed imports.** The brain imports the standard library, other `brain/` modules and the public names `services/_memory_utils.slugify` and `now_iso`. The only upward imports are lazy ones: `brain/settings.py` reads the state file (`services/state_store`) and the default folder (`config`), and `brain/index.py` asks `config` for `cache_dir` so that importing the brain never pulls in the installer. Nothing else in `brain/` imports `commands/`, `services/` or `memory/`.
 
 ### Plugin Layer (`agent_notes/registries/plugin_registry.py`, `agent_notes/data/plugins/`)
 

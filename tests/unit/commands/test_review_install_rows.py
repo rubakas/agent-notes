@@ -103,7 +103,20 @@ def test_choosing_obsidian_points_at_the_first_detected_vault(monkeypatch, tmp_p
     assert memory.backend == "obsidian"
     assert memory.path == str(tmp_path / "Vault" / "projects")
     row.cycle(1)
+    assert memory.backend == "brain"
+    row.cycle(1)
     assert (memory.backend, memory.path, memory.strategy) == ("local", "", "single-brain")
+
+
+def test_choosing_brain_defaults_to_the_agent_notes_brain_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    memory = MemoryConfig()
+    row = memory_row(tui_session(), memory)
+    row.cycle(1)
+    row.cycle(1)
+    assert memory.backend == "brain"
+    assert memory.path == str(tmp_path / "Obsidian" / "agent-notes-brain")
+    assert memory.strategy == "single-brain"
 
 
 def test_without_a_detected_vault_the_default_is_obsidian_agent_notes(monkeypatch, tmp_path):

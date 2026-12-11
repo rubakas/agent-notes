@@ -21,12 +21,21 @@ def _load_memory_config():
         print(
             f"Error: memory backend {backend!r} has been removed.\n"
             "Run `agent-notes config memory` to switch to a supported backend "
-            "(local or obsidian).",
+            "(local, obsidian or brain).",
             file=sys.stderr,
         )
         sys.exit(1)
     path = memory_dir_for_backend(backend, state.memory.path)
     return backend, path
+
+
+def refuse_for_brain(action: str, path) -> None:
+    """The old memory commands never act on the brain folder: say so and exit 1."""
+    import sys
+    print(f"`agent-notes memory {action}` is not available for the brain (folder: {path}). "
+          "The brain is managed with `agent-notes brain` (add, search, recall, reindex, status).",
+          file=sys.stderr)
+    sys.exit(1)
 
 
 def get_directory_size(path: Path) -> int:

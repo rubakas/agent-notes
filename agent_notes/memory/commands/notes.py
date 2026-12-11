@@ -7,6 +7,9 @@ from . import _common
 from ...config import MEMORY_DIR, Color
 
 
+_BRAIN_POINTER = "The brain is managed with `agent-notes brain` (add, search, recall, reindex, status)."
+
+
 def do_add(title: str, body: str, note_type: str = "context", agent: str = "", project: str = "", tags: Optional[list] = None, description: str = "") -> None:
     """Add a note to memory (obsidian backend)."""
     backend, path = _common._load_memory_config()
@@ -33,6 +36,9 @@ def do_add(title: str, body: str, note_type: str = "context", agent: str = "", p
         print(f"{Color.GREEN}Note saved: {note_path}{Color.NC}")
     else:
         import sys
+        if backend == "brain":
+            print("The brain stores notes through `agent-notes brain add`.", file=sys.stderr)
+            sys.exit(1)
         print("The `add` subcommand is for obsidian storage.", file=sys.stderr)
         print("For local storage, write files directly to the agent subdirectory.", file=sys.stderr)
         sys.exit(1)
@@ -41,6 +47,10 @@ def do_add(title: str, body: str, note_type: str = "context", agent: str = "", p
 def do_list() -> None:
     """List all agent memories with sizes."""
     backend, path = _common._load_memory_config()
+
+    if backend == "brain":
+        print(_BRAIN_POINTER)
+        return
 
     if backend == "obsidian":
         if path is None or not path.exists():
@@ -96,6 +106,10 @@ def do_size() -> None:
 def do_show(name: str) -> None:
     """Show memory contents for one agent (local) or category (obsidian)."""
     backend, path = _common._load_memory_config()
+
+    if backend == "brain":
+        print(_BRAIN_POINTER)
+        return
 
     if backend == "obsidian":
         if path is None:

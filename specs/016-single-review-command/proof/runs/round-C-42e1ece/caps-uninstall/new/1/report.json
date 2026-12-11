@@ -1,0 +1,241 @@
+{
+ "findings": [
+  {
+   "title": "Real uninstall never removes the caps",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "128-169,341-342",
+    "symbol": "_uninstall_session_hook"
+   },
+   "what": "`_uninstall_session_hook` runs after `uninstall_all` has closed its `replacing()` block, so `recorded_env()` returns `{}` and `remove_env_entries` removes nothing. `remove_install_state` then deletes the only ownership record.",
+   "why": "Every `agent-notes uninstall` leaves both subagent caps in settings.json for good, with no record left to remove them later.",
+   "fix": "Run the session-hook removal loop inside the replacing(scope_state) block, or pass scope_state.clis[name].settings_env explicitly.",
+   "trace": "read agent_notes/services/installer.py:128-169 and 341-342; install_ownership.py:208 resets _env on exit; uninstall_all callers at commands/install.py:228,248,268 do not wrap it in replacing.",
+   "evidence": "traced",
+   "severityReason": "Every production uninstall leaves both caps in settings.json and then deletes the only record, so the uninstall half of the feature never works.",
+   "sources": [
+    1,
+    6
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Test helper masks broken uninstall",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "55-58",
+    "symbol": "_uninstall"
+   },
+   "what": "The `_uninstall` helper wraps `_uninstall_session_hook` in `replacing()`, which production code never does around that call.",
+   "why": "The uninstall tests pass while a real uninstall removes nothing, so the blocking uninstall defect goes unnoticed.",
+   "fix": "Drive installer.uninstall_all (or commands.install.uninstall) in the helper instead of the bare hook function.",
+   "trace": "read tests/unit/services/test_subagent_caps.py:55-58; production callers installer.py:167/169 and install_cleanup.py:363/365 are all outside replacing.",
+   "evidence": "traced",
+   "severityReason": "The defect this helper hides, uninstall never removing the caps, is present in the change.",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Regenerate reads cwd settings for local caps",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/install_state_builder.py",
+    "line": 266,
+    "symbol": "_owned_env"
+   },
+   "what": "`_owned_env` resolves the local settings.json against the current directory, not `project_path`. `regenerate` calls `build_install_state` after its chdir block has exited.",
+   "why": "`regenerate` or `agent-notes config` on another project's install rebuilds its `settings_env` record from the wrong file and drops the project's cap record.",
+   "fix": "Resolve settings_path against project_path for local scope in _owned_env, or call build_install_state inside placement_dir.",
+   "trace": "read install_state_builder.py:266; install_plan.py:262 local home is relative; regenerate.py:92 chdir covers only 138-164, not the call at 182; config_review.py:330 passes project_path.",
+   "evidence": "traced",
+   "severityReason": "config_review.py:330 passes another project's path to regenerate, whose build_install_state call runs after the chdir block, so the record is rebuilt from the wrong file.",
+   "sources": [
+    0,
+    5
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Dropped Claude keeps caps, loses record",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/install_cleanup.py",
+    "line": "358-365",
+    "symbol": "remove_dropped_hooks"
+   },
+   "what": "`remove_dropped_hooks`, reached through `commit_install`, runs outside `replacing()`, so `recorded_env` returns `{}` for a Claude install dropped from a replacing install.",
+   "why": "A user who drops Claude in the wizard keeps the caps in settings.json, and the new state.json is written without their record.",
+   "fix": "Wrap remove_dropped_hooks in replacing(old) inside commit_install, where old is already computed.",
+   "trace": "read install_cleanup.py:358-365; install.py:108 and wizard/execute.py:189 replacing blocks end before commit_install (install.py:128, execute.py:314); _install_helpers.py:127-162 has no replacing.",
+   "evidence": "traced",
+   "severityReason": "Both production callers of commit_install run it after their replacing block has closed, so dropping Claude keeps the caps and loses their record.",
+   "sources": [
+    4
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Aborted install orphans caps on first install",
+   "severity": "major",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "19,210"
+   },
+   "what": "Ownership of keys written in this run lives only in the in-memory `_env_written`. An install that aborts after writing the caps but before state.json is saved leaves them unrecorded.",
+   "why": "The suggested rerun finds the keys already present and reclaims them only if the replaced install's record held them. On a first install, or an upgrade from a pre-caps install, the caps stay in settings.json and are never removed.",
+   "fix": "Treat keys at our exact value with no record as reclaimable on rerun, or persist intent before writing.",
+   "trace": "read settings_writer.py:19,210; install_state_builder.py:269 reclaims only via the prior record; _install_helpers.py:154-161 tells the user to rerun after a failed state write.",
+   "evidence": "traced",
+   "severityReason": "commit_install tells the user a failed state write is fixed by rerunning, but the rerun writes nothing and cannot reclaim the caps without a prior record.",
+   "sources": [
+    3
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Empty env now makes settings file removable",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "276-279",
+    "symbol": "_holds_nothing"
+   },
+   "what": "`_holds_nothing` now treats `env: {}` as removable, although agent-notes never leaves an empty env, so the docstring is false for env.",
+   "why": "A user-created empty `env` object is deleted along with the file and its backup, though the loss is of an empty object only.",
+   "fix": "Drop \"env\" from _holds_nothing's allowed keys; remove_env_entries already removes an emptied env.",
+   "trace": "read settings_writer.py:276-279; remove_env_entries pops an emptied env at settings_writer.py:232; drop_if_empty caller at installer.py:227.",
+   "evidence": "traced",
+   "severityReason": "Only an empty env object, which sets nothing, is lost, and the same deletion already happens to a user's empty hooks object.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Codex gate test never installs",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "208-212",
+    "symbol": "test_other_cli_gets_no_caps"
+   },
+   "what": "`test_other_cli_gets_no_caps` only asserts the yaml flag through `supports()` and never runs an install for codex.",
+   "why": "Removing the `supports(\"subagent_caps\")` gates in the installer would leave the test green, so env could leak into codex hooks.json unnoticed.",
+   "fix": "Run _install_session_hook for a codex backend and assert its hooks file has no env.",
+   "trace": "read tests/unit/services/test_subagent_caps.py:208-212; gates at installer.py:302 and 341.",
+   "evidence": "traced",
+   "severityReason": "The gate is present and correct in the change, so no codex-caps defect exists for the test to catch.",
+   "sources": [
+    10
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Reinstall tests bypass prior-record path",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "183-198"
+   },
+   "what": "The reinstall tests pass because the process-global `_env_written` persists between the two installs in one process. Deleting `_prior_env` or `prior.get(key) == value` in `_owned_env` would leave them green.",
+   "why": "A regression in the prior-record path would go unnoticed, although a real reinstall in a new process would drop the record.",
+   "fix": "Clear sw._env_written between the two _install calls (or in an autouse fixture) so ownership must come from _prior_env.",
+   "trace": "read tests/unit/services/test_subagent_caps.py:183-198; settings_writer.py:244 env_written_this_run returns the first run's keys; no test resets _env_written.",
+   "evidence": "traced",
+   "severityReason": "Moved to minor under the test rule: the defect the tests would catch is not in the change, since _prior_env reads the replaced install correctly today.",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Env removal not limited to cap keys",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": 224,
+    "symbol": "remove_env_entries"
+   },
+   "what": "`remove_env_entries` removes any key named in the state.json `settings_env` record, without limiting it to `SubagentCaps.ENV`.",
+   "why": "Once uninstall runs inside `replacing()`, a hand-edited state.json could make uninstall delete a foreign env key whose value matches.",
+   "fix": "Intersect written with SubagentCaps.ENV in remove_env_entries or in _backend_from_dict.",
+   "trace": "read settings_writer.py:224; install_state_builder.py:268 records only SubagentCaps.ENV keys; state_store.py _backend_from_dict keeps any str-valued key.",
+   "evidence": "traced",
+   "severityReason": "Unreachable today because recorded_env is always {} on production uninstall paths, and a foreign key must be hand-added to state.json with its exact value.",
+   "sources": [
+    7
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/services/install_ownership.py",
+    "line": 185
+   },
+   "problem": "The module global `_env` is a generic name for the per-CLI recorded env map and reads like os.environ.",
+   "fix": "Rename it to _recorded_env.",
+   "sources": [
+    11
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/services/install_state_builder.py",
+    "line": "251-256"
+   },
+   "problem": "`_prior_env` repeats the existing scope/project_path/profile_label parameter clump from get_scope, which predates this change.",
+   "fix": "Leave as is, or introduce a shared scope reference type separately.",
+   "sources": [
+    12
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 13,
+  "refuted": 0,
+  "answered": 0
+ }
+}

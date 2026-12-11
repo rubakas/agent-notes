@@ -1,6 +1,6 @@
 # Adding a New AI Model
 
-This guide shows how to add a new AI model to agent-notes' live catalog. Models are **not** individual YAML files per model — they are entries in a shared seed file (`agent_notes/data/catalog/seed.json`) plus glob-based rules (`agent_notes/data/catalog/rules.yaml`) that a loader composes into `Model` objects at runtime (`agent_notes.registries.catalog_loader.load_catalog`). Zero Python changes required, but the mechanics differ from "drop a YAML file" — see Section 2.
+This guide shows how to add a new AI model to agent-notes' live catalog. Models are **not** individual YAML files per model — they are entries in a shared seed file (`agent_notes/data/catalog/seed.json`) plus glob-based rules (`agent_notes/data/catalog/rules.yaml`) that a loader composes into `Model` objects at runtime (`agent_notes.registries.catalog_loader.load_catalog`). The seed is refreshed from the vendor documentation pages by `agent-notes models refresh`, so a new model normally needs no hand edit at all — see Section 2.
 
 ---
 
@@ -13,25 +13,21 @@ A **Model** (`agent_notes/domain/model.py`) has these fields. Some are supplied 
 | `id` | string | Seed `id`, normalized (anthropic: unchanged; openai: dots → dashes, e.g. `gpt-5.4` → `gpt-5-4`) | Unique identifier |
 | `label` | string | Seed `display_name` (anthropic) or derived from `id` (openai, e.g. `gpt-5.4-mini` → `GPT-5.4 Mini`) | Display name |
 | `family` | string | **DERIVED** — first `rules.yaml` `families` glob matching `id` | Brand grouping, e.g. `claude`, `gpt` |
-| `model_class` (`class`) | string | **DERIVED** — first `rules.yaml` `classes` glob matching `id` | Tier tag. For the *unpinned* budget+rank fallback on backends with `use_model_class: true` (currently only `claude`), this string — not the resolved alias — is written into the agent's `model:` frontmatter field |
+| `model_class` (`class`) | string | **DERIVED** — first `rules.yaml` `classes` glob matching `id` | Class tag. For the *unpinned* budget+rank fallback on backends with `use_model_class: true` (currently only `claude`), this string — not the resolved alias — is written into the agent's `model:` frontmatter field |
 | `aliases` | dict[str, str] | **DERIVED** — a single entry keyed by the seed provider block the model came from: `alias_transforms[provider].format(id=id, seed_id=seed_id)`, overridable per-model via `alias_overrides[provider][id]` | Provider-specific model id string |
 | `capabilities` | dict[str, bool] | **DERIVED** — `rules.yaml capabilities.default` merged with `capabilities.overrides[id]` | Feature flags (vision, long_context, tool_use, effort_support) |
-| `deprecated` | bool | **DERIVED** — `id in rules.yaml deprecated` | Soft preference in the selection ladder (see `model_resolver.py`); does not filter a model out entirely |
-| `rank` | int | Seed `rank` | Author-supplied ordering *within* a provider's block; NOT the global selection order — see below |
-| `coding_index` | float or `null` | Seed `coding_index` | Benchmark score, upstream data only — never hand-edited |
-| `provisional_coding_index` | float or `null` | `rules.yaml provisional_coding_index[id]` | Hand-curated stand-in for a model upstream has not rated yet |
-| `rank_score` (property) | float or `null` | `coding_index` if set, else `provisional_coding_index` | What ranking and automatic selection read: a model with no `rank_score` is never auto-selected |
-| `intelligence_index` | float or `null` | Seed `intelligence_index` | Benchmark score, informational |
-| `price_in` | float or `null` | Seed `price_in`, overridable per-model via `rules.yaml price_overrides[id].price_in` | USD per 1M input tokens; compared directly against `role.budget` |
+| `deprecated` | bool | Seed `deprecated` (from the vendor deprecations page), OR `id in rules.yaml deprecated` | Soft preference in the selection ladder (see `model_resolver.py`); does not filter a model out entirely |
+| `tier` | int or `null` | **DERIVED** — first `rules.yaml` `tiers` glob matching `id`; lower is better (1 = best) | Primary ranking key. A model with no tier is never auto-selected |
+| `version` (property) | tuple of ints | The integers in `id`: `claude-opus-5-5` → `(5, 5)`, `gpt-6-2-astra` → `(6, 2)` | Tie-break inside a tier: newer first, and `(5,) < (5, 1)` |
+| `price_in` | float or `null` | Seed `price_in`, overridable per-model via `rules.yaml price_overrides[id].price_in` | USD per 1M input tokens; compared directly against `role.budget`. A model with a `null` price is never auto-selected |
 | `price_out` | float or `null` | Seed `price_out`, overridable per-model via `rules.yaml price_overrides[id].price_out` | USD per 1M output tokens |
-| `context_length` | int or `null` | Seed `context_length` | Informational |
-| `created_at` | string or `null` | Seed `created_at` | Informational |
+| `context_length` | int or `null` | Seed `context_length` | Informational (Codex models have none) |
 
 **Key concepts:**
 
-- **A model's `aliases` dict always has exactly one entry**, keyed by the provider block it was loaded from in `seed.json` (`agent_notes/registries/catalog_loader.py:205`). There is no way to give one model multiple provider aliases (e.g. both `anthropic` and `bedrock`) today — see the Pitfalls section.
+- **A model's `aliases` dict always has exactly one entry**, keyed by the provider block it was loaded from in `seed.json` (`catalog_loader.models_from_seed`). There is no way to give one model multiple provider aliases (e.g. both `anthropic` and `bedrock`) today — see the Pitfalls section.
 
-- **`class` does not drive selection.** It is derived from `rules.yaml`'s `classes` globs and is rendered into frontmatter only on backends with `use_model_class: true` (currently `claude` alone). Automatic model selection is driven entirely by `role.budget` + `rank_score` (`coding_index`, or a provisional stand-in) — see Section 3 and `docs/ADD_ROLE.md`.
+- **`class` does not drive selection.** It is derived from `rules.yaml`'s `classes` globs and is rendered into frontmatter only on backends with `use_model_class: true` (currently `claude` alone). Automatic model selection is driven entirely by `tier`, `version`, `price_in` and `role.budget` — see Section 3 and `docs/ADD_ROLE.md`.
 
 - **Compatibility** is computed automatically: a model is compatible with a CLI iff the CLI's `accepted_providers` list contains the model's single alias-provider key. For example:
   - CLI: `accepted_providers: [anthropic, bedrock, vertex]`
@@ -40,56 +36,70 @@ A **Model** (`agent_notes/domain/model.py`) has these fields. Some are supplied 
 
 ---
 
-## Section 2: Step-by-Step — Add an entry to `agent_notes/data/catalog/seed.json`
+## Section 2: Adding a model
 
-There is no `agent_notes/data/models/` directory and no per-model YAML file. The live loader (`catalog_loader.load_catalog`, wired at `agent_notes/registries/model_registry.py:104-114`) reads exactly two files: `agent_notes/data/catalog/seed.json` (per-provider model data) and `agent_notes/data/catalog/rules.yaml` (glob rules that derive `family`/`class`/`aliases`/`capabilities`/`deprecated`). A file dropped at the old `data/models/<id>.yaml` path is never read by `load_model_registry()` in production — see "Legacy per-file loader" below for the one place that path still applies.
+There is no `agent_notes/data/models/` directory and no per-model YAML file. The live loader (`catalog_loader.load_catalog`, wired at `agent_notes/registries/model_registry.py::load_model_registry`) reads exactly two files: `agent_notes/data/catalog/seed.json` (per-provider model data) and `agent_notes/data/catalog/rules.yaml` (glob rules that derive `family`/`class`/`tier`/`aliases`/`capabilities`). A file dropped at the old `data/models/<id>.yaml` path is never read by `load_model_registry()` in production — see "Legacy per-file loader" below for the one place that path still applies.
 
-### Step 2.1: Add a provider entry to `seed.json`
+### Step 2.1: Refresh the seed — do not edit it by hand
 
-`seed.json` today has two provider blocks: `anthropic` and `openai` (`agent_notes/data/catalog/seed.json`). Adding a model already on one of those providers means appending an entry to its array:
+`seed.json` is written by the CLI from the vendor documentation pages (no key needed):
+
+```bash
+agent-notes models refresh --dry-run   # fetch, print the diff and the role table, write nothing
+agent-notes models refresh             # same, and write the cache
+agent-notes models freeze              # copy the cache into agent_notes/data/catalog/seed.json
+```
+
+`scripts/dev/update-models` runs `refresh` then `freeze` from the working-tree source (`--dry-run` stops after the preview). The sources are:
+
+| Provider | Models | Prices |
+|---|---|---|
+| `anthropic` | Every non-retired, non-limited-availability row of "All models" on `platform.claude.com/docs/en/about-claude/models/overview.md`; `deprecated` comes from `model-deprecations.md` | The same table (`Base tokens` columns) |
+| `openai` | The `slug="..."` blocks under "Recommended models" on `developers.openai.com/codex/models.md` | The "Standard pricing data" table on `developers.openai.com/api/docs/pricing.md` |
+
+Parsing lives in `agent_notes/registries/vendor_docs.py`. If a page loses its heading or table header, or yields no rows, refresh prints the URL and the missing anchor, exits 1 and writes nothing. A row with a missing field keeps the model with that field `null` and prints a stderr warning naming the id and the field. A table whose price column parses in no row (the price format changed), or a model priced in the previous catalog that comes back unpriced, fails the refresh with exit 1 and writes nothing. A price at or below 0 or above 1000 USD per 1M tokens is treated as missing. An id must match `^[a-z0-9][a-z0-9.-]*$` with no `..`; a Codex slug must start with `gpt-`; an id ending in a date is dropped. Dropped rows are reported as `warning:` lines.
+
+The file also carries a top-level `"schema": 2` marker next to `fetched_at` and `providers`. `models refresh` writes it and `models freeze` copies it and refuses a cache without it; the loader ignores a cache without it (with one warning) and uses the bundled seed.
+
+Each seed entry has exactly these fields:
 
 ```json
 {
-  "id": "claude-opus-5-1",
-  "display_name": "Claude Opus 5.1",
-  "coding_index": 79.2,
-  "intelligence_index": 51.0,
-  "price_in": 5.0,
-  "price_out": 25.0,
+  "id": "claude-fable-5-2",
+  "display_name": "Claude Fable 5.2",
+  "price_in": 8.0,
+  "price_out": 40.0,
   "context_length": 1000000,
-  "created_at": "2026-10-01",
-  "rank": 1
+  "deprecated": false
 }
 ```
 
-**Field explanations:**
+- **`id`** — Claude: `claude-` plus the model-page slug. Codex: the slug. For `anthropic` it becomes the registry `id` unchanged; for `openai` it is normalized (dots → dashes), e.g. `gpt-6.2-astra` → `gpt-6-2-astra`.
+- **`display_name`** — becomes `Model.label` for `anthropic`. For `openai` the label is derived from the id by `_derive_openai_label` (`gpt-6.2-astra` → `GPT-6.2 Astra`).
+- **`price_in` / `price_out`** — USD per 1M tokens. `price_in` is what `role.budget` is compared against. An unpriced model is never auto-selected, for any role.
+- **`deprecated`** — from the vendor status. A retired model is left out of the seed.
+- **`price_overrides`** — a block in `rules.yaml`, indexed by normalized registry id, that pins `price_in`/`price_out` on top of the seed (`catalog_loader._apply_price_overrides`). It is empty today. Use it, not a hand edit of `seed.json`, when a refreshed price is wrong: `~/.cache/agent-notes/catalog.json` is used instead of the bundled `seed.json` whenever its `fetched_at` is at least as new (`catalog_loader._load_seed`), while `rules.yaml` is read fresh every time. Cite a vendor page and the date for every entry.
 
-- **`id`** — the seed id. For `anthropic` it becomes the model's registry `id` unchanged. For `openai` it is normalized (dots → dashes) before becoming the registry `id`, e.g. `"gpt-5.5"` → `gpt-5-5`.
-- **`display_name`** (anthropic only) — becomes `Model.label` verbatim. openai has no `display_name`; its label is derived from `id` by `_derive_openai_label` (`"gpt-5.4-mini"` → `"GPT-5.4 Mini"`).
-- **`coding_index` / `intelligence_index`** — benchmark scores. `coding_index: null` (or omitted) makes the model ineligible for automatic selection (`_eligible()` in `model_resolver.py` requires a non-null `rank_score`) unless `rules.yaml provisional_coding_index` gives it a stand-in — it can still be reached by an explicit pin.
-- **`price_in` / `price_out`** — USD per 1M tokens. `price_in` is what `role.budget` is compared against.
-- **`price_overrides`** — a top-level block in `agent_notes/data/catalog/rules.yaml`, indexed by normalized registry id, that pins `price_in`/`price_out` on top of whatever the seed reports (`catalog_loader.py::_apply_price_overrides`). Two reasons to reach for it instead of editing `seed.json` directly: `seed.json` is machine-refreshed from OpenRouter by `models refresh` and would silently reintroduce a wrong price on the next refresh, and `~/.cache/agent-notes/catalog.json` is used instead of the bundled `seed.json` whenever its `fetched_at` is at least as new (`catalog_loader._load_seed`) — so a hand edit to `seed.json` that keeps its `fetched_at` can appear to do nothing on a machine with a fresh cache, while `rules.yaml` (and `price_overrides` with it) is read fresh every time and always wins. The live entry:
-  ```yaml
-  price_overrides:
-    gpt-5-6-sol:
-      price_in: 4.0
-      price_out: 20.0
-  ```
-  pins GPT-5.6 Sol to OpenAI's published $4.00/$20.00 rate after the OpenRouter-sourced seed reported $2.00/$10.00.
-- **`provisional_coding_index`** — a top-level block in `rules.yaml`, indexed by normalized registry id, giving a stand-in score to a model upstream has not rated yet. Without one, a new release can never become a role default until Artificial Analysis publishes a coding score. The stand-in is consulted only while the seed's `coding_index` is null (`Model.rank_score`), so the first refresh that brings a real score retires it with no edit; it never overwrites `coding_index`, so the class-tier bounds derived from Claude scores stay upstream data. Tables print it with a trailing `*` (`78.1*`). Pick a value just above the predecessor the model supersedes, and cite the check that found it unrated. The live entries:
-  ```yaml
-  provisional_coding_index:
-    claude-opus-5-5: 78.1    # just above claude-opus-5 (78.0)
-    claude-sonnet-5-5: 71.6  # just above claude-sonnet-5 (71.5)
-  ```
-  A model carrying one still belongs in `UNRATED_BY_DECISION` (`tests/unit/registries/test_catalog_class_tiers.py`) — it is unrated upstream.
-- **`rank`** — 1-based position within *this provider's* array. It does not by itself decide selection order across the whole catalog: `ModelRegistry` sorts every model globally by `rank_score` descending (`_frontier_key`), unrated models last. Keep `rank` consistent with `coding_index` ordering within a provider to avoid a confusing catalog.
-- **`created_at` / `context_length`** — informational, not consulted by selection logic.
+### Step 2.1b: What a new model needs by hand
 
-A brand-new **family** (not `claude-*` or `gpt-*`) needs two more things before it resolves:
+Usually nothing. The id is ranked by the first matching `tiers` glob in `rules.yaml`:
 
-1. A new top-level key under `"providers"` in `seed.json`, e.g. `"kimi": [...]`.
-2. A matching glob in `agent_notes/data/catalog/rules.yaml`'s `families:` and `classes:` lists — otherwise `catalog_loader._apply_family`/`_apply_class` raise `ValueError: No family rule matched '<id>'`. An `alias_transforms:` entry for the new provider key is optional (defaults to the id unchanged, `"{id}"`, if omitted).
+```yaml
+tiers:
+  - {match: "*fable*",     tier: 1}
+  - {match: "*opus*",      tier: 2}
+  - {match: "*sonnet*",    tier: 3}
+  - {match: "*haiku*",     tier: 4}
+  - {match: "gpt-*-astra", tier: 1}
+  - {match: "gpt-*-sol",   tier: 2}
+  - {match: "gpt-*-terra", tier: 3}
+  - {match: "gpt-*-luna",  tier: 4}
+```
+
+- A new version of a known tier (`claude-opus-6`, `gpt-7-sol`) matches an existing glob and is ranked by version, so it needs no edit.
+- A new tier name (`gpt-7-nova`) matches no glob: the model stays in the catalog but is never auto-selected, and `models refresh` prints ``<id>: matches no `tiers` rule in rules.yaml; it will not be auto-selected``. Add a `tiers` glob to rank it. Users can add their own in `~/.config/agent-notes/models.yaml`; user rules are checked first.
+- `class` has a catch-all for each family (`claude-*` and `gpt-*` → `sonnet`), so an unknown name still loads. A brand-new **family** (not `claude-*` or `gpt-*`) also needs a `families:` glob, otherwise `catalog_loader._apply_family` raises `ValueError: No family rule matched '<id>'`, plus a new top-level key under `"providers"` and, optionally, an `alias_transforms:` entry.
+- A model whose cache-read rate is not 0.1x of its input rate needs a `pricing.yaml` row and a `DECLARED_DEVIATIONS` entry in `tests/unit/cost/test_pricing_cache_rates.py`; without a row, cost reports bill the catalog base rates with standard cache multiples and warn.
 
 ### Step 2.2: Verify the files parse
 
@@ -106,26 +116,28 @@ python3 << 'EOF'
 from agent_notes.registries.model_registry import load_model_registry
 
 registry = load_model_registry()
-model = registry.get("claude-opus-5-1")
+model = registry.get("claude-opus-5-5")
 print(f"ID:       {model.id}")
 print(f"Label:    {model.label}")
 print(f"Family:   {model.family}")
 print(f"Class:    {model.model_class}")
 print(f"Aliases:  {model.aliases}")
-print(f"Coding index: {model.coding_index}")
+print(f"Tier:     {model.tier}")
+print(f"Version:  {model.version}")
 print(f"Price in: {model.price_in}")
 EOF
 ```
 
-Expected output (family/class are DERIVED from `rules.yaml`'s globs, not authored above):
+Expected output (family/class/tier are DERIVED from `rules.yaml`'s globs, not authored):
 ```
-ID:       claude-opus-5-1
-Label:    Claude Opus 5.1
+ID:       claude-opus-5-5
+Label:    Claude Opus 5.5
 Family:   claude
 Class:    opus
-Aliases:  {'anthropic': 'claude-opus-5-1'}
-Coding index: 79.2
-Price in: 5.0
+Aliases:  {'anthropic': 'claude-opus-5-5'}
+Tier:     2
+Version:  (5, 5)
+Price in: 4.0
 ```
 
 ### Legacy per-file loader (tests only)
@@ -153,24 +165,25 @@ Understanding the resolution chain helps verify your model works end-to-end.
      a. Load role from registry (e.g., "orchestrator" with budget=null)
      b. Filter to models compatible with the CLI's accepted_providers
         (model's single alias-provider key is in that list)
-     c. Walk a widening ladder over the catalog frontier (rank_score
-        descending): if the backend declares preferred_family, that family
+     c. Walk a widening ladder over the catalog frontier (tier, then
+        newer version): if the backend declares preferred_family, that family
         is tried first over the whole catalog and wins outright whenever it
         has any eligible model — only then does the ladder fall back to any
         family, and only then to deprecated models (with a stderr warning).
-        Default-check the first rated model priced at or under role.budget
+        Default-check the first model that has a tier and a price at or
+        under role.budget
      d. Show picker; user can accept the default or pick another
-     e. Write choice to state (e.g., {"orchestrator": "claude-opus-5-1"})
+     e. Write choice to state (e.g., {"orchestrator": "claude-fable-5-2"})
 
 4. Build time: generate agents
    → For each agent in agents.yaml:
      a. Get agent's role (e.g., "orchestrator")
      b. Look up state[scope].clis[cli].role_models["orchestrator"]
-        → Get model_id (e.g., "claude-opus-5-1")
+        → Get model_id (e.g., "claude-fable-5-2")
      c. Load model from registry
      d. Call model.resolve_for_providers(cli.accepted_providers)
         → Returns (provider, resolved_id)
-        → Example: ("anthropic", "claude-opus-5-1")
+        → Example: ("anthropic", "claude-fable-5-2")
      e. Load frontmatter template
      f. Render frontmatter with model_id = resolved_id
      g. Write agent file with frontmatter + prompt
@@ -178,15 +191,15 @@ Understanding the resolution chain helps verify your model works end-to-end.
 
 ### Example: automatic selection for `orchestrator`
 
-`orchestrator`'s `budget` is `null` (unbounded), so the resolver walks the frontier and picks whichever rated model has the highest `coding_index` that the backend can serve — today that is `claude-fable-5-1` (`coding_index: 81.6`, rank 1 in the `anthropic` seed block), not the model with `class: opus`. `class` is not consulted at all in this decision.
+`orchestrator`'s `budget` is `null` (unbounded), so the resolver walks the frontier and picks the first model that has a tier and a known price and that the backend can serve: the best tier, newest version first. Today that is the newest `fable` for a Claude-family backend and the newest `astra` for Codex. `class` is not consulted at all in this decision.
 
 ```
 # For a Claude backend (accepted_providers includes "anthropic"):
-#   - claude-fable-5-1 is rated and unbounded budget accepts any price
+#   - the newest fable model has tier 1 and a price
 #     → automatic pick for "orchestrator", no explicit pin needed
-# For a backend whose accepted_providers has no overlap with claude-fable-5-1's
-# single alias ("anthropic"), the resolver keeps walking the frontier to the
-# next rated, servable model.
+# For a backend whose accepted_providers has no overlap with that model's
+# single alias provider, the resolver keeps walking the frontier to the
+# next tiered, priced, servable model.
 ```
 
 ### Known limitation: one shared `dist/` across scopes
@@ -203,27 +216,24 @@ Understanding the resolution chain helps verify your model works end-to-end.
 agent-notes list models
 ```
 
-`list_models()` groups by provider (each provider's `rank` is only meaningful within its own block) and renders every model through the shared `model_columns` helper — the same columns the wizard and `config role-model` use:
+`list_models()` groups by provider and prints each provider in registry order (tier, then newest version), through the shared `model_columns` helper — the same columns the wizard and `config role-model` use:
 
 ```
 Models (N):
 
   anthropic (M):
-    rank  model                          int  coding    $/M in
-       1  claude-fable-5-1              53.4    81.6      10.00
-       2  claude-opus-5                 50.7    78.0       5.00
-       3  claude-fable-5                49.7    76.5      10.00
-       ...
-       X  claude-opus-5-1               51.0    79.2       5.00
+    model                        tier  version    $/M in
+    claude-fable-5-2                1      5.2      8.00
+    claude-fable-5-1                1      5.1     10.00
+    ...
 
   openai (K):
-    rank  model                          int  coding    $/M in
-       1  gpt-5-6-sol                    47.1    77.4       2.00
-       2  gpt-6-astra                    52.8    76.9      10.00
-       ...
+    model                        tier  version    $/M in
+    gpt-6-2-astra                   1      6.2      8.00
+    ...
 ```
 
-A model with `coding_index: null` prints `—` in the `coding` column and is never auto-selected — unless it has a `provisional_coding_index`, which prints with a trailing `*` (e.g. `78.1*`) and ranks it like a real score; `list models` then prints a one-line legend under the table.
+A model with no tier prints `—` in the `tier` column and is never auto-selected; one with no price prints `—` under `$/M in` and is never auto-selected either.
 
 ### 4.2 Run wizard with new model
 
@@ -233,19 +243,18 @@ agent-notes install
 
 **Step 1:** Select OpenCode (`accepted_providers: [anthropic, openai]`, `preferred_family: claude`)
 
-**Step 2:** For "orchestrator" role (`budget: null`), the wizard's radio list is a flat list of compatible models rendered through `model_columns` (columns: model id, `int`, `coding`, `$/M in` — `class` is not shown). The pre-checked default is whichever rated model the backend can serve with the highest `coding_index` — today `claude-fable-5-1`:
+**Step 2:** For "orchestrator" role (`budget: null`), the wizard's radio list is a flat list of compatible models rendered through `model_metrics` (columns: model id, `tier`, `version`, `$/M in` — `class` is not shown). The pre-checked default is the model `select_model_for_role` returns: the best tier, newest version, with a price:
 ```
 CLI           OpenCode
 Role          Orchestrator
 Description   Plans and delegates complex multi-step tasks...
-   model                          int  coding    $/M in
-  1) [*] claude-fable-5-1        53.4    81.6      10.00
-  2) [ ] claude-opus-5-1         51.0    79.2       5.00
-  3) [ ] claude-opus-5           50.7    78.0       5.00
+                                  tier  version    $/M in
+  1) [*] claude-fable-5-2            1      5.2      8.00
+  2) [ ] claude-fable-5-1            1      5.1     10.00
   ...
 ```
 
-`class` is not part of this decision at all — `claude-fable-5-1`'s `class` is `fable`, not `opus`, and it is still the default, and is not displayed in the picker. `worker` (`budget: 2.0`) or `scout` (`budget: 1.0`) would instead default to the highest-`coding_index` rated model priced at or under their respective ceilings — for `worker` on a `claude`-family-preferring backend, that is `claude-sonnet-5-5` (provisional `71.6`, `price_in: 2.0`), since every pricier Sonnet/Opus lineage is either deprecated or over budget.
+`class` is not part of this decision at all. `worker` (`budget: 2.0`) or `scout` (`budget: 0.5`) default to the best-tier, newest model priced at or under their ceilings: on a `claude`-family-preferring backend that is the newest `sonnet` for `worker` and the newest `haiku` for `scout`.
 
 Note: the wizard skips the `orchestrator` role entirely for the `claude` backend specifically — "Claude Code controls its own lead model via `/model`" (`agent_notes/commands/wizard/__init__.py:174-178`) — so this role/backend pairing only appears for backends other than `claude`.
 
@@ -254,7 +263,7 @@ Note: the wizard skips the `orchestrator` role entirely for the `claude` backend
 You can change model assignments post-install:
 
 ```bash
-agent-notes set role orchestrator claude-opus-5-1 --cli opencode
+agent-notes set role orchestrator claude-fable-5-2 --cli opencode
 # Updates state.json and regenerates affected agents
 ```
 
@@ -321,7 +330,7 @@ So a model only reaches `codex` if it came from the seed's `openai` block (or a 
 
 **Problem:** You expect a new `class: flash` model to become the default pick for a role because you assume `class` is compared against something on the role.
 
-**Symptom:** The model is or isn't auto-selected based purely on `rank_score` (`coding_index`, or a provisional stand-in) + `role.budget` — `class` never enters the decision. `class` affects only what gets written into the agent's `model:` frontmatter field, and only for the *unpinned* budget+rank fallback on backends with `use_model_class: true` (currently `claude` alone): there, `model:` is rendered as the bare class string (e.g. `sonnet`) instead of the resolved alias. Every other backend, and every explicit pin (state or `set role`) regardless of backend, always renders the exact alias string. The wizard's model picker itself never displays `class` at all (see Section 4.2).
+**Symptom:** The model is or isn't auto-selected based purely on `tier`, `version`, `price_in` + `role.budget` — `class` never enters the decision. `class` affects only what gets written into the agent's `model:` frontmatter field, and only for the *unpinned* budget+rank fallback on backends with `use_model_class: true` (currently `claude` alone): there, `model:` is rendered as the bare class string (e.g. `sonnet`) instead of the resolved alias. Every other backend, and every explicit pin (state or `set role`) regardless of backend, always renders the exact alias string. The wizard's model picker itself never displays `class` at all (see Section 4.2).
 
 **Solution:** To change a role's default pick, adjust `role.budget` (see `docs/ADD_ROLE.md`) — not the model's `class`.
 
@@ -349,7 +358,7 @@ So a model only reaches `codex` if it came from the seed's `openai` block (or a 
 
 ## Catalog refresh
 
-`agent_notes/data/catalog/seed.json` carries a `fetched_at` timestamp and is refreshed by a separate `models refresh` workflow driven by `rules.yaml`'s `filter:` block (per-provider `allow`/`exclude` globs). Refreshing the catalog, deprecating models, and cost tracking are live today (`rank`, `coding_index`, `price_in`/`price_out`, `deprecated` are all read by the resolver and cost subsystem) — this is no longer future work. Do not add a per-model YAML file expecting it to participate in a refresh; only `seed.json` and `rules.yaml` are refreshed.
+`agent_notes/data/catalog/seed.json` carries a `fetched_at` timestamp and is refreshed by `agent-notes models refresh` followed by `agent-notes models freeze` (Section 2). The `update-models` GitHub workflow runs the same two commands weekly and opens a PR when a model is added or removed, or when a `deprecated`, `price_in` or `price_out` value changes (`scripts/ci/catalog-gate.py`). The PR body carries the refresh diff and the role each backend resolves to before and after. Do not add a per-model YAML file expecting it to participate in a refresh; only `seed.json` and `rules.yaml` are read.
 
 ---
 
@@ -384,12 +393,12 @@ Default is `true` (`capabilities.default.effort_support`). Setting it `false` un
 
 ## Checklist
 
-- [ ] Added an entry to the right provider block in `agent_notes/data/catalog/seed.json` (`id`, `coding_index`, `price_in`, `price_out`, `rank`, ...)
+- [ ] Ran `agent-notes models refresh --dry-run`: the model is in the diff and no warning names it (a missing-tier warning means a `tiers` glob is needed; a missing-price warning means the vendor page has no price row yet)
 - [ ] `id` matches an existing `families:`/`classes:` glob in `rules.yaml`, or new globs were added for it
 - [ ] If the provider needs a non-default alias format, added an `alias_overrides` (or `alias_transforms`) entry in `rules.yaml`
 - [ ] The model's alias-provider key matches at least one CLI's `accepted_providers`
   - Check with: `python3 -c "from agent_notes.registries.cli_registry import load_registry; [print(c.name, c.accepted_providers) for c in load_registry().all()]"`
-- [ ] `coding_index` set (or explicitly left `null` if genuinely unrated) — a `null` model is never auto-selected unless it gets a `rules.yaml provisional_coding_index` entry
+- [ ] The model has a `tier` and a `price_in`; without both it is never auto-selected
 - [ ] Ran `agent-notes list models` and saw the new model under its provider
 - [ ] Ran `agent-notes install` and the model appears in step 2 for compatible CLIs
 

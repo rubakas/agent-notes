@@ -204,11 +204,11 @@ class TestUninstallRemovesAllHooksAndPermissions:
         assert session_start_hooks, "SessionStart hooks must exist after install"
 
         # Memory-bridge hook (obsidian backend)
-        assert _has_hook(settings, "SessionStart", Hooks.MEMORY_BRIDGE), \
+        assert _has_hook(settings, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE)), \
             "Memory-bridge SessionStart hook must be installed for obsidian backend"
 
         # PreCompact memory-bridge hook
-        assert _has_hook(settings, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE), \
+        assert _has_hook(settings, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)), \
             "PreCompact memory-bridge hook must be installed for obsidian backend"
 
         # Stop cost-report hook
@@ -257,11 +257,11 @@ class TestUninstallRemovesAllHooksAndPermissions:
                     f"agent-notes SessionStart hook '{cmd}' was not removed"
 
         # Memory-bridge hook gone
-        assert not _has_hook(settings_after, "SessionStart", Hooks.MEMORY_BRIDGE), \
+        assert not _has_hook(settings_after, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE)), \
             "Memory-bridge SessionStart hook must be removed by uninstall"
 
         # PreCompact memory-bridge hook gone
-        assert not _has_hook(settings_after, "PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE), \
+        assert not _has_hook(settings_after, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)), \
             "PreCompact memory-bridge hook must be removed by uninstall"
 
         # Stop cost-report hook gone

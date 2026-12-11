@@ -9,6 +9,8 @@ from ...config import MEMORY_DIR, BACKUP_DIR, Color
 def do_export() -> None:
     """Copy memories to agent-notes/memory-backup/."""
     backend, path = _common._load_memory_config()
+    if backend == "brain":
+        _common.refuse_for_brain("export", path)
 
     if path is None:
         path = MEMORY_DIR
@@ -39,6 +41,8 @@ def do_export() -> None:
 def do_import() -> None:
     """Restore from agent-notes/memory-backup/."""
     backend, path = _common._load_memory_config()
+    if backend == "brain":
+        _common.refuse_for_brain("import", path)
 
     if path is None:
         path = MEMORY_DIR

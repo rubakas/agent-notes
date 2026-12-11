@@ -20,15 +20,15 @@ def list_clis() -> None:
 
 
 def list_models() -> None:
-    """Print the catalog grouped by provider, each provider in its own rank order.
+    """Print the catalog grouped by provider, each provider in registry order.
 
-    `rank` is per-provider data, so mixing providers into one list would make the
-    numbers read as a single sequence they are not. Providers print in name order
-    (anthropic, then openai). Columns come from the shared `model_columns`
-    helper, so this table matches the wizard's and `config role-model`'s.
+    Providers print in name order (anthropic, then openai). Within a provider the
+    order is the registry's: tier, then newest version. Columns come from the
+    shared `model_columns` helper, so this table matches the wizard's and
+    `config role-model`'s.
     """
     from ..registries.model_registry import load_model_registry
-    from .config import model_columns, MODEL_COLUMNS_HEADER, PROVISIONAL_LEGEND
+    from .config import model_columns, MODEL_COLUMNS_HEADER
 
     models = load_model_registry().all()
     by_provider: Dict[str, list] = {}
@@ -38,14 +38,11 @@ def list_models() -> None:
 
     print(f"Models ({len(models)}):")
     for provider in sorted(by_provider):
-        provider_models = sorted(by_provider[provider], key=lambda m: m.rank)
+        provider_models = by_provider[provider]
         print(f"\n  {provider} ({len(provider_models)}):")
-        print(f"    {'rank':>4}  {MODEL_COLUMNS_HEADER}")
+        print(f"    {MODEL_COLUMNS_HEADER}")
         for m in provider_models:
-            print(f"    {m.rank:>4}  {model_columns(m)}")
-
-    if any(m.coding_index is None and m.provisional_coding_index is not None for m in models):
-        print(f"\n  {PROVISIONAL_LEGEND}")
+            print(f"    {model_columns(m)}")
 
 
 def list_roles() -> None:

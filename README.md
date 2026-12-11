@@ -17,8 +17,8 @@ agent-notes doctor
 > No `pipx`? Use `uv tool install agent-notes` instead, or see **Troubleshooting: externally-managed-environment** below.
 
 **What's Included**
-- 20 specialized AI subagents (Opus reasons, Sonnet executes, Haiku explores); browser-tester is Claude Code only, OpenCode and Codex use the manual fallback
-- 26 on-demand skills (Rails, Docker, Git, Kamal, Process)
+- 22 subagents: 20 specialized ones (Opus reasons, Sonnet executes, Haiku explores) and the two internal steps of `/review`, `review-step` and `review-prove`; browser-tester is Claude Code only, OpenCode and Codex use the manual fallback
+- 27 on-demand skills (Rails, Docker, Git, Kamal, Process)
 - Global rules and guardrails (including a ban on AI self-attribution in commits/PRs)
 - Agent memory with 3 storage options (Local, Obsidian, Wiki)
 - Configuration for Claude Code, OpenCode, and GitHub Copilot
@@ -80,6 +80,8 @@ With venv:
 source .venv/bin/activate
 agent-notes uninstall && pip uninstall agent-notes && pip install agent-notes && agent-notes install
 ```
+
+**Moving to the single `/review`.** Reinstalling is the whole upgrade: `agent-notes install` removes the `code-review` skill link and the old `commands/review.md` link it placed earlier, and installs the `review` skill with the `review-step` and `review-prove` agents. Afterwards `ls ~/.claude/commands` shows no `review.md` and `ls ~/.claude/skills` shows `review` and no `code-review`. A `review.md` command you wrote yourself, or an edited copy, is not touched; delete it by hand if it still shadows `/review`. Things agent-notes did not place stay yours to remove: hand-made links in `~/.claude/skills` or `~/.claude/agents` from an earlier private review setup (`branch-review`, `dual-review`, `pr-review`, `pr-review-loop`, `standards-review`, `spec-analyst`, `standards-reviewer`), and a separate review plugin you may have installed earlier, whose review `/review` replaces and which you can uninstall in Claude Code once `/review` works. Only a reinstall removes the dropped skill and command: `agent-notes build` or `regenerate` alone leaves them in place, so run `agent-notes install` (add `--yes` without a terminal). Be aware that a reinstall currently also resets any per-agent effort pins you set by hand; set them again afterwards. A second global install (a profile) that lists the dropped skill in the shared `~/.agents/skills` no longer keeps its dead link there. If you used an earlier PR-review setup, copy its two per-repository files, the config (`<owner>__<repo>.json`) and the landmines notes (`<owner>__<repo>.landmines.md`), into `~/.config/agent-notes/review/repos/`; a repository without them gets a template from `/review <n>` (see Pull requests below). Reviews now write to `<repo>/.claude/tmp/review/<run-id>/` and no longer to `<repo>/.af-review/`; the old folders are not read or removed, and you can delete them. Nothing outside your own machine needs to change.
 
 ### Reinstalling
 
@@ -259,6 +261,8 @@ Specialized subagents with hierarchical model strategy: **Opus 4.8 reasons (high
 | explorer | scout | haiku | Fast file discovery, pattern search |
 | analyst | scout | haiku | Requirements translation, acceptance criteria |
 | tech-writer | scout | haiku | READMEs, API docs, changelogs |
+| review-step | scout | haiku | One read-only step of `/review`; started by the skill, not by hand |
+| review-prove | worker | sonnet | Runs one reproduction for `/review` when the user asks to prove; started by the skill |
 
 **4 roles, 20 agents, 3 model tiers.** The tiered model strategy optimizes cost: Opus reasons ($5/$25 per 1M tokens in/out), Sonnet executes ($3/$15), Haiku scouts ($1/$5). A premium `fable` tier ($10/$50) is available for explicit pinning, but no role defaults to it.
 
@@ -321,6 +325,8 @@ Agents accumulate knowledge across sessions. Choose a backend during `agent-note
 - **`local`** (default) — Plain markdown in `~/.claude/agent-memory/<agent>/`. No external tools. Simple, portable.
 - **`obsidian`** — Notes in an external Obsidian vault, with categories: `Patterns/`, `Decisions/`, `Mistakes/`, `Context/`, `Feedback/`, `Sessions/`. Includes YAML frontmatter and `[[wikilinks]]`. Choose a storage strategy at setup: `single-brain` (one shared vault across all projects, default) or `per-project` (notes organized under `<vault>/<project-name>/`).
 
+- **`brain`** (preview, Claude Code only) — One folder of Markdown notes for all projects, with a local search index and automatic session digests. Choose `Brain (preview)` in the Memory row; the default folder is `~/Obsidian/agent-notes-brain`. See `docs/BRAIN-DEMO.md`.
+
 **To reconfigure after install:**
 ```bash
 agent-notes install                      # review screen on existing install; replaces configuration
@@ -340,6 +346,18 @@ agent-notes memory size               # disk usage
 agent-notes memory reset [agent]      # clear memory (confirmation required)
 agent-notes memory export             # back up to memory-backup/
 agent-notes memory import             # restore from memory-backup/
+```
+
+### Brain (preview)
+
+**Storage:** `<brain>/<project>/` for each project, `<brain>/_global/` for global notes. The index is `~/.cache/agent-notes/brain/index.sqlite` and can be rebuilt from the notes.
+
+```bash
+agent-notes brain add <title> [--type T] [--scope S] [--source S] --body-file -   # body on stdin
+agent-notes brain search <query> [--all-projects] [--limit N] [--json]
+agent-notes brain recall              # newest notes for this project
+agent-notes brain reindex             # rebuild the index from the files
+agent-notes brain status              # paths, counts and index health
 ```
 
 ### Obsidian
@@ -366,7 +384,7 @@ agent-notes memory import             # restore from memory-backup/
 <details>
 <summary>Skills</summary>
 
-26 on-demand knowledge modules across Rails, Docker, Kamal, Git, and Process. Run `agent-notes list skills` for the current list, or browse `agent_notes/data/skills/`. For additional workflows (brainstorming, test-driven development, writing skills), see the complementary [Superpowers](https://github.com/obra/superpowers) plugin.
+27 on-demand knowledge modules across Rails, Docker, Kamal, Git, and Process. Run `agent-notes list skills` for the current list, or browse `agent_notes/data/skills/`. For additional workflows (brainstorming, test-driven development, writing skills), see the complementary [Superpowers](https://github.com/obra/superpowers) plugin.
 
 The session context hook auto-generates a skill index from SKILL.md frontmatter at install time, so agents always know what skills are available without loading full skill content. This keeps context overhead low while maintaining skill discoverability.
 
@@ -376,6 +394,29 @@ The session context hook auto-generates a skill index from SKILL.md frontmatter 
 Use the rails-models skill to help with this association
 Load the docker-compose skill for multi-service setup
 ```
+
+### `/review`
+
+One command reviews a branch, a pull request or the changes since a ref. It only reads: it never edits code and never posts to GitHub.
+
+```
+/review                  # the current branch against its base
+/review 123              # pull request 123 of this repository (also its URL)
+/review since main       # the changes since a ref
+/review loop             # an hourly watcher over open pull requests (loop stop, loop status)
+```
+
+**What it does.** A brief of the change, then seven reviewers (correctness, security, blast radius, test falsifiability, delivery, standards, spec) work in parallel. The security step profiles the repository with a script and goes deep only on the attack classes that apply: an offline command-line tool gets no network or browser checks. A separate verifier then tries to refute every claim against the files, and the verdict line is computed by code from what survives, never written by a model. Delivery and spec run when a spec source is found (an issue named in a commit, a spec file under `docs/`, `specs/` or `.scratch/`). A very large change is reviewed in parts.
+
+**Reading the result.** The report is `<repo>/.claude/tmp/review/<run>/report.md` for a branch or a range, and `<repo>/tmp/<n>-review/report-<date>-<head8>.md` for a pull request; the answer prints its path. It starts with the verdict: `MERGE`, `FIX THEN MERGE` (a new major finding or a blocking question), `DO NOT MERGE` (a new critical finding) or `READINESS NOT ESTABLISHED` (a step failed or a claim could not be verified; this is never read as clean). Findings that were there before the change do not set the verdict. Each finding names its evidence: `traced` (the path from entry to wrong outcome was read, with file and line), `run` (a reproduction was executed and its command is shown) or `needs-validation`. A finding that needs validation sets no verdict and is listed apart, with the command or experiment that would settle it. A dimension that did not run is "not examined", never "clean".
+
+**Cost and time.** Single recorded runs of the quality gate (one run per case, so a rough guide and not a benchmark): a small change with one defect took about 165,000 to 170,000 tokens and 4 minutes; a change with one or two defects in a medium-sized repository 330,000 to 420,000 tokens and 7 to 11 minutes; the largest recorded change (the brain work, reviewed whole) about 1.1 million tokens and 18 minutes. The verifier runs on the strongest model and is most of the cost.
+
+**Prove option.** Say "prove" or "reproduce" with the request (`/review since main, prove the findings`) and the review also runs a small reproduction of each critical or major finding it introduced, up to five, one short agent each, one attempt of five minutes. A finding whose reproduction fails is kept and says so. The limits: the agents use Bash, which cannot be confined to a directory, so they are only told to work in a temporary copy outside the repository, to keep HOME and the network out of it, and the review's `Working tree` check reports a change to the repository afterwards; a write elsewhere is not detected. It runs only on the session's own repository, never on a pull request or a fork, and it needs the `review-prove` agent that `agent-notes install` places.
+
+**Pull requests.** `/review <n>` uses a throwaway worktree per pull request and the repository's config in `~/.config/agent-notes/review/repos/<owner>__<repo>.json` (setup, suite and lint commands, which run the pull request's own code, so on a fork they do not run unless the config says so). When the file is missing, `/review <n>` writes a template there (`state.mjs init-config`: setup, suite and lint empty), prints its path and the three fields to fill, and stops; with the three left empty the review still runs and its Checks row reads `none configured`. Reports stay on disk under `tmp/pr-review/`.
+
+It replaces the earlier `code-review` skill and the old `/review` command; `agent-notes install` removes both. The model does not start it by itself: type `/review`.
 
 ### Core skills addressing failure modes
 
@@ -594,7 +635,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ADD_CLI.md](docs/ADD_CLI
 
 ## Inspired by
 
-- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) — an earlier "wiki" memory backend implemented his compile-once, query-forever knowledge pattern with structured page types and ingest/query/lint operations. It has since been removed in favor of the Obsidian backend (`local` and `obsidian` are the only supported backends today)
+- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) — an earlier "wiki" memory backend implemented his compile-once, query-forever knowledge pattern with structured page types and ingest/query/lint operations. It has since been removed in favor of the Obsidian backend (`local`, `obsidian` and `brain` are the supported backends today)
 - [Matt Pocock's skills repo](https://github.com/mattpocock/skills) — Skill format (SKILL.md per directory), failure-mode table (misalignment, broken code, architectural degradation), and 16 engineering/productivity skills vendored from the upstream repo, reviewed for prompt-injection before import. Provenance, sync commit, and per-skill local modifications are tracked in [`THIRD_PARTY_SKILLS.yaml`](THIRD_PARTY_SKILLS.yaml).
 
 ## License

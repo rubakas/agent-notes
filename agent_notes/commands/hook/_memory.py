@@ -23,6 +23,8 @@ def _load_memory_index() -> Optional[str]:
 
         if backend == "obsidian":
             index_file = Path(path) / Obsidian.INDEX
+        elif backend == "brain":
+            return None  # the brain injects its own recall through its own hooks
         else:
             # local and any unknown backends: use Index.md at root
             index_file = Path(path) / "Index.md"

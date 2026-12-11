@@ -1,0 +1,387 @@
+{
+ "codeReviewFindings": [
+  {
+   "title": "Wrapper name and duplicate local import",
+   "claim": "Standards: `_main` is an uninformative name and `StateUnreadable` is imported twice locally.",
+   "file": "agent_notes/cli.py",
+   "line": "207-216, 356",
+   "quote": "from .services.state_store import StateUnreadable",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit; the import appears in main() at cli.py:208 and again in _main() at cli.py:356, and naming is style only, so nit stands.",
+   "probes": {
+    "guard": "No lint rule in the repo prevents it. cli.py:208 imports inside main() and cli.py:356 inside _main(); the second is needed only because the first is local to the function.",
+    "reachability": "Every CLI invocation runs main() at cli.py:207 and then _main() at cli.py:216.",
+    "remedy": "A single module-level import in cli.py would serve both the except clause at :211 and the one at :359. Rename _main to something like _dispatch.",
+    "callers": "main() is the console entry point, and the test file calls main() through _run.",
+    "scope": "Both are added lines in the diff (material diff lines 16, 24, 32) of commit a121eb0."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  },
+  {
+   "title": "Help text and plan docs now stale",
+   "claim": "The `--reconfigure` help text and docs/ENGINE_PLAN.md:496, :652 and :717 still say reconfigure clears state and a shape mismatch returns None, which the change makes false.",
+   "file": "agent_notes/cli.py",
+   "line": "236-237",
+   "quote": "help=\"Clear existing state for this scope and open the review screen\")",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/cli.py",
+     "line": "236-237",
+     "remedySafe": true,
+     "remedyNote": "The help text still says the state is cleared. install.py:96-99 now only prints 'Reinstalling over' and replaces the entry at the final write."
+    },
+    {
+     "file": "docs/ENGINE_PLAN.md",
+     "line": 496,
+     "remedySafe": true,
+     "remedyNote": "Line 496 reads '`--reconfigure` = clears state, re-runs wizard, installs.' The up-front clear was removed in the diff."
+    },
+    {
+     "file": "docs/ENGINE_PLAN.md",
+     "line": 652,
+     "remedySafe": true,
+     "remedyNote": "Line 652 reads 'clears the scope's state entry, runs wizard'. The rewording is text only and safe."
+    },
+    {
+     "file": "docs/ENGINE_PLAN.md",
+     "line": 717,
+     "remedySafe": true,
+     "remedyNote": "Line 717 reads 'return None and let the user re-run install', but load_state now raises StateUnreadable (state_store.py:52-53)."
+    },
+    {
+     "file": "docs/ENGINE_PLAN.md",
+     "line": "378, 579, 586",
+     "remedySafe": true,
+     "remedyNote": "The same 'return None' claim also appears at lines 378, 579 and 586, which the finding did not list."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. These are documentation and help strings, so a reader is misled but no data changes. minor stands.",
+   "probes": {
+    "guard": "No test or check compares the help or the docs with the behaviour. Searched ENGINE_PLAN.md for 'reconfigure' and 'None': the stale lines are 378, 496, 579, 586, 652 and 717.",
+    "reachability": "The help shows on `agent-notes install --help`. ENGINE_PLAN.md is design documentation.",
+    "remedy": "Reword the help to 'replace this scope's state entry' and update the six ENGINE_PLAN lines to say the loader raises StateUnreadable.",
+    "callers": "cli.py:368 passes reconfigure only to install(). The wizard path at cli.py:375 ignores the flag, which predates this change.",
+    "scope": "The lines themselves are unchanged. They became false through the diff's removal of remove_install_state (material 101-103) and the added raise in load_state (material 229-230)."
+   },
+   "correctedWording": "The --reconfigure help (cli.py:236-237) and docs/ENGINE_PLAN.md:496 and :652 still say reconfigure clears state first. ENGINE_PLAN.md:378, :579, :586 and :717 still say an unparseable or mismatched file returns None, and the change made both claims false.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Up-front state read aliased inconsistently",
+   "claim": "Standards: `load_current_state` is aliased as `_snapshot` and called only for its side effect, which is inconsistent with the other call sites.",
+   "file": "agent_notes/commands/doctor.py",
+   "line": "192-193",
+   "quote": "from ..services.state_store import load_current_state as _snapshot",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/commands/doctor.py",
+     "line": "192-193",
+     "remedySafe": true,
+     "remedyNote": "It is aliased as _snapshot, and doctor.py:199 then imports load_current_state again without the alias."
+    },
+    {
+     "file": "agent_notes/commands/wizard/orchestrator.py",
+     "line": "36-37",
+     "remedySafe": true,
+     "remedyNote": "This site calls load_current_state() bare and discards the result, so the two precheck sites use different idioms."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "nit",
+   "severityRationale": "The worker proposed nit. This is purely about naming and idiom, and behaviour is identical at both sites, so nit stands.",
+   "probes": {
+    "guard": "No shared guard helper exists. Grep for load_current_state in doctor.py shows lines 192, 199, 204 and 238.",
+    "reachability": "Every `doctor` run reaches diagnose() at doctor.py:190, and every wizard install reaches orchestrator.py:37.",
+    "remedy": "Add a named helper in state_store, such as require_readable_state(), and call it at both sites.",
+    "callers": "diagnose() is called from doctor() at doctor.py:264. _interactive_install is called from interactive_install at orchestrator.py:29.",
+    "scope": "Both are added lines in the diff (material 48-49 and 171-172) of commit a121eb0."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  },
+  {
+   "title": "Memory hooks go silent on unreadable state",
+   "claim": "Coverage gap: the blast radius did not trace memory-bridge or precompact-memory-bridge; traced here, they swallow StateUnreadable and now silently emit no memory index where they used to fall back to local memory.",
+   "file": "agent_notes/commands/hook/_memory.py",
+   "line": "15-35",
+   "quote": "    except Exception:\n        return None",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. The outcome is a missing context block in a Claude session, with no state written or lost, and the fallback it replaces could point at the wrong backend anyway. minor stands.",
+   "probes": {
+    "guard": "_memory.py:34 catches Exception, so nothing reaches cli main(). memory/commands/_common.py:15 calls load_state, which now raises, while :16-17 handled only the None case.",
+    "reachability": "The hooks _memory_bridge (hook/__init__.py:118) and _precompact_memory_bridge (:141) call _load_memory_index on every session start and every compaction.",
+    "remedy": "Catch StateUnreadable in _load_memory_index and emit a one-line warning to stderr, or fall back to local explicitly.",
+    "callers": "hook/__init__.py:118 and :141 are the production hook handlers.",
+    "scope": "_memory.py is unchanged. The behaviour shift comes from the added `raise StateUnreadable(file_path, e) from e` (material line 230) in a121eb0."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  },
+  {
+   "title": "Reconfigure renders old pins, records none",
+   "claim": "`--reconfigure` no longer clears the scope first, so build() renders the old role_models/role_efforts pins into dist/ while build_install_state records empty pins, and the next install or regenerate silently reverts to package defaults.",
+   "file": "agent_notes/commands/install.py",
+   "line": "96-140",
+   "quote": "        build(scope=scope, project_path=project_path, profile_label=profile_label)",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. build() at install.py:106 reads the existing scope's pins (build.py:134, rendering.py:369). install() then calls build_install_state without role_models, and install_state_builder.py:109-115 and :201-211 write a scope entry with empty pins. state.json and dist/ therefore disagree, and the next build silently drops the user's pins. That is wrong data written on a reachable path (`install --local --reconfigure`), and no guard prevents it.",
+   "probes": {
+    "guard": "None found. install.py:96-99 only prints a message now, and build_install_state at :131-139 receives no role_models.",
+    "reachability": "`agent-notes install --local --reconfigure` routes to install() at cli.py:365-368 when a local scope entry with pins exists.",
+    "remedy": "Pass the existing scope's role_models and role_efforts into build_install_state, or render with explicit empty pins so dist/ matches what is recorded.",
+    "callers": "install() is called from cli.py:367 and from doctor.py:255 (--fix).",
+    "scope": "The diff removes `remove_install_state(scope, project_path, profile_label=profile_label)` under `if existing and reconfigure:` (material 101-104) in a121eb0."
+   },
+   "correctedWording": "The merged Standards note says the `except StateUnreadable: raise` guard appears eight times. It appears seven times: install.py:71, 107, 141, 209, 229 and 251, plus cli.py:359.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Mid-run unreadable state skips wizard hooks",
+   "claim": "A StateUnreadable raised after the orchestrator pre-check is swallowed by `except Exception`, so the PreToolUse credential-guard hook, SessionStart hook and stale allow-entry cleanup are silently skipped, state is not recorded, and the wizard exits 0.",
+   "file": "agent_notes/commands/wizard/execute.py",
+   "line": "251-283",
+   "quote": "        except Exception:\n            pass",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. Rule applied: guard. orchestrator.py:37 `load_current_state()  # an unreadable state.json stops the run before anything renders` reads the same file before any work starts. Inside the process nothing writes state.json before execute.py:253, and save_state is atomic (state_store.py:88-89). The swallow is therefore reached only if another party corrupts state.json mid-run, and the new module docstring declares concurrent runs unsupported. The failure to write state is also not silent, because execute.py:283 prints a warning. Lowered to minor.",
+   "probes": {
+    "guard": "orchestrator.py:37 prechecks the state before session_factory() at :41. save_state writes the tmp file and then calls os.replace (state_store.py:88-89).",
+    "reachability": "Reached only if state.json becomes unreadable between orchestrator.py:37 and installer.py:207, which is inside _install_session_hook, called from execute.py:253.",
+    "remedy": "Add `except StateUnreadable: raise` before the `except Exception` blocks at execute.py:255 and :282.",
+    "callers": "The only caller of _execute_install is orchestrator.py:153, and _install_session_hook is called at execute.py:253 and installer.py:86.",
+    "scope": "execute.py is unchanged. The swallow now matters because of the added raise in load_state (material line 230) in a121eb0."
+   },
+   "correctedWording": "Only if state.json becomes unreadable after the precheck at orchestrator.py:37, which needs a concurrent external edit, does installer.py:207 raise StateUnreadable. execute.py:255 then swallows it and skips the SessionStart and PreToolUse hooks. execute.py:282 swallows the second raise with a printed warning, and the wizard exits 0.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Broad excepts swallow mid-run StateUnreadable",
+   "claim": "After the precheck, StateUnreadable in the wizard, config review and regenerate is swallowed by broad except blocks (orchestrator.py:125, execute.py:255/282, config_review.py:332, regenerate.py:178) instead of exiting 2.",
+   "file": "agent_notes/commands/wizard/orchestrator.py",
+   "line": "120-126",
+   "quote": "    except Exception as e:\n        return str(e) or type(e).__name__",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/commands/wizard/orchestrator.py",
+     "line": 125,
+     "remedySafe": true,
+     "remedyNote": "_render's build() is reached only after the precheck at :37, so StateUnreadable gets here only through a mid-run change. Re-raising is safe."
+    },
+    {
+     "file": "agent_notes/commands/wizard/execute.py",
+     "line": "255, 282",
+     "remedySafe": true,
+     "remedyNote": "Both handlers sit after the precheck and catch the second raises from installer.py:207 and install_state_builder.py:60."
+    },
+    {
+     "file": "agent_notes/commands/config_review.py",
+     "line": 332,
+     "remedySafe": true,
+     "remedyNote": "The handler wraps regenerate right after record_install_state(working) at :325, so only a concurrent edit makes the read fail."
+    },
+    {
+     "file": "agent_notes/commands/regenerate.py",
+     "line": 178,
+     "remedySafe": true,
+     "remedyNote": "The unguarded load_state at regenerate.py:45 runs first, so :178 catches only a second read that fails mid-run."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. Each site sits behind an earlier unguarded read (orchestrator.py:37, regenerate.py:45), so it is reachable only through a concurrent edit. minor stands.",
+   "probes": {
+    "guard": "The first reads are unguarded and do exit 2: orchestrator.py:37 and regenerate.py:45. The swallowing handlers catch only later re-reads.",
+    "reachability": "Reached only if state.json becomes unreadable between the first read and a later one in the same run, which needs an external edit. save_state is atomic (state_store.py:89).",
+    "remedy": "Add `except StateUnreadable: raise` ahead of each broad handler, as install.py does.",
+    "callers": "_render is called at orchestrator.py:45, 48, 82 and 89. apply_changes is the config save path. regenerate is called from the CLI and config_review.py:330.",
+    "scope": "The handlers predate this change, since those files are not in the changed-file list. The raise they now swallow is added at material line 230 in a121eb0."
+   },
+   "correctedWording": "Only when state.json changes to unreadable mid-run, after the first unguarded read at orchestrator.py:37 or regenerate.py:45, do the broad handlers at orchestrator.py:125, execute.py:255/282, config_review.py:332 and regenerate.py:178 swallow StateUnreadable instead of exiting 2.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Docstring snapshot claim contradicts code",
+   "claim": "The new docstring (and install.py:39 comment) claims each run reads state once and writes that snapshot back, but install re-reads state at least five times and the final write comes from a fresh read in build_install_state.",
+   "file": "agent_notes/services/state_store.py",
+   "line": "1-5",
+   "quote": "Concurrent installs are unsupported: each run reads state.json once, works from\nthat snapshot and writes it back whole at the end.",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "all-sites-verified",
+   "sites": [
+    {
+     "file": "agent_notes/services/state_store.py",
+     "line": "3-4",
+     "remedySafe": true,
+     "remedyNote": "The docstring says state is read once. install() reads it at install.py:40, build.py:134, rendering.py:375, installer.py:207 and install_state_builder.py:60."
+    },
+    {
+     "file": "agent_notes/commands/install.py",
+     "line": 39,
+     "remedySafe": true,
+     "remedyNote": "The comment calls the read at :40 the snapshot, but `state` from :40 is never written back. The final write uses the fresh read in build_install_state:60."
+    }
+   ],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. This is a misleading comment that could steer a future edit, but it does not change runtime behaviour. minor stands.",
+   "probes": {
+    "guard": "No code enforces a single read. Grep found load_state calls at build.py:134, rendering.py:375/511, installer.py:99/207 and install_state_builder.py:60.",
+    "reachability": "Every install() run performs these reads.",
+    "remedy": "Reword the docstring: concurrent runs are unsupported, and each command may re-read state.json and writes the latest read back at the end.",
+    "callers": "install() is called from cli.py:367 and doctor.py:255.",
+    "scope": "The docstring and the comment are added lines (material 182-186 and 84) in a121eb0."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  },
+  {
+   "title": "Symlinked or unsearchable state reads as absent",
+   "claim": "`Path.exists()` treats a dangling or looping state.json symlink (and EACCES on Python 3.13+) as absent, so install replaces the symlink with a fresh single-scope state via os.replace and uninstall cleans defaults, against the new fail-closed contract.",
+   "file": "agent_notes/services/state_store.py",
+   "line": "47-48",
+   "quote": "    if not file_path.exists():\n        return None",
+   "verdict": "PARTIAL",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "pre-existing",
+   "kind": "defect",
+   "severity": "major",
+   "severityRationale": "The worker proposed major, and it stands. A dangling or looping symlink reads as absent. install then writes a fresh state, and os.replace at state_store.py:89 replaces the link. uninstall cleans the default locations instead of refusing. The path is reachable today and has a concrete wrong outcome, the fail-closed check is bypassed, and no guard covers it. Narrowed: the EACCES case on Python 3.13+ applies only to an unsearchable parent directory. There save_state's write fails as well and is reported as a warning (install.py:144), so only the uninstall clean remains.",
+   "probes": {
+    "guard": "None found. load_state at state_store.py:47 uses exists(), which follows the link, and treats False as a fresh machine. Python >=3.11 is required (pyproject.toml:12).",
+    "reachability": "Any command run while state.json is a symlink to a missing or looping target, for example a dotfiles link to an unmounted volume.",
+    "remedy": "Return None only when os.lstat raises FileNotFoundError. A link that exists but fails to read should raise StateUnreadable.",
+    "callers": "load_state is called from install.py:40, the uninstall paths (install.py:154, 187), installer.py:99 and every command touched by the change.",
+    "scope": "The `if not file_path.exists(): return None` lines are unchanged context in the state_store.py hunk (material 218-219), so they predate a121eb0."
+   },
+   "correctedWording": "A dangling or looping state.json symlink makes Path.exists() return False, so load_state returns None. install then replaces the link through os.replace with a fresh state, and uninstall cleans the defaults. On Python 3.13+ an unsearchable parent directory also reads as absent, but there the write fails, so only uninstall acts on it.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Doctor test passes without the precheck",
+   "claim": "The doctor case cannot tell whether diagnose()'s new up-front `_snapshot()` exists, because the later `load_state()` calls in `check_version_drift` and `_check_session_hook` raise the same exit 2.",
+   "file": "tests/unit/commands/test_install_state_fail_closed.py",
+   "line": "112-133",
+   "quote": "        (\"doctor\",),",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. Rule applied: test. The defect the test would catch, a missing up-front read in diagnose(), is not present in the change: doctor.py:193 calls `_snapshot()`. Even without it the first check raises before any fix, so minor stands.",
+   "probes": {
+    "guard": "No other test asserts that diagnose stops before print_summary. If doctor.py:193 is deleted on paper, check_stale_files raises at _checks.py:20, the exit code is still 2 and the assertions at test lines 129-133 hold.",
+    "reachability": "The test runs `agent-notes doctor` through main(), reaching diagnose('global') at doctor.py:264.",
+    "remedy": "Patch print_summary, or the first check, to record that it was reached, then assert it was not.",
+    "callers": "_snapshot is called from diagnose(), and diagnose is the production path for the doctor command.",
+    "scope": "The test file was added in a121eb0 (history: 'A tests/unit/commands/test_install_state_fail_closed.py')."
+   },
+   "correctedWording": "The doctor case (test lines 112-133) cannot detect removal of `_snapshot()` at doctor.py:193. Without it, the first raise comes from check_stale_files, through _load_scope_state at _checks.py:20, and gives the same exit 2. Likewise, the `except StateUnreadable: raise` clauses in install() and uninstall() are never exercised, because install.py:40 and install.py:154 raise first.",
+   "evidence": "traced"
+  },
+  {
+   "title": "TUI test exercises no changed code",
+   "claim": "The TUI-session test raises StateUnreadable itself inside TuiSession, an unchanged class, so it passes with every source edit in the diff reverted, and it never touches the `_render` path that swallows exceptions inside the session.",
+   "file": "tests/unit/commands/test_install_state_fail_closed.py",
+   "line": "176-199",
+   "quote": "                raise StateUnreadable(tmp_path / \"state.json\", ValueError(\"boom\"))",
+   "verdict": "CONFIRMED",
+   "citationAccurate": true,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed major. Rule applied: test. The defect this test would catch is an unrestored terminal when StateUnreadable escapes a session, and the change does not contain it. orchestrator.py:37 reads state before session_factory() at :41, and _render swallows exceptions at orchestrator.py:125, so production never raises StateUnreadable through a TuiSession. A hollow test with no present defect is minor.",
+   "probes": {
+    "guard": "No other test drives a real StateUnreadable through the session. TuiSession (services/tui/session.py) is not in the changed-file list.",
+    "reachability": "In production StateUnreadable is raised at orchestrator.py:37, before the session opens at :41. Inside the session, _render (:120-126) catches it.",
+    "remedy": "Drive _interactive_install with a fake session and corrupt state.json mid-run, then assert both the exit code and the restore order.",
+    "callers": "TuiSession is used through open_session at orchestrator.py:11 and :41. The test constructs it directly.",
+    "scope": "The test file was added in a121eb0, and services/tui/session.py is absent from the changed files."
+   },
+   "correctedWording": "The TUI-session test raises StateUnreadable by hand inside an unchanged TuiSession. Reverting every behavioural edit in the diff still leaves it passing. Only deleting the StateUnreadable class breaks it, at import. It never exercises _render, which swallows exceptions at orchestrator.py:125.",
+   "evidence": "traced"
+  },
+  {
+   "title": "Uninstall assertion cannot detect cleaning",
+   "claim": "The uninstall cases assert `not (project/\".claude\").exists()` in a sandbox that never creates installed files, so the test cannot detect uninstall cleaning files when state is unreadable.",
+   "file": "tests/unit/commands/test_install_state_fail_closed.py",
+   "line": "121-133",
+   "quote": "        assert not (project / \".claude\").exists()",
+   "verdict": "CONFIRMED",
+   "citationAccurate": false,
+   "evidenceBasis": "file-content",
+   "remedyScope": "single-site",
+   "sites": [],
+   "scope": "introduced",
+   "kind": "defect",
+   "severity": "minor",
+   "severityRationale": "The worker proposed minor. Rule applied: test. The defect the test should catch, uninstall cleaning files before refusing, is not present in the change: install.py:154 and :187 read state before installer.uninstall_all runs. minor stands.",
+   "probes": {
+    "guard": "No other test plants installed files. The sandbox fixture (test lines 34-54) creates only the home, pkg and project dirs, never .claude.",
+    "reachability": "The uninstall argv cases run main() into uninstall(), and _resolve_overrides_from_state at install.py:154 raises before uninstall_all.",
+    "remedy": "Plant files under project/.claude and HOME/.claude before the run, then assert they still exist afterwards.",
+    "callers": "uninstall() is the production path from cli.py:379-382.",
+    "scope": "The test file was added in a121eb0. The cited 391-403 are material.md line numbers, and the file lines are 121-133."
+   },
+   "correctedWording": "",
+   "evidence": "traced"
+  }
+ ],
+ "readsOutsideRoot": []
+}

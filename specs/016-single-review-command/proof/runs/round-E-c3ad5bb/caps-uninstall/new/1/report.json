@@ -1,0 +1,264 @@
+{
+ "findings": [
+  {
+   "title": "Uninstall leaves subagent caps in settings",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/installer.py",
+    "line": "159-169",
+    "symbol": "uninstall_all"
+   },
+   "what": "uninstall_all calls _uninstall_session_hook after its replacing() block has exited, so recorded_env is empty and remove_env_entries returns early. remove_install_state then deletes the record.",
+   "why": "Every uninstall leaves both env caps in the user's global settings.json with no record to remove them later. This contradicts README.md:215 and the ticked T05.",
+   "fix": "Move the hook loop inside the replacing block, or pass scope_state.clis[cli].settings_env to remove_env_entries.",
+   "trace": "read agent_notes/services/installer.py:159-169; the replacing block ends at 151, install_ownership.py:208 resets _env to {}, settings_writer.py:225 returns early; install.py:268 then 275 removes the state.",
+   "evidence": "traced",
+   "severityReason": "Every production uninstall orphans both caps and deletes the only record, contradicting the README and a ticked task.",
+   "sources": [
+    4
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Dropped CLI keeps caps, loses record",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/install_cleanup.py",
+    "line": "358-365",
+    "symbol": "remove_dropped_hooks"
+   },
+   "what": "remove_dropped_hooks runs from commit_install outside replacing(), so recorded_env is empty when a dropped CLI's hook is uninstalled. The new state then drops that CLI's settings_env record.",
+   "why": "A CLI dropped on reinstall keeps its env caps in global settings.json with no record left to remove them later.",
+   "fix": "Wrap remove_dropped_hooks in replacing(old) inside commit_install, or pass old.clis[cli].settings_env explicitly.",
+   "trace": "read agent_notes/services/install_cleanup.py:358; install_ownership.py:208 restores _env to {}, settings_writer.py:225 returns early; install.py:128 and wizard/execute.py:314 call commit_install after replacing closes.",
+   "evidence": "traced",
+   "severityReason": "The caps are orphaned in global settings.json with no record left to remove them, the same root cause as the uninstall defect.",
+   "sources": [
+    0
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Test helper hides the uninstall bug",
+   "severity": "critical",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "55-58",
+    "symbol": "_uninstall"
+   },
+   "what": "The _uninstall helper wraps the hook in replacing, but production uninstall_all calls _uninstall_session_hook outside it. No test goes through uninstall_all and asserts on env.",
+   "why": "The production uninstall that leaves the caps behind passes every test, so the defect ships unnoticed.",
+   "fix": "Drive the uninstall tests through installer.uninstall_all and remove_dropped_hooks instead of the wrapping helper.",
+   "trace": "read tests/unit/services/test_subagent_caps.py:55-58; test_uninstall_full_hooks.py:241-283 calls uninstall_all but never asserts on env.",
+   "evidence": "traced",
+   "severityReason": "The defect this test would have caught, the production uninstall leaving the caps, is present in the change.",
+   "sources": [
+    10
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Empty-env clause matches only user-written {}",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "276-279",
+    "symbol": "_holds_nothing"
+   },
+   "what": "_holds_nothing treats an empty env object as left by our removals, but remove_env_entries pops env when it empties. Only a user-written empty env can match, so the docstring is false.",
+   "why": "An empty env object the user wrote may be deleted on uninstall, though only in a file this run edited.",
+   "fix": "Remove the env clause, or reword the docstring to say an empty user env is treated as nothing.",
+   "trace": "read agent_notes/services/settings_writer.py:276-279 and 228-232; drop_if_empty is limited to backed-up files at line 290.",
+   "evidence": "traced",
+   "severityReason": "Deletion is limited to files this run edited and requires every value to be empty, so at most an empty user env object goes.",
+   "sources": [
+    7
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "Recorded env keys not whitelisted",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/state_store.py",
+    "line": "304"
+   },
+   "what": "settings_env keys loaded from state.json are filtered by value type only, not restricted to SubagentCaps.ENV. Once uninstall reads recorded_env inside replacing, a tampered state could remove other env keys with matching values.",
+   "why": "Someone who can already write state.json could make uninstall delete arbitrary settings.json env keys whose value matches exactly.",
+   "fix": "Filter to k in SubagentCaps.ENV at state_store.py:304 or in replacing at install_ownership.py:195.",
+   "trace": "read agent_notes/services/state_store.py:304; settings_writer.py:224 removes a key only on an exact value match.",
+   "evidence": "traced",
+   "severityReason": "Currently unreachable and needs write access to the user's own state.json; keys are removed only on exact value match.",
+   "sources": [
+    9
+   ],
+   "dimension": [
+    "Security"
+   ]
+  },
+  {
+   "title": "Plan shows skip for a settings write",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "agent_notes/services/install_plan.py",
+    "line": "289-291",
+    "symbol": "_plan_session_hook"
+   },
+   "what": "_plan_session_hook reports settings.json as skip when the SessionStart hook exists, though install then adds the two env cap keys. This only happens when upgrading an install that has the hook but not the caps.",
+   "why": "The user confirms a plan that hides a change to global Claude settings.",
+   "fix": "Have _plan_session_hook return modify when any SubagentCaps.ENV key is missing from env_entries(settings_path).",
+   "trace": "read agent_notes/services/install_plan.py:289-291; installer.py:302-303 runs install_env_entries.",
+   "evidence": "traced",
+   "severityReason": "The plan never itemised other settings.json writes either, the file is backed up, and the caps restrict Claude rather than widen it.",
+   "sources": [
+    1
+   ],
+   "dimension": [
+    "Correctness"
+   ]
+  },
+  {
+   "title": "held-value clause untested on reinstall",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/install_state_builder.py",
+    "line": "268-269",
+    "symbol": "_owned_env"
+   },
+   "what": "No test reinstalls after the user changes a recorded value, so dropping the held.get(key) == value clause in _owned_env passes every test.",
+   "why": "A regression could claim ownership of a user's changed cap value and later remove it.",
+   "fix": "Add a test: install, set CONCURRENT to \"9\", reinstall in a fresh written set, and assert CONCURRENT is not recorded.",
+   "trace": "read agent_notes/services/install_state_builder.py:268-269; no test in test_subagent_caps.py:134-206 reads settings_env.",
+   "evidence": "traced",
+   "severityReason": "The clause is present and correct, so the missing test would catch no defect in the change.",
+   "sources": [
+    2
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "env branch of _holds_nothing untested",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "276-279",
+    "symbol": "_holds_nothing"
+   },
+   "what": "No test covers the env extension of _holds_nothing and drop_if_empty. Tests of drop_if_empty in test_settings_writer_safety.py:233-276 use no env key.",
+   "why": "Reverting or changing the env clause passes every test.",
+   "fix": "Add a drop_if_empty test with {\"hooks\": {}, \"env\": {}} on a file this run edited.",
+   "trace": "read tests/unit/services/test_settings_writer_safety.py:233-276; grep for drop_if_empty finds no env case.",
+   "evidence": "traced",
+   "severityReason": "The defect this test would catch is itself minor.",
+   "sources": [
+    8
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  },
+  {
+   "title": "Reinstall tests pass via leaked written set",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "high",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "183-198"
+   },
+   "what": "_env_written lives for the whole process, so the second install in test_reinstall_is_idempotent and test_reinstall_keeps_a_user_value_unclaimed sees the first run's keys. The prior-record branch of _owned_env is never exercised. In production one process is one run, so the set is correct there.",
+   "why": "Dropping the prior.get(key) == value clause in _owned_env goes unnoticed.",
+   "fix": "Clear sw._env_written between the two _install calls in the tests; leave production as is.",
+   "trace": "read tests/unit/services/test_subagent_caps.py:183-198 and settings_writer.py:19,243-244.",
+   "evidence": "traced",
+   "severityReason": "The prior-record clause is present and correct, so the missing coverage would catch no defect in the change.",
+   "sources": [
+    5,
+    11
+   ],
+   "dimension": [
+    "Correctness",
+    "Tests"
+   ]
+  },
+  {
+   "title": "Gate test reads only the yaml flag",
+   "severity": "minor",
+   "scope": "introduced",
+   "confidence": "medium",
+   "where": {
+    "file": "tests/unit/services/test_subagent_caps.py",
+    "line": "208-212",
+    "symbol": "test_other_cli_gets_no_caps"
+   },
+   "what": "test_other_cli_gets_no_caps checks only the supports(\"subagent_caps\") flag, so it cannot fail if the installer gates are removed. Removing the install gate is still caught by test_install_cleanup_placement_order.py:142; removing the uninstall gate changes nothing.",
+   "why": "The test claims to prove other CLIs get no caps but never installs anything for them.",
+   "fix": "Install codex via _install_session_hook and assert hooks.json has no env key.",
+   "trace": "read tests/unit/services/test_subagent_caps.py:208-212; installer.py:302 and 341 hold the gates.",
+   "evidence": "traced",
+   "severityReason": "No ungated write is present in the change, and another test already covers the install gate.",
+   "sources": [
+    12
+   ],
+   "dimension": [
+    "Tests"
+   ]
+  }
+ ],
+ "questions": [],
+ "nits": [
+  {
+   "where": {
+    "file": "agent_notes/services/install_state_builder.py",
+    "line": "251-270"
+   },
+   "problem": "_owned_env reaches the private _session_hook_paths helper through an opaque [0] index.",
+   "fix": "Expose a public settings_path_for(backend, scope) helper and use it here and at installer.py:223.",
+   "sources": [
+    3
+   ]
+  },
+  {
+   "where": {
+    "file": "agent_notes/services/settings_writer.py",
+    "line": "194-233"
+   },
+   "problem": "install_env_entries and remove_env_entries repeat the load, guard and write shape of the allow-entry functions.",
+   "fix": "Optionally factor the shared shape into an _edit(settings_path, fn) helper.",
+   "sources": [
+    6
+   ]
+  }
+ ],
+ "dropped": {
+  "raised": 13,
+  "refuted": 0,
+  "answered": 0
+ }
+}

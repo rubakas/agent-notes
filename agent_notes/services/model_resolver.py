@@ -5,6 +5,8 @@ agent get for this backend?".  All other call sites delegate here.
 
 Resolution precedence (in order):
   1. State-driven pin   — scope_state.clis[backend].role_models[role]
+                            (a pin the catalog does not know falls through
+                            and warns on stderr once a fallback is chosen)
                           → look up model in registry → provider alias.
                             ALWAYS the exact alias string, never model_class:
                             a pin is an explicit user choice of a specific
@@ -13,7 +15,8 @@ Resolution precedence (in order):
   2. User-config override — user_config["role_models"][backend_name][role]
                             → returned verbatim (no registry lookup)
   3. Role budget + rank  — walk the catalog frontier first (globally, across
-                            providers) and take the first model that is rated,
+                            providers) and take the first model that has a tier,
+                            a known price,
                             priced within role.budget, and servable by the
                             backend. When backend.preferred_family is set it
                             wins outright unless no model of that family is
@@ -24,7 +27,7 @@ Resolution precedence (in order):
 Role resolution:
   Before any of the above, the effective agent role is determined by
   user_config["agent_roles"][agent_name] (override) falling back to
-  agent_config["role"] (declared). This mirrors resolve_agent_role().
+  agent_config["role"] (declared).
 
 Note: select_model_for_role() below is the single implementation of "which
 model does this role get" — Branch 3 and the install wizard both call it, so
@@ -34,6 +37,10 @@ from __future__ import annotations
 
 import sys
 from typing import TYPE_CHECKING, Any, Dict, Optional
+
+# (role, pinned id) pairs already warned about in this process: a build resolves
+# every agent, and one line per agent would repeat the same news.
+_WARNED_UNKNOWN_PINS: set = set()
 
 if TYPE_CHECKING:
     from ..domain.cli_backend import CLIBackend
@@ -45,12 +52,11 @@ def select_model_for_role(models, role, backend):
     """The one implementation of "which model does this role get?".
 
     Walks *models* in the registry's global frontier-first order and returns the first
-    ``(model, (provider, alias))`` that the backend can serve, is rated, and
-    costs no more than ``role.budget`` per 1M input tokens. "Rated" means a
-    ``rank_score``: the benchmark's coding_index, or a provisional stand-in from
-    rules.yaml while upstream has none. A model with neither is never
-    auto-selected; a ``None`` budget is unbounded. Returns ``(None, None)`` when
-    nothing fits.
+    ``(model, (provider, alias))`` that the backend can serve, has a tier (a
+    rules.yaml ``tiers`` match), has a known ``price_in``, and costs no more than
+    ``role.budget`` per 1M input tokens. A model without a tier or without a
+    price is never auto-selected; a ``None`` budget is unbounded. Returns
+    ``(None, None)`` when nothing fits.
 
     Family and deprecation are applied as a widening ladder:
     ``(preferred_family, non-deprecated)`` → ``(any family, non-deprecated)`` →
@@ -65,11 +71,9 @@ def select_model_for_role(models, role, backend):
     providers = list(backend.accepted_providers)
 
     def _eligible(model) -> bool:
-        if model.rank_score is None:
+        if model.tier is None or model.price_in is None:
             return False
-        if role.budget is None:
-            return True
-        return model.price_in is not None and model.price_in <= role.budget
+        return role.budget is None or model.price_in <= role.budget
 
     def _first(family_filter=None, skip_deprecated=False):
         for model in models:
@@ -104,8 +108,8 @@ def _warn_deprecated_selection(model, role, backend) -> None:
     budget = "unbounded" if role.budget is None else f"${role.budget}/M in"
     sys.stderr.write(
         f"Warning: role '{role.name}' on backend '{backend.name}' resolved to "
-        f"DEPRECATED model '{model.id}' — no non-deprecated model was both rated "
-        f"and within the role's budget ({budget}), so the deprecation guard was "
+        f"DEPRECATED model '{model.id}' — no non-deprecated model had a tier "
+        f"and fit the role's budget ({budget}), so the deprecation guard was "
         f"dropped to find a match\n"
     )
 
@@ -158,20 +162,23 @@ class ModelResolver:
         agent_role = self._effective_role(agent_name, agent_config)
 
         # Branch 1: state-driven pin
-        model_str = self._from_state(agent_role, backend)
+        pin = self._state_pin(agent_role, backend)
+        pinned = self._pinned_model(pin)
+        model_str = self._from_state(pinned, backend)
         if model_str is not None:
             return model_str
+        unknown_pin = pin if pin is not None and pinned is None else None
 
         # Branch 2: user config override
         model_str = self._from_user_config(agent_role, backend.name)
         if model_str is not None:
-            return model_str
+            return self._warn_unknown_pin(unknown_pin, agent_role, model_str)
 
         # Branch 3: role budget + catalog rank
         if agent_role is not None:
             model_str = self._from_budget_rank(agent_role, backend)
             if model_str is not None:
-                return model_str
+                return self._warn_unknown_pin(unknown_pin, agent_role, model_str)
 
         # Branch 4: error — no resolution succeeded
         return self._unresolvable(agent_name, agent_config, backend)
@@ -185,23 +192,28 @@ class ModelResolver:
         default_role = agent_config.get("role")
         return self._user_config.get("agent_roles", {}).get(agent_name, default_role)
 
-    def _from_state(self, agent_role: Optional[str], backend: "CLIBackend") -> Optional[str]:
-        """Branch 1: state-driven model pin."""
+    def _state_pin(self, agent_role: Optional[str], backend: "CLIBackend") -> Optional[str]:
+        """The model id pinned in state for *agent_role* on *backend*, if any."""
         if self._scope_state is None or agent_role is None:
             return None
         if backend.name not in self._scope_state.clis:
             return None
-        role_models = self._scope_state.clis[backend.name].role_models
-        if agent_role not in role_models:
+        return self._scope_state.clis[backend.name].role_models.get(agent_role)
+
+    def _pinned_model(self, pin: Optional[str]):
+        """The catalog model for a pinned id, or None when there is no pin or the catalog lacks it."""
+        if pin is None:
+            return None
+        try:
+            return self._ensure_registry().get(pin)
+        except KeyError:
             return None
 
-        model_id = role_models[agent_role]
-        registry = self._ensure_registry()
-        try:
-            model = registry.get(model_id)
-        except KeyError:
-            return None  # unknown model id — fall through
-
+    @staticmethod
+    def _from_state(model, backend: "CLIBackend") -> Optional[str]:
+        """Branch 1: state-driven model pin (None falls through)."""
+        if model is None:
+            return None
         resolved = model.resolve_for_providers(list(backend.accepted_providers))
         if resolved is None:
             return None  # no alias for this backend's providers — fall through
@@ -212,6 +224,17 @@ class ModelResolver:
         # explicit version choice and flattening it to "sonnet" would let the
         # harness silently substitute its own default version.
         return alias_str
+
+    @staticmethod
+    def _warn_unknown_pin(unknown_pin: Optional[str], agent_role: Optional[str], model_str: str) -> str:
+        """Announce, once per role and pinned id, that the pin names a model the catalog lacks."""
+        if unknown_pin is not None and (agent_role, unknown_pin) not in _WARNED_UNKNOWN_PINS:
+            _WARNED_UNKNOWN_PINS.add((agent_role, unknown_pin))
+            sys.stderr.write(
+                f"Warning: role '{agent_role}' is pinned to '{unknown_pin}', which is not in the "
+                f"model catalog; using '{model_str}' instead\n"
+            )
+        return model_str
 
     def _from_user_config(self, agent_role: Optional[str], backend_name: str) -> Optional[str]:
         """Branch 2: user-config explicit role→model override."""
@@ -225,7 +248,7 @@ class ModelResolver:
         )
 
     def _from_budget_rank(self, agent_role: str, backend: "CLIBackend") -> Optional[str]:
-        """Branch 3: best-ranked rated model within the role's budget."""
+        """Branch 3: best-ranked tiered model within the role's budget."""
         from ..registries.role_registry import load_role_registry
 
         try:
@@ -264,7 +287,7 @@ class ModelResolver:
             f"resolved for backend '{backend.name}'. Tried: state.role_models, "
             f"user config, and budget+rank selection. "
             f"Check that data/roles/{agent_role}.yaml exists and that at least one "
-            f"rated model within the role's budget ({role_budget}) "
+            f"tiered, priced model within the role's budget ({role_budget}) "
             f"has an alias for one of {configured_providers(backend)}."
         )
 

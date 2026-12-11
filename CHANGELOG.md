@@ -4,6 +4,40 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **One `/review`.** The `review` skill reviews a branch, a pull request (`/review 123`) or the changes since a ref (`/review since main`), and watches open pull requests hourly (`/review loop`). It runs seven reviewers (correctness, security, blast radius, test falsifiability, delivery, standards, spec), verifies every claim against the files, and computes the verdict by code. The security step profiles the repository and skips the attack classes that do not apply. Every finding carries an evidence level (`traced`, `run` or `needs-validation`); a finding that needs validation is listed apart and sets no verdict. When you ask to prove or reproduce, up to five blocking or major findings are also run as small reproductions in a temporary directory. Two agents come with it, `review-step` and `review-prove`. Review only: it never edits code and never posts to GitHub. See the README, section `/review`.
+
+### Removed
+
+- **The `code-review` skill and the old `/review` command.** `/review` is now the skill above; `code-review`'s Standards and Spec axes are two of its steps. `agent-notes install` removes the old skill and command links it placed (and keeps a command or copy you edited or wrote yourself), so after reinstalling there is one `/review`. `rsi` and `refactoring-protocol` read the smell list from `review/SMELLS.md`. The review skill is no longer `stability: wip`.
+
+### Changed
+
+- **The model catalog comes from the vendor documentation pages, not OpenRouter.** `agent-notes models refresh` reads the Claude models and deprecations pages and the Codex models and OpenAI pricing pages (no key needed). Scope is Claude (`anthropic`) and Codex (`openai`): every non-retired, non-limited-availability Claude model and the "Recommended models" under Codex. OpenAI models that Codex does not offer left the catalog (`gpt-5` through `gpt-5.6`, `gpt-6-sol`). If a page loses its heading or table, refresh prints the URL and the missing anchor, exits 1 and writes nothing; it no longer carries over a provider that returned no rows. Seed entries now hold `id`, `display_name`, `price_in`, `price_out`, `context_length` and `deprecated`.
+
+- **Models are ranked by tier, then by newest version, instead of a benchmark score.** The `tiers` rules in `rules.yaml` rank fable > opus > sonnet > haiku and astra > sol > terra > luna. A model with no tier or no price is never picked automatically for any role, and `models refresh` warns about a model that matches no tier rule. `list models` and `config role-model` show `tier` and `version` columns instead of the score columns. `provisional_coding_index` and the `filter` rules are gone.
+
+- **`models refresh` prints the role each backend resolves to, before and after.** The `--provider` flag is removed. The weekly update workflow now opens a PR when a model is added or removed or its price or deprecation flag changes, and puts the diff and that role table in the PR body.
+
+- **Scout's budget is $0.50 per 1M input tokens (was $1.00)**, so Codex scout resolves to `gpt-6-luna`.
+
+- **The old `agent-notes memory` commands on the brain backend.** `memory export` and `memory import` are refused, `memory vault` and `memory index` print the brain's own output, and `memory reset` is refused. A brain note written by an agent with `scope: global` waits in `Review/` until a person moves it, `brain add --source user` is honoured only from a terminal, and the brain no longer gets `Write` and `Edit` permission entries (an earlier install's two entries are removed on the next install).
+
+- **Switching memory writes the hooks, and a reinstall keeps the memory choice.** `agent-notes config memory`, the config review, `regenerate` and `doctor --fix` now update `settings.json` (the brain's or Obsidian's hooks and allow entries are added, the previous backend's removed). Before, only a full install wrote them, and `install --yes` reset the saved memory backend to the built-in one.
+
+### Added
+
+- **Brain (preview): one memory folder for every project and session.** A third Memory choice in the install review and in `agent-notes config memory` keeps plain Markdown notes in a single folder (default `~/Obsidian/agent-notes-brain`), `<project>/` per project, `_global/` for notes you mark global and `Review/` for notes from outside sources. A rebuildable SQLite FTS5 index in `~/.cache/agent-notes/brain/` serves recall; it needs no new dependency. Claude Code gets three hooks: a recall block at session start, matching notes with each prompt (switch off with `prompt_recall: false` in `state.json`), and a digest written when a session ends, with no model call and with secret patterns redacted. The `agent-notes brain` command has `add`, `search`, `recall`, `reindex` and `status`, and `doctor` checks the brain's hooks, folder and index. The Obsidian backend is unchanged. `docs/BRAIN-DEMO.md` is the script for trying it, and `scripts/dev/brain-eval` scores recall against a keyword baseline.
+
+- **The third-party `i-have-adhd` skill is vendored (MIT) and runs only when invoked with `/i-have-adhd`.** Once turned on, the Output discipline line in the shared instructions shapes responses by it.
+
+- **A pin naming a model that is not in the catalog now warns.** The build falls back as before and prints the role, the pinned id and the model it used instead.
+
+- **Cost reports bill models without a `pricing.yaml` row at the catalog's base rates**, with standard cache multiples (Claude: read 0.1x, writes 1.25x and 2x; OpenAI: read 0.1x, no write charge), and warn. Ids in neither place keep the earlier fallbacks.
+
+- **A Claude model of an unknown family loads** instead of failing the build; it has no tier, so it is never picked automatically.
+
 ### Fixed
 
 - **`doctor` and `doctor --fix` work again.** Both crashed with an `ImportError` in the stale-file check (the installer module had moved), so no check ever ran. A test now verifies that every `from X import name` in the package resolves.

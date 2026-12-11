@@ -83,20 +83,18 @@ SEED_MODELS = _seed_models()
     SEED_MODELS,
     ids=[f"{p}/{i}" for p, i, _, _ in SEED_MODELS],
 )
-def test_pricing_yaml_matches_seed(provider, seed_id, price_in, price_out, capsys):
+def test_pricing_yaml_matches_seed(provider, seed_id, price_in, price_out):
     if price_in is None or price_out is None:
         # Deprecated/unrated entries carry no catalog price, so there is nothing
         # to reconcile against — pricing.yaml is the only source for them.
         pytest.skip(f"{seed_id} has no catalog price")
 
     for model_id in _billed_ids(provider, seed_id):
+        if _pricing._row_for(model_id) is None:
+            # No pricing.yaml row: get_price bills the catalog's own base rates,
+            # so there is no second source to diverge from.
+            continue
         price = _pricing.get_price(model_id)
-        # get_price warns and falls back to Sonnet rates when nothing matches.
-        # Without this check a missing entry would pass silently for any model
-        # that happens to be priced like Sonnet.
-        assert "no pricing entry" not in capsys.readouterr().err, (
-            f"{model_id} has no pricing.yaml entry and fell back to Sonnet rates"
-        )
         assert price["in"] == price_in, (
             f"{model_id}: pricing.yaml bills ${price['in']}/MTok input, "
             f"the catalog resolves ${price_in}"

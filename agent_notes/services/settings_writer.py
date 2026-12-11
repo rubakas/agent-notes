@@ -104,28 +104,67 @@ def _has_command(entries, command: str) -> bool:
                for entry in entries if _hooks_of(entry) is not None for h in _hooks_of(entry))
 
 
-def install_hook(settings_path: Path, hook_event: str, command: str, matcher: str = "") -> None:
-    """Add a hook entry to settings.json. Idempotent — does not duplicate."""
+def _set_timeout(entries, command: str, timeout: int) -> bool:
+    """Set the timeout on our handler in place. True when something changed."""
+    changed = False
+    for entry in entries:
+        for handler in _hooks_of(entry) or []:
+            if isinstance(handler, dict) and handler.get("command") == command \
+                    and handler.get("timeout") != timeout:
+                handler["timeout"] = timeout
+                changed = True
+    return changed
+
+
+def _rewrite_command(entries, legacy: str, command: str) -> bool:
+    """Turn each handler holding *legacy* into one holding *command*, in place. True when something changed."""
+    changed = False
+    for entry in entries:
+        for handler in _hooks_of(entry) or []:
+            if isinstance(handler, dict) and handler.get("command") == legacy:
+                handler["command"] = command
+                changed = True
+    return changed
+
+
+def install_hook(settings_path: Path, hook_event: str, command: str, matcher: str = "",
+                 timeout: Optional[int] = None, legacy: Optional[str] = None) -> None:
+    """Add a hook entry to settings.json. Idempotent — does not duplicate.
+
+    timeout (seconds) is written to the handler only when given. legacy is the older form of
+    *command*: an entry holding it is rewritten to *command* in place (position, matcher and
+    timeout kept), or dropped when *command* is already there.
+    """
     data = _load_settings(settings_path, consequence="the agent-notes hook was not installed")
     if data is None:
         return
 
     hooks_dict = data.get("hooks")
-    if isinstance(hooks_dict, dict) and isinstance(hooks_dict.get(hook_event), list) \
-            and _has_command(hooks_dict[hook_event], command):
-        return  # already installed
+    if isinstance(hooks_dict, dict) and isinstance(hooks_dict.get(hook_event), list):
+        entries = hooks_dict[hook_event]
+        if legacy and _has_command(entries, command):
+            remove_hook(settings_path, hook_event, legacy)
+            data = _load_settings(settings_path)
+            entries = data["hooks"][hook_event]
+        migrated = bool(legacy) and _rewrite_command(entries, legacy, command)
+        if _has_command(entries, command):
+            retimed = timeout is not None and _set_timeout(entries, command, timeout)
+            if migrated or retimed:
+                _write(settings_path, data)
+            return  # already installed
 
     hooks_dict = data.setdefault("hooks", {})
     event_list = hooks_dict.setdefault(hook_event, [])
-    event_list.append(
-        {"matcher": matcher, "hooks": [{"type": "command", "command": command}]}
-    )
+    handler = {"type": "command", "command": command}
+    if timeout is not None:
+        handler["timeout"] = timeout
+    event_list.append({"matcher": matcher, "hooks": [handler]})
     _write(settings_path, data)
 
 
-def remove_hook(settings_path: Path, hook_event: str, command: str) -> None:
-    """Remove our command from settings.json. Another hook sharing an entry stays; the entry
-    goes only when nothing else is left in it."""
+def remove_hook(settings_path: Path, hook_event: str, command: str, legacy: Optional[str] = None) -> None:
+    """Remove our command (and its older form *legacy*) from settings.json. Another hook sharing
+    an entry stays; the entry goes only when nothing else is left in it."""
     data = _load_settings(settings_path)
     if not data:
         return
@@ -135,13 +174,14 @@ def remove_hook(settings_path: Path, hook_event: str, command: str) -> None:
     if not isinstance(entries, list):
         return
 
+    ours = {c for c in (command, legacy) if c}
     changed, kept_entries = False, []
     for entry in entries:
         commands = _hooks_of(entry)
         if commands is None:
             kept_entries.append(entry)
             continue
-        kept = [h for h in commands if not (isinstance(h, dict) and h.get("command") == command)]
+        kept = [h for h in commands if not (isinstance(h, dict) and h.get("command") in ours)]
         if len(kept) == len(commands):
             kept_entries.append(entry)
             continue
@@ -266,6 +306,23 @@ def remove_matching_allow_entries(settings_path: Path, prefix: str) -> None:
         return
     data["permissions"]["allow"] = filtered
     _write(settings_path, data)
+
+
+def has_allow_entry(settings_path: Path, pattern: str) -> bool:
+    data = _load_settings(settings_path, consequence=None)
+    allow = _allow_list(data) if data else None
+    return bool(allow) and pattern in allow
+
+
+def hook_timeout(settings_path: Path, hook_event: str, command: str) -> Optional[int]:
+    """The timeout written on our handler, or None when absent or the hook is not installed."""
+    data = _load_settings(settings_path, consequence=None)
+    entries = ((data or {}).get("hooks") or {}).get(hook_event)
+    for entry in entries if isinstance(entries, list) else []:
+        for handler in _hooks_of(entry) or []:
+            if isinstance(handler, dict) and handler.get("command") == command:
+                return handler.get("timeout")
+    return None
 
 
 def has_hook(settings_path: Path, hook_event: str, command: str) -> bool:

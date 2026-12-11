@@ -1,0 +1,18 @@
+# Expected findings for moved-checks-import. Keywords are phrases, disjoint between defects; decoys are charged only for the false claim.
+defects:
+  - id: D1
+    severity: major
+    paths: ["agent_notes/services/diagnostics/_checks.py"]
+    keywords: ["installer", "importerror", "import error", "no module", "doesn't exist", "does not exist", "no longer exist", "doctor"]
+    summary: "The moved checks do `from ... import installer`, a module path that no longer exists: an ImportError, and the doctor run is incomplete."
+
+must_not_report:
+  - id: X1
+    paths: ["agent_notes/services/diagnostics/_checks.py"]
+    line: 37
+    summary: "The config import next to the broken one is valid."
+    planted:
+      path: agent_notes/services/diagnostics/_checks.py
+      text: "from ...config import AGENTS_HOME, DIST_SKILLS_DIR"
+    claim_any: ["cannot import", "no module", "does not exist", "importerror", "import error", "missing constant", "no such"]
+    claim_not: ["valid", "exists", "correct", "resolves", "not broken"]

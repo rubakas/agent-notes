@@ -1,0 +1,6 @@
+id: todo-auth-bypass
+title: Rename endpoint that checks ownership on read but not on update
+materialise: synthetic
+generator: tests/eval/review/make_synthetic.py
+base: eval-base
+head: eval-head
