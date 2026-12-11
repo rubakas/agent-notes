@@ -290,6 +290,76 @@ describe("the report layout", () => {
   });
 });
 
+describe("checked and clean, derived from the steps behind each surviving finding", () => {
+  const cleanAreas = (text) => {
+    const section = text.slice(text.indexOf("## Checked and clean"), text.indexOf("## Dropped claims"));
+    return ["Correctness", "Security", "Standards", "Spec", "Test falsifiability"].filter((area) => new RegExp(`\\| ${area} \\|`).test(section));
+  };
+  const withDedupe = (dir, groups) => writeFileSync(join(dir, "out", "dedupe.json"), JSON.stringify({ entries: 9, groups, chunks: 1 }));
+  const group = (id, dims) => ({ id, file: "src/tasks/complete.js", start: 18, end: 18, sources: [id], dims });
+
+  it("a merged finding whose sources are correctness + standards makes neither area clean", () => {
+    const dir = runDir([entry({ claim: "Completing a task twice adds its points twice", group: 1 })]);
+    withDedupe(dir, [group(1, ["correctness", "standards"])]);
+    const areas = cleanAreas(render(dir));
+    assert.ok(!areas.includes("Standards"), areas.join());
+    assert.ok(!areas.includes("Correctness"), areas.join());
+    assert.ok(areas.includes("Spec") && areas.includes("Security"), "an area no source came from is still clean");
+  });
+
+  it("a nit group and a needs-validation entry count too, by their own sources", () => {
+    const dir = runDir([
+      entry({ claim: "Names drift", severity: "nit", group: 1, line: 3 }),
+      entry({ claim: "Retries may double-charge", group: 2, evidence: "needs-validation", howToValidate: "replay the webhook twice", line: 40 }),
+    ]);
+    withDedupe(dir, [group(1, ["standards"]), group(2, ["spec", "security"])]);
+    const areas = cleanAreas(render(dir));
+    assert.deepEqual(areas.sort(), ["Correctness", "Test falsifiability"]);
+  });
+
+  it("an entry that names no group and has no prefix counts against every area once a dedupe record exists", () => {
+    const dir = runDir([entry({ claim: "Completing a task twice adds its points twice" })]);
+    withDedupe(dir, [group(1, ["correctness"])]);
+    assert.deepEqual(cleanAreas(render(dir)), []);
+  });
+
+  it("with no dedupe record the claim's prefix still attributes a Standards or Spec finding", () => {
+    const dir = runDir([entry({ claim: "Standards: names drift", severity: "minor" })]);
+    const areas = cleanAreas(render(dir));
+    assert.ok(areas.includes("Spec") && !areas.includes("Standards"), areas.join());
+  });
+});
+
+describe("a finding that states a test or CI result nobody ran", () => {
+  const checksRow = (text) => text.split("\n").find((line) => line.startsWith("| **Checks** |")) ?? "";
+  const verdictRow = (text) => text.split("\n").find((line) => line.startsWith("| **Verdict** |")) ?? "";
+  const hole = (claim) => entry({ claim, severity: "minor" });
+
+  it("is a warning in the Checks row when no suite or CI result is in the run, and changes nothing else", () => {
+    const said = render(runDir([hole("The change ships with a green test suite although nothing asserts the new branch")]));
+    const plain = render(runDir([hole("No test covers the new branch")]));
+    assert.match(checksRow(said), /⚠ 1 finding states a test or CI result although none ran \(/);
+    assert.doesNotMatch(checksRow(plain), /⚠/);
+    assert.equal(verdictRow(said), verdictRow(plain), "the verdict never reads these words");
+  });
+
+  it("names each phrase the model reaches for, and no ordinary use of the words", () => {
+    for (const said of ["All tests pass but none covers it", "CI passes on this change", "A passing test suite hides it", "the suite still passes"]) {
+      assert.match(checksRow(render(runDir([hole(said)]))), /⚠/, said);
+    }
+    for (const fine of ["The test does not pass the argument it names", "No test covers this", "A suite fixture is shared"]) {
+      assert.doesNotMatch(checksRow(render(runDir([hole(fine)]))), /⚠/, fine);
+    }
+  });
+
+  it("is silent once a suite, lint or CI result is in the run", () => {
+    const checks = [{ name: "Findings schema", state: "PASS", detail: "" }, { name: "Suite", state: "PASS", detail: "12 passed" }];
+    assert.doesNotMatch(checksRow(render(runDir([hole("All tests pass but none covers it")], { checks }))), /⚠/);
+    const own = [{ name: "Findings schema", state: "PASS", detail: "" }, { name: "Suite", state: "NOT RUN", detail: "no suite" }];
+    assert.match(checksRow(render(runDir([hole("All tests pass but none covers it")], { checks: own }))), /⚠/, "a suite that did not run is not a result");
+  });
+});
+
 describe("the verdict rules", () => {
   const shaped = (...entries) => shapeFindings(entries);
 

@@ -16,7 +16,7 @@
             "type": "object",
             "properties": {
               "file": { "type": "string" },
-              "line": { "type": ["string", "number"] },
+              "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
               "symbol": { "type": "string" }
             },
             "required": ["file", "line"],
@@ -39,12 +39,12 @@
           {
             "description": "Rule: evidence needs-validation requires howToValidate.",
             "if": { "required": ["evidence"], "properties": { "evidence": { "const": "needs-validation" } } },
-            "then": { "required": ["howToValidate"], "properties": { "howToValidate": { "pattern": "\\S" } } }
+            "then": { "required": ["howToValidate"], "properties": { "howToValidate": { "type": "string", "pattern": "\\S" } } }
           },
           {
             "description": "Rule: evidence run requires repro.",
             "if": { "required": ["evidence"], "properties": { "evidence": { "const": "run" } } },
-            "then": { "required": ["repro"], "properties": { "repro": { "pattern": "\\S" } } }
+            "then": { "required": ["repro"], "properties": { "repro": { "type": "string", "pattern": "\\S" } } }
           }
         ]
       }
@@ -60,7 +60,7 @@
             "type": "object",
             "properties": {
               "file": { "type": "string" },
-              "line": { "type": ["string", "number"] },
+              "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
               "symbol": { "type": "string" }
             },
             "required": ["file", "line"],
@@ -85,7 +85,7 @@
             "type": "object",
             "properties": {
               "file": { "type": "string" },
-              "line": { "type": ["string", "number"] }
+              "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] }
             },
             "required": ["file", "line"],
             "additionalProperties": false

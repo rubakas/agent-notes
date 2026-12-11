@@ -6,7 +6,7 @@ The verified entries follow, one JSON object per line. `index` is the entry's po
 {{verify}}
 </entries>
 
-Work from these entries only. You may open a file to check a quote, but nothing you read may add a finding.
+Work from these entries only. You may open a file to check a quote, but nothing you read may add a finding. Say nothing about the result of a test, a suite, a linter or CI: this review runs before any of them and no result is in your input, so none is known. Never write "tests pass", "with a green suite", "CI passes" or the like; say "no test covers this" or "nothing checks this" instead, which is what you can see in the repository.
 
 ## What to produce
 

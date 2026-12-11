@@ -51,6 +51,7 @@ const SUPPORTED = new Set([
   "maxLength",
   "pattern",
   "allOf",
+  "anyOf",
   "if",
   "then",
   "not",
@@ -104,9 +105,9 @@ function assertTreeSupported(schema, path) {
   for (const key of ["items", "if", "then", "not"]) {
     if (schema[key] !== undefined) assertTreeSupported(schema[key], `${path}/${key}`);
   }
-  (schema.allOf ?? []).forEach((sub, index) =>
-    assertTreeSupported(sub, `${path}/allOf/${String(index)}`)
-  );
+  for (const key of ["allOf", "anyOf"]) {
+    (schema[key] ?? []).forEach((sub, index) => assertTreeSupported(sub, `${path}/${key}/${String(index)}`));
+  }
 }
 
 function collect(schema, value, path, errors) {
@@ -161,6 +162,22 @@ function collect(schema, value, path, errors) {
     }
   }
   for (const sub of schema.allOf ?? []) collect(sub, value, path, errors);
+  if (schema.anyOf !== undefined) {
+    const misses = schema.anyOf.map((sub) => {
+      const probe = [];
+      collect(sub, value, path, probe);
+      return probe;
+    });
+    if (misses.every((probe) => probe.length > 0)) {
+      // A union of bare types reads as the type list it replaced: "must be string or number".
+      const types = schema.anyOf.map((sub) => sub.type);
+      errors.push(
+        types.every((type) => typeof type === "string")
+          ? `${at}: must be ${types.join(" or ")} — got ${display(value)}`
+          : `${at}: matches none of the allowed forms — got ${display(value)}`
+      );
+    }
+  }
   if (schema.if !== undefined) {
     const probe = [];
     collect(schema.if, value, path, probe);
