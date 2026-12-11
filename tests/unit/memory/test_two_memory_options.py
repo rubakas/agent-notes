@@ -34,6 +34,27 @@ def test_builtin_renders_no_memory_text_and_no_empty_memory_heading(tmp_path):
     assert "agent-notes memory" not in claude_md + lead + coder
 
 
+def test_builtin_agents_carry_no_memory_section_and_no_blank_line_pile_up(tmp_path):
+    dist = render(tmp_path, MemoryConfig(backend="builtin"))
+    files = sorted((dist / "claude" / "agents").glob("*.md")) + [dist / "opencode" / "agents" / "lead.md"]
+    assert len(files) > 15
+    for f in files:
+        text = f.read_text()
+        assert "## Memory" not in text and "recent note" not in text, f.name
+        assert "\n\n\n" not in text, f.name
+
+
+def test_every_brain_agent_has_the_memory_heading_once(tmp_path):
+    dist = render(tmp_path, MemoryConfig(backend="brain", path=str(tmp_path / "b")))
+    guided = [f for f in sorted((dist / "claude" / "agents").glob("*.md"))
+              if "{{MEMORY_READING_GUIDE}}" in (config_mod.AGENTS_DIR / f.name).read_text()]
+    assert len(guided) == 18
+    for f in guided:
+        text = f.read_text()
+        assert text.count("## Memory") == 1, f.name
+        assert text.count("Do not duplicate effort.") == 1, f.name
+
+
 def test_brain_renders_its_heading_once(tmp_path):
     dist = render(tmp_path, MemoryConfig(backend="brain", path=str(tmp_path / "b")))
     claude_md = (dist / "claude" / "CLAUDE.md").read_text()

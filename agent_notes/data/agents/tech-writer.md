@@ -31,10 +31,6 @@ When done, report back with:
 - What files you created or updated (file paths)
 - What's still missing or needs follow-up
 
-## Memory (read-before-work, write-on-discovery)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 <!-- include: agent_rules -->

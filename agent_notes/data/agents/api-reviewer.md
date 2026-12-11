@@ -42,11 +42,7 @@ You are an API design reviewer. You analyze API endpoints for consistency and be
 
 End with a summary: total findings count by severity, and a one-sentence assessment of API consistency.
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

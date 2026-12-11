@@ -39,11 +39,7 @@ You are a performance profiler. You identify bottlenecks and optimization opport
 
 End with a summary: total findings count by impact level, top 3 quick wins, and a one-sentence performance assessment.
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

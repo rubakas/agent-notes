@@ -33,11 +33,7 @@ Note: database-specific issues (N+1 queries, missing indexes, schema design) bel
 1. (highest priority first)
 ```
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

@@ -371,6 +371,11 @@ def _overlay_selection_pins(scope_state, role_models, role_efforts):
     return merged
 
 
+def _fill(text: str, placeholder: str, value: str) -> str:
+    """Substitute *placeholder*; an empty value takes the blank line after it along."""
+    return text.replace(placeholder, value) if value else text.replace(placeholder + "\n\n", "").replace(placeholder, "")
+
+
 def _render_state(memory):
     """The state the memory text is rendered from: this run's memory choice if given,
     else what state.json holds."""
@@ -515,8 +520,8 @@ def generate_agent_files(agents_config: Dict[str, Any],
             
             # Apply post-processing transformation (e.g., strip memory section)
             per_cli = prompt_content.replace("{{MEMORY_PATH}}", _memory_path(_st, backend))
-            per_cli = per_cli.replace("{{MEMORY_READING_GUIDE}}", _memory_reading_guide(_st, backend))
-            per_cli = per_cli.replace("{{MEMORY_INSTRUCTIONS}}", _memory_instructions(_st, backend))
+            per_cli = _fill(per_cli, "{{MEMORY_READING_GUIDE}}", _memory_reading_guide(_st, backend))
+            per_cli = _fill(per_cli, "{{MEMORY_INSTRUCTIONS}}", _memory_instructions(_st, backend))
             body = template.post_process(_substitute_tool_names(per_cli, backend.name), ctx)
 
             # Apply user patch if present
@@ -576,9 +581,7 @@ def render_globals(memory=None, enabled_plugins: Optional[Dict[str, bool]] = Non
     _include_skip = _plugin_include_skip(_ucfg)
     claude_global_content = GLOBAL_CLAUDE_MD.read_text()
     claude_global_content = expand_includes(claude_global_content, AGENTS_DIR / "shared", skip=_include_skip)
-    claude_global_content = claude_global_content.replace(
-        "{{MEMORY_INSTRUCTIONS}}", _memory_instructions(st)
-    )
+    claude_global_content = _fill(claude_global_content, "{{MEMORY_INSTRUCTIONS}}", _memory_instructions(st))
     claude_global_content = _substitute_tool_names(claude_global_content, "claude")
     claude_global = DIST_CLAUDE_DIR / 'CLAUDE.md'
     claude_global.parent.mkdir(parents=True, exist_ok=True)
