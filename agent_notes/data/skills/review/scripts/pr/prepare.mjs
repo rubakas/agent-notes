@@ -325,7 +325,18 @@ function afterLock(n, root, opts, cfg, pr, planned) {
   // The config's setup commands, through the script that refuses them on a fork.
   const setup = run("zsh", [...runChecks, "setup"], root, 10 * 60_000);
   const lines = setup.stdout.split("\n").filter(Boolean);
-  if (setup.status !== 0) die(2, `run-checks.sh setup failed: ${oneLine(setup.stderr || setup.stdout)}`);
+  if (setup.status !== 0 && setup.status !== 5) die(2, `run-checks.sh setup failed: ${oneLine(setup.stderr || setup.stdout)}`);
+  // A setup command that exits non-zero (or timed out) leaves a half-prepared worktree: say which, here and in the report.
+  const failed = [];
+  for (const line of lines) {
+    const m = /^setup (\d+): EXIT=(\d+)\s+(.*)$/.exec(line);
+    if (m && m[2] !== "0") failed.push({ name: oneLine(cfg.setup[Number(m[1]) - 1] ?? `setup ${m[1]}`).slice(0, 120), exit: Number(m[2]), log: m[3].trim() });
+  }
+  if (failed.length > 0) {
+    notes.push(`setup failed: ${failed.map((f) => `${f.name} (exit ${f.exit})`).join("; ")}: the worktree is half prepared, so do not run the engine on it; report this and stop`);
+    const selectFile = path.join(reviewDir, "select.json");
+    writeFileSync(selectFile, `${JSON.stringify({ ...JSON.parse(readFileSync(selectFile, "utf8")), setupFailed: failed.map(({ name, exit }) => ({ name, exit })) }, null, 2)}\n`);
+  }
 
   const capture = opts.planFile !== undefined || (opts.specFiles ?? []).length > 0 ? captureIn(root, worktree, reviewDir, pr, planned, opts, tickets) : undefined;
 
@@ -352,7 +363,7 @@ function afterLock(n, root, opts, cfg, pr, planned) {
     report,
     stackedOn,
     runChecks,
-    setup: { skipped: lines.find((line) => line.startsWith("setup and checks skipped")) ?? null, lines },
+    setup: { skipped: lines.find((line) => line.startsWith("setup and checks skipped")) ?? null, lines, failed },
     files: {
       pr: at8("pr.json"),
       comments: [at8("issue-comments.json"), at8("reviews.json"), at8("review-comments.json")],

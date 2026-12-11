@@ -317,6 +317,11 @@ describe("a pull request's report", () => {
     );
   });
 
+  it("a failed setup command heads the Checks row: `setup failed: <name>`", () => {
+    const text = renderPr({ plan: { setupFailed: [{ name: "bundle install", exit: 7 }], checksConfigured: { setup: 1, suite: true, lint: 0 } } });
+    assert.match(row(text, "Checks"), /^❌ setup failed: bundle install \(exit 7\)/);
+  });
+
   it("a command killed at the time limit is its own state, with its log named", () => {
     const dir = liveRun();
     writeFileSync(join(dir, "out", "checks.json"), JSON.stringify([{ name: "Suite", state: "TIMED OUT", detail: "checks timed out after 3600 s", log: "tmp/42-review/a119e9f5/checks/suite.log" }]));

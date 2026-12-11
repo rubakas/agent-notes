@@ -358,8 +358,8 @@ function renderNits(nits) {
 }
 
 /** `unconfigured`: the repository's config names no setup, suite or lint command, so there is nothing of its own to run. */
-function checksCell(checks, unconfigured = false) {
-  if (!checks.length) return unconfigured ? "none configured" : "none run";
+function checksCell(checks, unconfigured = false, setupFailed = []) {
+  if (!checks.length && setupFailed.length === 0) return unconfigured ? "none configured" : "none run";
   const lines = checks.map(({ name, state, detail, log }) => {
     // A check that found nothing to run is not a failure and not "not run": it says so in its own words.
     if (state === "NONE") return `${CHECK_ICON.NONE} ${name}: ${oneLine(detail) || "nothing configured"}`;
@@ -367,7 +367,8 @@ function checksCell(checks, unconfigured = false) {
     const notes = [oneLine(detail), state !== "PASS" && oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
     return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
   });
-  return [...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines].join(" · ");
+  const failedSetup = setupFailed.map(({ name, exit }) => `${CHECK_ICON.FAIL} setup failed: ${oneLine(name)} (exit ${exit})`);
+  return [...failedSetup, ...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines].join(" · ");
 }
 
 function decisionsCell(questions) {
@@ -431,7 +432,7 @@ export function renderReport(data) {
       "Reviewed",
       cell(`\`${reviewed.base}..${reviewed.head}\` · ${plural(reviewed.commits, "commit")} · ${plural(reviewed.files, "file")} · +${reviewed.added}/−${reviewed.removed} · spec: ${reviewed.specs}`),
     ],
-    ["Checks", cell(checksCell(checks, pr?.unconfigured === true))],
+    ["Checks", cell(checksCell(checks, pr?.unconfigured === true, pr?.setupFailed ?? []))],
     ...(usage ? [["Run", cell(usageText(usage))]] : []),
   ];
 
@@ -620,10 +621,12 @@ function prInfo(prDir, date) {
     : from
       ? `reviewed from \`${from}\``
       : "";
+  const setupFailed = Array.isArray(plan.setupFailed) ? plan.setupFailed : [];
   const configured = plan.checksConfigured;
   const unconfigured = configured !== undefined && configured.setup === 0 && configured.suite === false && configured.lint === 0;
   return {
     unconfigured,
+    setupFailed,
     number,
     stackedOn: below,
     retargetTo: retargetTo ?? null,

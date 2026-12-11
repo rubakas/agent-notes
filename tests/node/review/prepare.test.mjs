@@ -249,6 +249,20 @@ test("a same-repository PR runs the config's setup in the worktree, with its log
   assert.ok(existsSync(path.join(r.json.reviewDir, "checks", "setup-01.log")));
 });
 
+test("a failing setup command is not invisible: setup.failed names it and its exit code, a note says to stop, and the report's Checks row says so", (t) => {
+  const env = makeEnv(t, { setup: ["true", "exit 3"] });
+  openPr(env);
+  const r = env.prepare(7);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(r.json.setup.failed, [{ name: "exit 3", exit: 3, log: path.join(r.json.reviewDir, "checks", "setup-02.log") }]);
+  assert.match(r.json.notes.join("\n"), /setup failed: exit 3 \(exit 3\).*do not run the engine/);
+  const select = JSON.parse(readFileSync(path.join(r.json.reviewDir, "select.json"), "utf8"));
+  assert.deepEqual(select.setupFailed, [{ name: "exit 3", exit: 3 }]);
+  const clean = makeEnv(t, { setup: ["true"] });
+  openPr(clean);
+  assert.deepEqual(clean.prepare(7).json.setup.failed, []);
+});
+
 test("tickets named by the PR are gathered, and one that does not resolve is noted", (t) => {
   const env = makeEnv(t);
   openPr(env, 7, { title: "Widget change, closes #12 and #13", headRefName: "feature/55_widget" });
