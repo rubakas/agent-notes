@@ -22,7 +22,8 @@ TRUNCATED_NOTE = "Only the end of a long transcript was read; the title is a fal
 INDEX_NOTE = "session note saved; index busy or unreadable, run: agent-notes brain reindex"
 TITLE_CHARS = 120
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
-_INJECTED_PREFIXES = ("<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook")
+_INJECTED_PREFIXES = ("<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook",
+                      "<task-notification")
 
 
 @dataclass
