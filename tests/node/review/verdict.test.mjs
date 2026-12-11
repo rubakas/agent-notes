@@ -626,26 +626,23 @@ describe("the procedure runs the verdict", () => {
   }
 
   it("the check step checks the findings, then computes the verdict, then checks the tree", () => {
-    const check = between(engineDoc, "## Check");
-    inOrder(check, [
-      "check.mjs' findings '<runDir>/out/verify.json'",
-      "check.mjs' verdict '<runDir>'",
-      "capture.mjs' check-tree",
-    ]);
+    const finish = between(engineDoc, "## Finish");
+    inOrder(finish, ["`check.mjs findings`", "`check.mjs verdict`", "`capture.mjs check-tree`", "`report.mjs`"]);
   });
 
   it("the engine step writes the engine's coverage to out/coverage.json, verbatim", () => {
-    assert.match(engineDoc, /`coverage` object VERBATIM to `<runDir>\/out\/coverage\.json`/);
+    const finish = between(engineDoc, "## Finish");
+    assert.match(finish, /writes `verify\.json`, `coverage\.json`, `delivery\.json`.*`report\.json`.*each verbatim/s);
   });
 
   it("the engine step says what happens when the engine result has no coverage", () => {
-    const engine = between(engineDoc, "## Run the engine", "## Check");
-    assert.match(engine, /has no `coverage`.*verdict.*will refuse/s);
+    const finish = between(engineDoc, "## Finish");
+    assert.match(finish, /refuses with `READINESS NOT ESTABLISHED.*when `verify\.json` or `coverage\.json` is broken or missing/s);
   });
 
   it("the output step writes the checks and the follow-up, then runs the report script", () => {
     const output = between(outputDoc, "## Write the output file", "## Answer");
-    inOrder(output, ["out/checks.json", "out/follow-up.json", "scripts/report.mjs"]);
+    inOrder(output, ["--checks <file>", "--follow-up <file>", "scripts/report.mjs"]);
     assert.match(output, /Header rows: `Verdict`.*`Findings`.*`Evidence`.*`Decisions`.*`Reviewed`.*`Checks`/s);
     assert.match(output, /READINESS NOT ESTABLISHED/);
   });

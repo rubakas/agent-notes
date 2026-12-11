@@ -19,9 +19,14 @@ const body = (text) => {
 };
 const who = (item) => item?.user?.login ?? "unknown";
 
+const USAGE = "usage: comments-digest.mjs <issue-comments.json> <reviews.json> <review-comments.json>  (prints the digest on stdout)\n";
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  process.stdout.write(USAGE);
+  process.exit(0);
+}
 const [issueFile, reviewFile, inlineFile] = process.argv.slice(2);
 if (!issueFile || !reviewFile || !inlineFile) {
-  process.stderr.write("usage: comments-digest.mjs <issue-comments.json> <reviews.json> <review-comments.json>\n");
+  process.stderr.write(USAGE);
   process.exit(2);
 }
 

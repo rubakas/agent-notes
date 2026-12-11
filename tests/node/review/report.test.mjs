@@ -83,10 +83,12 @@ function assertLayout(text) {
   const lines = text.split("\n");
   assert.match(lines[0], /^# Review: .{1,60}$/);
   assert.doesNotMatch(lines[0], /MERGE|READINESS/);
-  const rows = lines.slice(1, lines.indexOf("## Decisions needed")).filter((line) => /^\| \*\*/.test(line));
+  const rows = lines.slice(1, lines.findIndex((line) => line.startsWith("## "))).filter((line) => /^\| \*\*/.test(line));
   assert.equal(rows.length, LABELS.length);
   LABELS.forEach((label, i) => assert.ok(rows[i].startsWith(`| **${label}** |`), `${label} row out of order`));
-  assert.deepEqual(lines.filter((line) => line.startsWith("## ")), HEADINGS);
+  // The Decisions section exists only when there is a decision: the header says `none` and nothing follows.
+  const noDecisions = /\| \*\*Decisions\*\* \| none \|/.test(text);
+  assert.deepEqual(lines.filter((line) => line.startsWith("## ")), HEADINGS.filter((heading) => !(noDecisions && heading === "## Decisions needed")));
   assert.ok(!lines.some((line) => line.startsWith(">") || line.startsWith("- ")), "a quote or bullet line");
   assert.ok(!text.includes("[!"), "an alert marker");
   for (const line of lines.filter((l) => l.startsWith("**"))) assert.match(line, /^\*\*[A-Z][a-z]+:\*\*/);
@@ -117,9 +119,10 @@ describe("the report layout", () => {
 
   it("reads None. for an empty section and lists every check with its state", () => {
     const text = render(runDir([], { checks: [{ name: "lint", state: "SKIPPED", detail: "fork PR" }, { name: "tests", state: "NOT RUN" }] }));
-    for (const section of ["Decisions needed", "Findings", "Follow-up"]) {
+    for (const section of ["Findings", "Follow-up"]) {
       assert.match(text, new RegExp(`## ${section}\\n\\nNone\\.`));
     }
+    assert.doesNotMatch(text, /## Decisions needed/, "no empty section when there is no decision");
     const nothingRan = render(runDir([], { coverage: { ran: [], failed: [], skipped: [] } }));
     assert.match(nothingRan, /## Checked and clean\n\nNone\./);
     assert.match(text, /\| \*\*Checks\*\* \| ⏭ lint SKIPPED \(fork PR\) · ⬜ tests NOT RUN \|/u);
@@ -130,7 +133,7 @@ describe("the report layout", () => {
     const text = render(runDir([entry()]), ["--subject", "x".repeat(90)]);
     assert.match(text, /^# Review: x{59}…\n/u);
     assert.match(text, /\| \*\*Reviewed\*\* \| `1111111a\.\.2222222b` · 2 commits · 2 files · \+2\/−1 · spec: issue-7 \|/u);
-    assert.match(text, /0 critical · .* 1 major · .* 0 minor · .* 0 nit \(new 1 · pre-existing 0\)/u);
+    assert.match(text, /\| \*\*Findings\*\* \| new: 🔴 0 critical · 🟠 1 major · 🟡 0 minor · ⚪ 0 nit \|/u);
   });
 
   it("renders a finding with bold labels joined by hard breaks and no mention of how the review ran", () => {
@@ -177,9 +180,9 @@ describe("the report layout", () => {
 
   it("counts findings in the Findings row, each once, and each nit line as one", () => {
     const text = render(runDir([entry({ severity: "blocking" }), entry({ severity: "minor", file: "s.js", claim: "M" }), ...[1, 2, 3].map((i) => entry({ severity: "nit", file: `n${i}.js`, claim: `Nit ${i}` }))]));
-    assert.match(text, /1 critical · .* 0 major · .* 1 minor · .* 3 nit \(new 5 · pre-existing 0\)/u);
+    assert.match(text, /\| \*\*Findings\*\* \| new: 🔴 1 critical · 🟠 0 major · 🟡 1 minor · ⚪ 3 nit \|/u);
     const old = render(runDir([entry({ scope: "pre-existing" }), entry({ severity: "nit", scope: "pre-existing", file: "n.js", claim: "N" })]));
-    assert.match(old, /\(new 0 · pre-existing 2\)/);
+    assert.match(old, /\| \*\*Findings\*\* \| new: 🔴 0 critical · 🟠 0 major · 🟡 0 minor · ⚪ 0 nit · pre-existing: 🟠 1 major · ⚪ 1 nit \|/u);
   });
 
   it("keeps ids stable between two renders of the same finding, and orders by severity, newness, path", () => {
@@ -212,7 +215,7 @@ describe("the report layout", () => {
     assert.equal(body.length, 6);
     assert.equal(body.filter((line) => line.startsWith("`")).length, 5);
     assert.match(body[5], /^\+1 more of the same kind$/);
-    assert.match(text, /6 nit \(new 6 · pre-existing 0\)/);
+    assert.match(text, /⚪ 6 nit \|/);
   });
 
   it("renders a question with context, options, a default with its reason, and what it blocks", () => {
@@ -622,7 +625,7 @@ describe("the Needs validation section", () => {
     assert.match(traced, /\*\*Verdict\*\* \| .*DO NOT MERGE/);
     const text = render(fixtureRun({ mutate: unproveSql }));
     assert.doesNotMatch(text, /DO NOT MERGE/);
-    assert.match(text, /\| \*\*Findings\*\* \| 🔴 0 critical/u);
+    assert.match(text, /\| \*\*Findings\*\* \| new: 🔴 0 critical/u);
   });
 
   it("is listed when the report is drawn from the verifier entries too, and a proved repro is shown under its finding", () => {

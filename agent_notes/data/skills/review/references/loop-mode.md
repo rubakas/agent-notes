@@ -13,7 +13,7 @@ The job's prompt is exactly `/review loop tick`. That text is how this skill tel
 
 ## `loop tick`
 
-The tick is the scan of open PRs: follow `references/pr-mode.md` from step 1 with the `scan` command, with no PR number. It is written into the job's prompt by step 2 above. If a user types it, treat it as a tick all the same: it only runs the same read-only review.
+The tick is the scan of open PRs: follow `references/pr-mode.md` from step 1 with the `scan` command, with no PR number. It is written into the job's prompt by step 2 above. When the scan returns several PRs to review, take them as `references/pr-mode.md` says under Several PRs (`batch.mjs plan` with their numbers: a base PR first, at most 2 at a time, a summary table at the end). If a user types it, treat it as a tick all the same: it only runs the same read-only review.
 
 ## `loop stop`
 

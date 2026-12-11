@@ -16,10 +16,13 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   rmdirSync,
@@ -291,11 +294,17 @@ function utcStamp(date) {
 }
 
 function parseArgs(argv) {
-  const options = { base: undefined, specs: [], planFile: undefined };
+  const options = { base: undefined, specs: [], planFile: undefined, standards: [], target: undefined, noCommands: false, allowRun: false };
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i];
     const value = argv[i + 1];
-    if (!["--base", "--spec", "--spec-file", "--plan-file"].includes(flag)) {
+    // Two switches take no value; they are what the engine's noCommands and allowRun args come from.
+    if (flag === "--no-commands" || flag === "--allow-run") {
+      options[flag === "--no-commands" ? "noCommands" : "allowRun"] = true;
+      i -= 1;
+      continue;
+    }
+    if (!["--base", "--spec", "--spec-file", "--plan-file", "--standards", "--target"].includes(flag)) {
       return { error: `unknown argument ${JSON.stringify(flag)}` };
     }
     // The value is taken verbatim even when it starts with "-": rejecting a
@@ -304,6 +313,8 @@ function parseArgs(argv) {
     if (flag === "--base") options.base = value;
     else if (flag === "--plan-file") options.planFile = value;
     else if (flag === "--spec-file") options.specs.push({ kind: "file", value });
+    else if (flag === "--standards") options.standards.push(value);
+    else if (flag === "--target") options.target = value;
     else {
       // Free text never travels on the command line: the caller is a chat model
       // and a shell would parse whatever a user typed. Literal text goes in a file.
@@ -490,10 +501,25 @@ export function targetOf(root, head) {
 export function runCapture(argv, cwd, gh) {
   const parsed = parseArgs(argv);
   if (parsed.error !== undefined) return refuse(parsed.error);
-  const { base, specs, planFile } = parsed.options;
+  const { base, specs, planFile, standards, target, noCommands, allowRun } = parsed.options;
 
   const root = repoRoot(cwd);
   if (root === undefined) return refuse("not inside a git work tree");
+
+  // The standards files the engine's Standards step reads: absolute, regular files inside the repository under review.
+  const standardsFiles = [];
+  for (const value of standards) {
+    const full = resolve(cwd, value);
+    let real;
+    try {
+      real = realpathSync(full);
+      if (!statSync(real).isFile()) throw new Error("not a file");
+    } catch {
+      return refuse(`--standards: ${value} is not a readable file`);
+    }
+    if (!real.startsWith(realpathSync(root) + sep)) return refuse(`--standards: ${value} is outside the repository under review`);
+    if (!standardsFiles.includes(full)) standardsFiles.push(full);
+  }
 
   let planBody;
   if (planFile !== undefined) {
@@ -585,7 +611,16 @@ export function runCapture(argv, cwd, gh) {
 
   const surface = repoSurface(root, stats.map((file) => file.path));
   if (surface !== undefined) writePrivate(join(runDir, "surface.json"), JSON.stringify(surface, null, 2) + "\n");
-  const securitySkill = securitySkillDir();
+  // The engine and the security checklists are copied into the run directory, which is inside the session's working
+  // tree: the Workflow tool only starts a script it can read, and an installed skill lives outside the working
+  // directory. Both copies are byte for byte what the skill ships.
+  let engineScript;
+  try {
+    engineScript = copyEngine(runDir);
+  } catch (err) {
+    return refuse(`could not copy the engine into the run directory: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const securitySkill = copySecurityChecklists(runDir);
 
   const tree = snapshotTree(root);
   if (tree === undefined) return refuse("could not snapshot the working tree");
@@ -599,6 +634,7 @@ export function runCapture(argv, cwd, gh) {
     baselineRule: material.baselineRule,
     head: material.head,
     target: targetOf(root, material.head),
+    engineScript,
     hasSpecs: resolvedSpecs.some(({ path }) => path !== undefined),
     truncated,
     withheld: material.withheld,
@@ -608,7 +644,23 @@ export function runCapture(argv, cwd, gh) {
     ...(securitySkill === undefined ? {} : { securitySkill }),
   };
   writePrivate(join(runDir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
-  return { code: 0, out: meta };
+  // The args the engine is started with, ready to pass as they are: everything the capture knows, plus what the
+  // caller gave it (--plan-file, --standards, --target, --no-commands, --allow-run).
+  const args = {
+    runDir,
+    root: meta.root,
+    ...(planBody === undefined ? {} : { plan: planBody }),
+    hasSpecs: meta.hasSpecs,
+    standards: standardsFiles,
+    ...(noCommands ? { noCommands: true } : {}),
+    parts,
+    partNotes,
+    ...(surface === undefined ? {} : { surface }),
+    ...(securitySkill === undefined ? {} : { securitySkill }),
+    ...(allowRun ? { allowRun: true } : {}),
+    target: target === undefined ? meta.target : target,
+  };
+  return { code: 0, out: { ...meta, args } };
 }
 
 /**
@@ -635,6 +687,42 @@ export function repoSurface(root, changed) {
   } catch {
     return undefined;
   }
+}
+
+/** This skill's directory: the scripts directory is one level below it. */
+const SKILL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/**
+ * Copies engine/review.js into `<runDir>/engine/review.js`, byte for byte, and returns the absolute path to start the
+ * Workflow with. The engine reads nothing beside itself (it imports nothing and takes every path in its args), so
+ * the copy runs the same as the original. Throws when the skill has no built engine.
+ */
+export function copyEngine(runDir) {
+  const source = join(SKILL_DIR, "engine", "review.js");
+  if (!existsSync(source)) throw new Error(`${source} is missing; build it with node engine/build.mjs`);
+  const dir = join(runDir, "engine");
+  mkdirSync(dir, { mode: 0o700 });
+  const target = join(dir, "review.js");
+  copyFileSync(source, target);
+  chmodSync(target, 0o600);
+  return target;
+}
+
+/**
+ * Copies the security-audit checklists (`<NAME>.md`) next to the run, so a step agent reads them from inside the
+ * working tree, and returns that directory; undefined when the skill is not installed beside this one.
+ */
+export function copySecurityChecklists(runDir) {
+  const source = securitySkillDir();
+  if (source === undefined) return undefined;
+  const dir = join(runDir, "security-audit");
+  mkdirSync(dir, { mode: 0o700 });
+  for (const name of readdirSync(source)) {
+    if (!/^[A-Z][A-Z-]*\.md$/.test(name)) continue;
+    copyFileSync(join(source, name), join(dir, name));
+    chmodSync(join(dir, name), 0o600);
+  }
+  return dir;
 }
 
 /** The directory of the security-audit skill when it is installed beside this skill. */

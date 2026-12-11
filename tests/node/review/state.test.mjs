@@ -109,6 +109,7 @@ function makeEnv(t, config = {}) {
   function envFor(extra) {
     return {
       ...process.env,
+      HOME: path.join(base, "home"),
       PATH: `${bin}:${process.env.PATH}`,
       STUB_DIR: stub,
       STUB_LOG: path.join(base, "calls"),
@@ -141,10 +142,22 @@ const pr = (number, head, extra = {}) => ({
   ...extra,
 });
 
+let runDirs = 0;
+/** The run directory finish.mjs leaves: the report path and the verdict line, in files. */
+const finishedRun = (env, report = "/r.md", verdict = "Ready to merge") => {
+  runDirs += 1;
+  const dir = path.join(env.base, `run-${runDirs}`);
+  mkdirSync(path.join(dir, "out"), { recursive: true });
+  writeFileSync(path.join(dir, "out", "report-path.txt"), `${report}\n`);
+  writeFileSync(path.join(dir, "out", "verdict.txt"), `${verdict}\n`);
+  return dir;
+};
+const done = (env, number, head, report, verdict) => env.cmd("done", String(number), head, "--run-dir", finishedRun(env, report, verdict));
+
 const reviewOnce = (env, number, head, report = "/r.md", verdict = "Ready to merge") => {
   assert.equal(env.cmd("begin", String(number), head).status, 0);
-  const done = env.cmd("done", String(number), head, report, verdict);
-  assert.equal(done.status, 0, done.stderr);
+  const result = done(env, number, head, report, verdict);
+  assert.equal(result.status, 0, result.stderr);
 };
 
 test("a PR not in the state is new: full review from the merge-base", (t) => {
@@ -274,7 +287,7 @@ test("a PR beyond gh's list cap is not reported closed", (t) => {
   const head = env.commit(env.baseSha, "a1", 1);
   const fake = (n) => pr(n, n.toString(16).padStart(40, "0"));
   env.setList([pr(1, head), ...Array.from({ length: 99 }, (_, i) => fake(i + 2))]);
-  assert.equal(env.cmd("fail", "500", "old").status, 0);
+  assert.equal(env.cmd("fail", "500", "old-one").status, 0);
   mkdirSync(path.join(env.root, ".worktrees", "500"), { recursive: true });
   const r = env.scan();
   assert.equal(r.json.truncated, true);
@@ -336,7 +349,7 @@ test("a lock older than 3 hours is reported as stale, not taken over", (t) => {
   assert.match(begin.stderr, /stale/);
   assert.equal(env.readState().prs["1"].lock.head, head, "the stale lock is still there");
 
-  assert.equal(env.cmd("fail", "1", "stale lock").status, 0);
+  assert.equal(env.cmd("fail", "1", "stale-lock").status, 0);
   assert.equal(env.scan().json.review.length, 1);
 });
 
@@ -346,12 +359,14 @@ test("done records the review and index rewrites INDEX.md", (t) => {
   env.setList([pr(1, head, { title: "Fix | pipe" })]);
   assert.equal(env.scan().status, 0);
 
-  assert.equal(env.cmd("done", "1", head, "/r.md", "ok").status, 3, "done needs a lock");
+  assert.equal(done(env, "1", head, "/r.md", "ok").status, 3, "done needs a lock");
   assert.equal(env.cmd("begin", "1", head).status, 0);
-  assert.equal(env.cmd("done", "1", "a".repeat(40), "/r.md", "ok").status, 3, "done needs the locked head");
-  assert.equal(env.cmd("done", "1", head, "/r.md", "line one\nline two").status, 1, "multi-line verdict refused");
-  const done = env.cmd("done", "1", head, "/tmp/p/1-review/report.md", "Verdict: not ready | 2 blockers");
-  assert.equal(done.status, 0, done.stderr);
+  assert.equal(done(env, "1", "a".repeat(40), "/r.md", "ok").status, 3, "done needs the locked head");
+  assert.equal(done(env, "1", head, "/r.md", "").status, 1, "an empty verdict file is refused");
+  assert.equal(env.cmd("done", "1", head).status, 1, "done without --run-dir is refused");
+  assert.equal(env.cmd("done", "1", head, "--run-dir", path.join(env.base, "nowhere")).status, 1, "a missing run directory is refused");
+  const finished = done(env, "1", head, "/tmp/p/1-review/report.md", "Verdict: not ready | 2 blockers");
+  assert.equal(finished.status, 0, finished.stderr);
 
   const entry = env.readState().prs["1"];
   assert.equal(entry.lastReviewedHead, head);
@@ -364,11 +379,11 @@ test("done records the review and index rewrites INDEX.md", (t) => {
   assert.match(text, new RegExp(`\\| #1 \\| Fix \\\\\\| pipe \\| ${head.slice(0, 8)} \\| Verdict: not ready \\\\\\| 2 blockers \\| /tmp/p/1-review/report.md \\|`));
 
   // A second index run replaces the file, it does not append.
-  env.cmd("fail", "1", "later failure");
+  env.cmd("fail", "1", "later-failure");
   env.cmd("index");
   const again = readFileSync(env.indexFile, "utf8");
   assert.equal(again.match(/^\| #1 /gm).length, 1);
-  assert.match(again, /failed: later failure/);
+  assert.match(again, /failed: later-failure/);
 });
 
 test("suite-pending is listed on the next scan until a clean review clears it", (t) => {
@@ -378,18 +393,18 @@ test("suite-pending is listed on the next scan until a clean review clears it", 
   assert.equal(env.scan().status, 0);
   assert.equal(env.cmd("begin", "1", head).status, 0);
   assert.equal(env.cmd("suite-pending", "1").status, 0);
-  assert.equal(env.cmd("done", "1", head, "/r.md", "ok").status, 0);
+  assert.equal(done(env, "1", head, "/r.md", "ok").status, 0);
   assert.equal(env.readState().prs["1"].status, "suite-pending");
 
   const r = env.scan();
   assert.deepEqual(r.json.review, []);
   assert.equal(r.json.suitePending.length, 1);
   const { runChecks, ...rest } = r.json.suitePending[0];
-  assert.deepEqual(rest, { number: "1", head, report: "/r.md", fork: false });
+  assert.deepEqual({ ...rest, runDir: typeof rest.runDir }, { number: "1", head, report: "/r.md", runDir: "string", fork: false });
   assert.equal(runChecks[1], "--same-repo");
 
   assert.equal(env.cmd("begin", "1", head).status, 0);
-  assert.equal(env.cmd("done", "1", head, "/r.md", "ok").status, 0);
+  assert.equal(done(env, "1", head, "/r.md", "ok").status, 0);
   assert.deepEqual(env.scan().json.suitePending, []);
   assert.equal(env.cmd("suite-pending", "77").status, 1, "unknown PR");
 });
@@ -400,10 +415,10 @@ test("a failed review releases the lock and the PR is picked up again", (t) => {
   env.setList([pr(1, head)]);
   assert.equal(env.scan().status, 0);
   assert.equal(env.cmd("begin", "1", head).status, 0);
-  assert.equal(env.cmd("fail", "1", "worktree has local changes").status, 0);
+  assert.equal(env.cmd("fail", "1", "worktree-dirty").status, 0);
   const entry = env.readState().prs["1"];
   assert.equal(entry.lock, undefined);
-  assert.equal(entry.error, "worktree has local changes");
+  assert.equal(entry.error, "worktree-dirty");
   const r = env.scan();
   assert.equal(r.json.review[0].mode, "full");
 });
@@ -440,12 +455,13 @@ test("invalid input is refused before anything is written or run", (t) => {
     ["begin", "1", "zzzz".repeat(10)],
     ["begin", "1", "abc123"],
     ["begin", "1", `${sha}; echo`],
-    ["done", "x", sha, "/r.md", "v"],
-    ["done", "1", "not-hex", "/r.md", "v"],
-    ["fail", "1x", "why"],
+    ["done", "x", sha, "--run-dir", "/nowhere"],
+    ["done", "1", "not-hex", "--run-dir", "/nowhere"],
+    ["fail", "1x", "why-not"],
+    ["fail", "1", "free text with spaces"],
+    ["fail", "1", "'; rm -rf x"],
     ["suite-pending", "../2"],
     ["select", "12abc"],
-    ["bogus"],
     ["begin", "1"],
   ];
   for (const args of bad) {
@@ -479,7 +495,7 @@ test("the state file is written by rename, leaves no temp files and survives a s
 
   assert.equal(env.cmd("begin", "1", head).status, 0);
   const inode1 = statSync(env.stateFile).ino;
-  assert.equal(env.cmd("fail", "1", "x").status, 0);
+  assert.equal(env.cmd("fail", "1", "xx").status, 0);
   const inode2 = statSync(env.stateFile).ino;
   assert.notEqual(inode1, inode2, "each write replaces the file by rename");
   assert.deepEqual(
@@ -515,8 +531,39 @@ test("without a config for the repository the scan stops", (t) => {
   env.setList([]);
   const r = env.run(["scan", "--repo-root", env.root]);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /no config for this repository/);
-  assert.match(r.stderr, /~\/\.config\/agent-notes\/review\/repos\/<owner>__<repo>\.json/);
+  assert.match(r.stderr, /no config for this repository: .*\/home\/\.config\/agent-notes\/review\/repos\/o__r\.json/);
+  assert.match(r.stderr, /init-config --repo-root/, "names the command that creates it");
+});
+
+test("init-config writes the template at the default path, with suite, lint and setup empty, and no comments", (t) => {
+  const env = makeEnv(t);
+  const r = env.run(["init-config", "--repo-root", env.root]);
+  assert.equal(r.status, 0, r.stderr);
+  const file = path.join(env.base, "home", ".config", "agent-notes", "review", "repos", "o__r.json");
+  assert.equal(r.json.config, file);
+  const text = readFileSync(file, "utf8");
+  const cfg = JSON.parse(text);
+  assert.deepEqual([cfg.setup, cfg.suite, cfg.lint], [[], "", []]);
+  assert.deepEqual([cfg.includeDrafts, cfg.runChecksOnForks, cfg.maxPerTick], [false, false, 3]);
+  assert.deepEqual(r.json.defaultBranch, { value: "develop", detected: true });
+  assert.equal(cfg.defaultBranch, "develop");
+  assert.doesNotMatch(text, /\/\/|\/\*/);
+  assert.deepEqual(r.json.fill.map((f) => f.field), ["setup", "suite", "lint"]);
+  env.setList([]);
+  assert.equal(env.run(["scan", "--repo-root", env.root]).status, 0, "the template loads");
+});
+
+test("init-config never overwrites a config, and --config names another place", (t) => {
+  const env = makeEnv(t);
+  const mine = path.join(env.base, "mine.json");
+  writeFileSync(mine, '{"suite":"make test"}');
+  const refused = env.run(["init-config", "--repo-root", env.root, "--config", mine]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /already exists/);
+  assert.equal(readFileSync(mine, "utf8"), '{"suite":"make test"}');
+  const other = path.join(env.base, "elsewhere", "o__r.json");
+  assert.equal(env.run(["init-config", "--repo-root", env.root, "--config", other]).status, 0);
+  assert.ok(existsSync(other));
 });
 
 test("a config file that does not exist stops the scan and names its path", (t) => {
@@ -580,7 +627,7 @@ test("a fork PR whose suite was deferred is still a fork on the next scan", (t) 
   assert.equal(env.scan().status, 0);
   assert.equal(env.cmd("begin", "1", head).status, 0);
   assert.equal(env.cmd("suite-pending", "1").status, 0);
-  assert.equal(env.cmd("done", "1", head, "/r.md", "ok").status, 0);
+  assert.equal(done(env, "1", head, "/r.md", "ok").status, 0);
   const [pending] = env.scan().json.suitePending;
   assert.equal(pending.fork, true);
   assert.equal(pending.runChecks[1], "--fork");
@@ -595,6 +642,9 @@ test("a config with the wrong type for a key stops the scan and names the key", 
     ["lint", [null]],
     ["runChecksOnForks", "true"],
     ["suiteGuard", 3],
+    ["parallel_checks", "yes"],
+    ["checksTimeoutSeconds", 0],
+    ["checksTimeoutSeconds", "60"],
   ];
   for (const [key, value] of cases) {
     const env = makeEnv(t, { [key]: value });
@@ -613,6 +663,13 @@ test("select needs the config too and stops without it", (t) => {
   const r = env.run(["select", "1", "--repo-root", env.root]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /no config for this repository/);
+});
+
+test("the config is found at the default path without --config", (t) => {
+  const env = makeEnv(t);
+  env.setList([]);
+  assert.equal(env.run(["init-config", "--repo-root", env.root]).status, 0);
+  assert.equal(env.run(["scan", "--repo-root", env.root]).status, 0);
 });
 
 test("only read commands reach gh and git", (t) => {

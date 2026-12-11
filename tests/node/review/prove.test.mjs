@@ -145,7 +145,10 @@ async function run(args, { findings = [entry({ severity: "blocking", claim: "b" 
     if (opts.label === "verify") return { codeReviewFindings: structuredClone(findings) };
     if (opts.label === "delivery") return { specSourcesProvided: true, codeReviewDelivery: [] };
     if (opts.label.startsWith("prove")) return prove(opts.label, prompt);
-    if (opts.label === "writeup") return { findings: [], questions: [], nits: [], dropped: { raised: 0, refuted: 0, answered: 0 } };
+    if (opts.label === "writeup") {
+      const own = (e, i) => (e.severity === "nit" ? [] : [{ title: `finding ${i}`, what: "w", why: "y", fix: "f", trace: "t", sources: [i] }]);
+      return { findings: findings.flatMap(own), questions: [], nits: [] };
+    }
     return `${opts.label} output`;
   };
   const parallel = async (thunks) => Promise.all(thunks.map((thunk) => thunk()));

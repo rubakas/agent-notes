@@ -6,8 +6,8 @@
 //   node state.mjs scan --config <file> [--repo-root <dir>]
 //   node state.mjs select <n> --config <file> [--repo-root <dir>]
 //   node state.mjs begin <n> <head>
-//   node state.mjs done <n> <head> <report> <verdict>
-//   node state.mjs fail <n> <why>
+//   node state.mjs done <n> <head> --run-dir <dir>
+//   node state.mjs fail <n> <code>
 //   node state.mjs suite-pending <n>
 //   node state.mjs index
 //
@@ -28,39 +28,40 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NUM_RE = /^[1-9][0-9]{0,8}$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
-const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
+export const REF_RE = /^[A-Za-z0-9._@+/-]+$/;
+export const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
 const PR_LIST_LIMIT = 100;
-const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,isCrossRepository,title,author,updatedAt";
+export const PR_FIELDS = "number,headRefOid,baseRefName,headRefName,isDraft,isCrossRepository,title,author,updatedAt";
 
-class Fail extends Error {
+export class Fail extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
 }
-const die = (code, message) => {
+export const die = (code, message) => {
   throw new Fail(code, message);
 };
 
 const now = () => new Date().toISOString();
-const short = (sha) => (sha ? sha.slice(0, 8) : "");
+export const short = (sha) => (sha ? sha.slice(0, 8) : "");
 const shq = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
-function run(cmd, args, cwd, timeout = 120_000) {
+export function run(cmd, args, cwd, timeout = 120_000) {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
   if (r.error) die(2, `${cmd} could not run: ${r.error.message}`);
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
-const git = (root, args) => run("git", ["-C", root, ...args], root);
+export const git = (root, args) => run("git", ["-C", root, ...args], root);
 
-function ghJson(root, args) {
+export function ghJson(root, args) {
   const r = run("gh", args, root, 60_000);
   if (r.status !== 0) die(2, `gh ${args.slice(0, 2).join(" ")} failed: ${r.stderr.trim()}`);
   try {
@@ -70,7 +71,7 @@ function ghJson(root, args) {
   }
 }
 
-function checkNumber(value) {
+export function checkNumber(value) {
   if (!NUM_RE.test(String(value))) die(1, `invalid PR number: ${JSON.stringify(value)}`);
   return String(value);
 }
@@ -89,7 +90,7 @@ function checkText(value, what) {
 // ---- state file ----
 
 const stateDir = (root) => path.join(root, "tmp", "pr-review");
-const statePath = (root) => path.join(stateDir(root), "state.json");
+export const statePath = (root) => path.join(stateDir(root), "state.json");
 
 function writeAtomic(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
@@ -97,7 +98,7 @@ function writeAtomic(file, text) {
   renameSync(tmp, file);
 }
 
-function readState(root) {
+export function readState(root) {
   const file = statePath(root);
   if (!existsSync(file)) return { version: 1, prs: {} };
   let state;
@@ -113,7 +114,7 @@ function readState(root) {
 }
 
 // Read-modify-write under an exclusive lock file, so parallel `done` calls do not lose updates.
-function mutate(root, fn) {
+export function mutate(root, fn) {
   const dir = stateDir(root);
   mkdirSync(dir, { recursive: true });
   const lock = path.join(dir, "state.lock");
@@ -152,7 +153,7 @@ function mutate(root, fn) {
 
 // ---- gh data ----
 
-function normPr(raw) {
+export function normPr(raw) {
   if (raw === null || typeof raw !== "object") return null;
   const number = String(raw.number);
   if (!NUM_RE.test(number)) return null;
@@ -175,12 +176,57 @@ function normPr(raw) {
   };
 }
 
-function loadConfig(root, opts) {
-  const file = opts.config;
-  if (!file) {
-    die(2, "no config for this repository: pass --config <file>, normally ~/.config/agent-notes/review/repos/<owner>__<repo>.json");
-  }
-  if (!existsSync(file)) die(2, `no config for this repository: ${file}`);
+/** `<owner>__<repo>.json` in the owner's config folder, named after the repository `gh` reports for <root>. */
+export function defaultConfigPath(root) {
+  const slug = String(ghJson(root, ["repo", "view", "--json", "nameWithOwner"]).nameWithOwner ?? "");
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) die(2, `gh repo view gave an unusable repository name: ${JSON.stringify(slug)}`);
+  return path.join(os.homedir(), ".config", "agent-notes", "review", "repos", `${slug.replace("/", "__")}.json`);
+}
+
+const TEMPLATE_FIELDS = ["setup", "suite", "lint"];
+
+/**
+ * Writes the starting config for this repository and prints where it is and what to fill in. Nothing in it is a
+ * guess at a command: setup, suite and lint start empty, and with them empty PR mode still runs, with the report's
+ * Checks row saying none are configured. An existing file is never touched.
+ */
+export function cmdInitConfig(root, opts) {
+  const file = opts.config ?? defaultConfigPath(root);
+  if (existsSync(file)) die(1, `config already exists, left as it is: ${file}`);
+  const detected = detectDefaultBranch(root);
+  const template = {
+    defaultBranch: detected || "main",
+    includeDrafts: false,
+    maxPerTick: 3,
+    runChecksOnForks: false,
+    setup: [],
+    suiteGuard: "",
+    suite: "",
+    lint: [],
+  };
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(template, null, 2)}\n`, { flag: "wx" });
+  return {
+    ok: true,
+    config: file,
+    created: true,
+    defaultBranch: { value: template.defaultBranch, detected: detected !== "" },
+    fill: TEMPLATE_FIELDS.map((field) => ({
+      field,
+      now: Array.isArray(template[field]) ? "[]" : '""',
+      meaning: {
+        setup: "commands that prepare a fresh worktree (install dependencies, build), run in order; {n} and {worktree} are substituted",
+        suite: "the one command that runs the test suite in the worktree",
+        lint: "commands that lint or type-check the worktree, one string each",
+      }[field],
+    })),
+    note: "Fill in setup, suite and lint, or leave them empty: the review still runs and its Checks row says none configured. Optional landmines go in the .landmines.md file beside this one.",
+  };
+}
+
+export function loadConfig(root, opts) {
+  const file = path.resolve(opts.config ?? defaultConfigPath(root));
+  if (!existsSync(file)) die(2, `no config for this repository: ${file} (create it with: node '${path.join(SCRIPT_DIR, "state.mjs")}' init-config --repo-root '${root}')`);
   let cfg;
   try {
     cfg = JSON.parse(readFileSync(file, "utf8"));
@@ -196,31 +242,33 @@ function loadConfig(root, opts) {
     suiteGuard: [(value) => typeof value === "string", "a string"],
     runChecksOnForks: [(value) => typeof value === "boolean", "a boolean"],
     includeDrafts: [(value) => typeof value === "boolean", "a boolean"],
+    parallel_checks: [(value) => typeof value === "boolean", "a boolean"],
+    checksTimeoutSeconds: [(value) => Number.isInteger(value) && value >= 1, "a whole number of seconds"],
   };
   for (const [key, [valid, expected]] of Object.entries(shapes)) {
     if (key in cfg && !valid(cfg[key])) die(2, `${file}: "${key}" must be ${expected}`);
   }
   const max = Number.isInteger(cfg.maxPerTick) && cfg.maxPerTick >= 1 ? cfg.maxPerTick : 3;
-  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, file };
+  return { maxPerTick: max, includeDrafts: cfg.includeDrafts === true, defaultBranch: typeof cfg.defaultBranch === "string" ? cfg.defaultBranch : "", file, setup: cfg.setup ?? [], suite: cfg.suite ?? "", lint: cfg.lint ?? [] };
 }
 
 // The argv for run-checks.sh up to the phase. The fork flag is decided here, never by the caller.
-function runChecksArgv(root, pr, cfg) {
+export function runChecksArgv(root, pr, cfg, reviewDir) {
   return [
     path.join(SCRIPT_DIR, "run-checks.sh"),
     pr.fork ? "--fork" : "--same-repo",
     worktreeDir(root, pr.number),
-    path.join(root, "tmp", `${pr.number}-review`, short(pr.head), "checks"),
+    path.join(reviewDir ?? path.join(root, "tmp", `${pr.number}-review`, short(pr.head)), "checks"),
     cfg.file,
   ];
 }
 
 // ---- classification ----
 
-const lockAge = (entry) => Date.now() - Date.parse(entry.lock.startedAt);
+export const lockAge = (entry) => Date.now() - Date.parse(entry.lock.startedAt);
 
 // Fetches the PR head and decides the review range. Returns {error} when it cannot.
-function plan(root, pr, entry) {
+export function plan(root, pr, entry) {
   const fetchHead = git(root, ["fetch", "--quiet", "origin", `pull/${pr.number}/head`]);
   if (fetchHead.status !== 0) return { error: `fetch of pull/${pr.number}/head failed: ${fetchHead.stderr.trim()}` };
   const fetchBase = git(root, ["fetch", "--quiet", "origin", `+refs/heads/${pr.base}:refs/remotes/origin/${pr.base}`]);
@@ -291,18 +339,54 @@ function lockedInfo(pr, entry) {
   return { info, stale: lockAge(entry) > STALE_LOCK_MS };
 }
 
+/** The repository's default branch: origin/HEAD when git knows it, else the empty string. */
+export function detectDefaultBranch(root) {
+  const ref = run("git", ["-C", root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], root);
+  return ref.status === 0 ? ref.stdout.trim().replace(/^origin\//, "") : "";
+}
+
+/** The default branch from the config when there is one, else detected, else `main`. */
+export function defaultBranchOf(root, cfg) {
+  return (typeof cfg?.defaultBranch === "string" && cfg.defaultBranch) || detectDefaultBranch(root) || "main";
+}
+
+/** The PRs the state file knows, as stackedBase wants them. Only what was observed as open, in this repository, counts. */
+export function stackCandidates(state) {
+  return Object.entries(state.prs ?? {}).map(([number, entry]) => ({
+    number,
+    headRef: typeof entry?.headRef === "string" ? entry.headRef : "",
+    // A PR recorded before forks were noted is treated as a fork: an unknown origin is never trusted.
+    fork: entry?.fork !== false,
+    open: entry?.status !== "closed" && (entry?.prState === undefined || entry.prState === "OPEN"),
+  }));
+}
+
+/**
+ * The PR that `pr` is stacked on, or null. The one definition, used by prepare, batch and the report: the other PR must be
+ * open, from this repository (a fork's branch named like our base branch is not our base), its head branch must be this
+ * PR's base branch, and that base branch must not be the repository's default branch (a PR that targets the default
+ * branch is not stacked on a PR that merely has a head branch of that name).
+ * `others` are {number, headRef, fork, open}.
+ */
+export function stackedBase(pr, others, defaultBranch) {
+  if (pr.base === "" || pr.base === defaultBranch) return null;
+  return others.find((other) => other.number !== pr.number && other.open && !other.fork && other.headRef !== "" && other.headRef === pr.base) ?? null;
+}
+
 // Applies what a scan/select observed. Runs under the state lock, on a fresh read.
-function observe(root, pr, patch) {
+export function observe(root, pr, patch) {
   mutate(root, (state) => {
     const entry = (state.prs[pr.number] ??= { status: "new" });
     entry.title = pr.title;
     entry.base = pr.base;
     entry.headRef = pr.headRef;
+    entry.fork = pr.fork;
+    entry.prState = pr.state;
     Object.assign(entry, patch(entry));
   });
 }
 
-function worktreeDir(root, number) {
+export function worktreeDir(root, number) {
   return path.join(root, ".worktrees", number);
 }
 
@@ -345,6 +429,7 @@ function cmdScan(root, opts) {
         number: pr.number,
         head: pr.head,
         report: entry.report ?? null,
+        runDir: entry.runDir ?? null,
         fork: pr.fork,
         runChecks: runChecksArgv(root, pr, cfg),
       });
@@ -424,7 +509,7 @@ function cmdSelect(root, number, opts) {
 
 // ---- lock and result commands ----
 
-function cmdBegin(root, number, head) {
+export function cmdBegin(root, number, head) {
   const n = checkNumber(number);
   const sha = checkSha(head);
   return mutate(root, (state) => {
@@ -446,11 +531,22 @@ function cmdBegin(root, number, head) {
   });
 }
 
-function cmdDone(root, number, head, report, verdict) {
+/** One line of a file the review's own scripts wrote into the run directory; nothing from a command line. */
+function runDirLine(runDir, name) {
+  const file = path.join(runDir, "out", name);
+  if (!existsSync(file)) die(1, `${file} does not exist: run finish.mjs on that run directory first`);
+  return checkText(readFileSync(file, "utf8").split("\n")[0] ?? "", name);
+}
+
+function cmdDone(root, number, head, runDirArg) {
   const n = checkNumber(number);
   const sha = checkSha(head);
-  const reportPath = checkText(report, "report");
-  const line = checkText(verdict, "verdict");
+  if (runDirArg === undefined) die(1, "done needs --run-dir <the run directory finish.mjs wrote the report for>");
+  const runDir = path.resolve(runDirArg);
+  if (!existsSync(runDir) || !statSync(runDir).isDirectory()) die(1, `--run-dir is not a directory: ${runDirArg}`);
+  // The verdict line and the report path are what finish.mjs and check.mjs wrote; the lead types neither.
+  const reportPath = runDirLine(runDir, "report-path.txt");
+  const line = runDirLine(runDir, "verdict.txt");
   return mutate(root, (state) => {
     const entry = state.prs[n];
     if (!entry?.lock) die(3, `PR ${n} has no lock; call begin first`);
@@ -458,6 +554,7 @@ function cmdDone(root, number, head, report, verdict) {
     entry.lastReviewedHead = sha;
     entry.reviewedAt = now();
     entry.report = reportPath;
+    entry.runDir = runDir;
     entry.verdict = line;
     entry.seenUpdatedAt = entry.observed?.updatedAt ?? entry.seenUpdatedAt ?? null;
     delete entry.commentsOnlyAt;
@@ -468,7 +565,7 @@ function cmdDone(root, number, head, report, verdict) {
   });
 }
 
-function cmdFail(root, number, why) {
+export function cmdFail(root, number, why) {
   const n = checkNumber(number);
   const reason = checkText(why, "why");
   return mutate(root, (state) => {
@@ -539,9 +636,9 @@ function parseArgs(argv) {
   const positional = [];
   const opts = {};
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--repo-root" || argv[i] === "--config") {
+    if (argv[i] === "--repo-root" || argv[i] === "--config" || argv[i] === "--run-dir") {
       if (i + 1 >= argv.length) die(1, `${argv[i]} needs a value`);
-      opts[argv[i] === "--config" ? "config" : "repoRoot"] = argv[i + 1];
+      opts[argv[i] === "--config" ? "config" : argv[i] === "--run-dir" ? "runDir" : "repoRoot"] = argv[i + 1];
       i += 1;
     } else {
       positional.push(argv[i]);
@@ -550,11 +647,47 @@ function parseArgs(argv) {
   return { positional, opts };
 }
 
+// Every subcommand, once: its arguments, whether it reads the config, and what it does. The usage block and the
+// argument count are made from this table.
+const SUBCOMMANDS = [
+  ["scan", [], "list the open PRs to review this tick (needs --config)"],
+  ["select", ["<n>"], "plan the review of PR <n> now: mode, range, runChecks argv (needs --config)"],
+  ["begin", ["<n>", "<head>"], "take the lock for PR <n> at the 40-hex head; exit 3 when it is locked"],
+  ["done", ["<n>", "<head>"], "record the finished review from --run-dir (its out/report-path.txt and out/verdict.txt); releases the lock"],
+  ["fail", ["<n>", "<code>"], "record a failure and release the lock; <code> is one short word-with-dashes such as prepare-failed, never free text"],
+  ["suite-pending", ["<n>"], "mark that the suite could not run yet"],
+  ["index", [], "rewrite <repo-root>/tmp/pr-review/INDEX.md"],
+  ["init-config", [], "write the repository's config template (suite, lint, setup empty) and print its path and the fields to fill"],
+];
+const arity = Object.fromEntries(SUBCOMMANDS.map(([name, args]) => [name, args.length]));
+
+const USAGE = [
+  "usage: state.mjs <subcommand> [arguments] [--repo-root <dir>] [--config <file>]",
+  "",
+  "subcommands:",
+  ...SUBCOMMANDS.map(([name, args, about]) => `  ${[name, ...args].join(" ").padEnd(36)}${about}`),
+  "",
+  "options:",
+  "  --repo-root <dir>   the session's repository root (default: the current directory)",
+  "  --run-dir <dir>     (done) the review's run directory, where finish.mjs wrote out/verdict.txt and out/report-path.txt",
+  "  --config <file>     the repository's config (default: ~/.config/agent-notes/review/repos/<owner>__<repo>.json, named after `gh repo view`)",
+  "  --help              print this block and exit 0",
+  "",
+  "state: <repo-root>/tmp/pr-review/state.json. Every subcommand prints one JSON document on stdout.",
+  "exit codes: 0 ok, 1 bad input, 2 environment (config, gh, git, corrupt state) or an unknown subcommand, 3 lock conflict.",
+].join("\n");
+
 function main(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(`${USAGE}\n`);
+    process.exit(0);
+  }
   const { positional, opts } = parseArgs(argv);
   const [command, ...args] = positional;
-  const arity = { scan: 0, select: 1, begin: 2, done: 4, fail: 2, "suite-pending": 1, index: 0 };
-  if (!(command in arity)) die(1, `usage: state.mjs scan|select|begin|done|fail|suite-pending|index (got ${command ?? "nothing"})`);
+  if (command === undefined || !Object.hasOwn(arity, command)) {
+    process.stderr.write(`${command === undefined ? "" : `unknown subcommand: ${JSON.stringify(command)}\n`}${USAGE}\n`);
+    process.exit(2);
+  }
   if (args.length !== arity[command]) die(1, `${command} takes ${arity[command]} argument(s), got ${args.length}`);
   const rootArg = opts.repoRoot ?? process.cwd();
   if (!existsSync(rootArg) || !statSync(rootArg).isDirectory()) die(1, `repo root is not a directory: ${rootArg}`);
@@ -568,22 +701,27 @@ function main(argv) {
     case "begin":
       return cmdBegin(root, args[0], args[1]);
     case "done":
-      return cmdDone(root, args[0], args[1], args[2], args[3]);
+      return cmdDone(root, args[0], args[1], opts.runDir);
     case "fail":
+      if (!/^[a-z][a-z0-9-]{1,39}$/.test(args[1])) die(1, "fail takes a short code such as prepare-failed (lowercase words joined by dashes), never free text");
       return cmdFail(root, args[0], args[1]);
     case "suite-pending":
       return cmdSuitePending(root, args[0]);
+    case "init-config":
+      return cmdInitConfig(root, opts);
     default:
       return cmdIndex(root);
   }
 }
 
-try {
-  process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)), null, 2)}\n`);
-} catch (error) {
-  if (error instanceof Fail) {
-    process.stderr.write(`error: ${error.message}\n`);
-    process.exit(error.code);
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  try {
+    process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)), null, 2)}\n`);
+  } catch (error) {
+    if (error instanceof Fail) {
+      process.stderr.write(`error: ${error.message}\n`);
+      process.exit(error.code);
+    }
+    throw error;
   }
-  throw error;
 }

@@ -76,8 +76,24 @@ export function shapeFindings(entries) {
   };
 }
 
-/** The same shape from a sound out/report.json: one unit per merged finding. */
-export function shapeMerged(merged) {
+/**
+ * The one count of findings: by severity, new apart from pre-existing, and the ones that need validation. Every
+ * number the user sees (the verdict sentence, the report's Findings row, the batch table, finish.mjs's JSON) is
+ * this function's result over the same units, so no two of them can disagree. A unit is {sev, origin}; a nit is a
+ * unit with sev "nit". A finding that needs validation counts toward nothing else.
+ */
+export function tallyOf({ defects = [], unproven = [], nits = [] }) {
+  const blank = () => ({ critical: 0, major: 0, minor: 0, nit: 0 });
+  const counts = { new: blank(), preExisting: blank(), needsValidation: unproven.length };
+  for (const unit of [...defects, ...nits]) {
+    const bucket = unit.origin === "new" ? counts.new : counts.preExisting;
+    if (unit.sev in bucket) bucket[unit.sev] += 1;
+  }
+  return counts;
+}
+
+/** The same shape from a sound out/report.json: one unit per merged finding. `entries` are the verifier's, to date the nits. */
+export function shapeMerged(merged, entries = []) {
   const views = merged.findings.map((finding) => ({
     sev: severityShown(finding.severity),
     origin: finding.scope === "pre-existing" ? "pre-existing" : "new",
@@ -86,6 +102,7 @@ export function shapeMerged(merged) {
   return {
     defects: views.filter((view) => view.evidence !== NEEDS_VALIDATION),
     unproven: views.filter((view) => view.evidence === NEEDS_VALIDATION),
+    nits: merged.nits.map((nit) => ({ sev: "nit", origin: nit.sources.some((i) => entries[i] && isNew(entries[i])) ? "new" : "pre-existing" })),
     decisions: merged.questions.map((question) => ({ blocksMerge: oneLine(question.blocks).toLowerCase() === "merge" })),
   };
 }
@@ -97,10 +114,14 @@ export function shapeMerged(merged) {
  * not ready whatever else is learned).
  * @returns {{word: string, reason: string}}
  */
-export function verdictOf({ defects, decisions, coverage = { failed: [], skipped: [] }, unverifiable = 0 }) {
-  const fresh = defects.filter((finding) => finding.origin === "new");
-  const critical = fresh.filter((finding) => finding.sev === "critical").length;
-  const major = fresh.filter((finding) => finding.sev === "major").length;
+export function verdictOf(units) {
+  return { ...decide(units), counts: tallyOf(units) };
+}
+
+function decide({ defects, decisions, unproven = [], nits = [], coverage = { failed: [], skipped: [] }, unverifiable = 0 }) {
+  const counts = tallyOf({ defects, unproven, nits });
+  const critical = counts.new.critical;
+  const major = counts.new.major;
   const blockingQuestions = decisions.filter(blocksMerge).length;
   const notExamined = coverage.failed.map(({ step, reason }) => `${step} (${oneLine(reason)})`);
   const suffix = notExamined.length > 0 ? `; not examined: ${notExamined.join(", ")}` : "";
@@ -124,7 +145,7 @@ export function verdictOf({ defects, decisions, coverage = { failed: [], skipped
     return { word: "READINESS NOT ESTABLISHED", reason: cut(`${plural(unverifiable, "critical or major claim")} could not be verified`, REASON_MAX) };
   }
   const notChecked = (coverage.skipped ?? []).map(({ step, reason }) => `${step} not checked: ${oneLine(reason)}`);
-  const older = defects.filter((finding) => finding.origin !== "new" && (finding.sev === "critical" || finding.sev === "major")).length;
+  const older = counts.preExisting.critical + counts.preExisting.major;
   const notes = [
     ...(older > 0 ? [`${plural(older, "pre-existing critical or major finding")} not introduced by this change`] : []),
     ...notChecked,

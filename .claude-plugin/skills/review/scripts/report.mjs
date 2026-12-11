@@ -8,7 +8,7 @@
 // Reads <runDir>/out/verify.json and out/coverage.json, <runDir>/meta.json, commits.txt,
 // changed-files.txt and diff.patch, and optionally out/report.json (the merged findings the
 // engine's writeup step produced), out/checks.json (a list of {name, state, detail, log?}, state one of
-// PASS FAIL NOT RUN SKIPPED; log is the path of the check's log) and out/follow-up.json (a list of strings).
+// PASS FAIL NOT RUN SKIPPED TIMED OUT NONE; log is the path of the check's log) and out/follow-up.json (a list of strings).
 //
 // With a valid out/report.json the findings, questions and nits are drawn from it, merged, one
 // concern each. Without it the report is drawn from the verifier's own entries, one finding per real entry, and says so
@@ -19,7 +19,8 @@
 // there is no such row. --pr-dir names a pull request's review directory (pr.json from `gh pr view` and select.json, the
 // PR's item of `state.mjs select`): the title and the PR, Head, Base and Mode rows then describe the pull request.
 //
-// Writes <runDir>/report.md unless --out names another file, and prints the path, and
+// Writes <runDir>/report.md unless --out names another file, and prints the path (the one actually written: an --out
+// that already exists is never overwritten, the report is written to the same name with -2, -3, ... instead), and
 // report.ids.json (named after the report) beside it, which maps each display id to the finding's
 // identity hash. --previous names the report of an earlier review of the same PR or branch: its
 // sidecar is read, kept findings keep their id, and every finding carries a status word (open,
@@ -32,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkReport, verdictOfRun } from "./check.mjs";
+import { freeReportPath } from "./pr/reportPath.mjs";
 import { CAPTURE_MARKER } from "./runDir.mjs";
 import { SEVERITY_ORDER, SEVERITY_OF, VERDICT_WORDS, severityShown } from "./vocabulary.mjs";
 import {
@@ -46,6 +48,8 @@ import {
   plural,
   real,
   shapeFindings,
+  tallyOf,
+  verdictLine,
   verdictOf,
 } from "./verdict.mjs";
 
@@ -59,8 +63,8 @@ export const HEADER_LABELS = ["Verdict", "Findings", "Evidence", "Decisions", "R
 export const PR_LABELS = ["PR", "Head", "Base", "Mode"];
 /** Lines of a reproduction kept in the report. */
 export const REPRO_LINES = 40;
-export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED"];
-const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭" };
+export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED", "TIMED OUT", "NONE"];
+const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭", "TIMED OUT": "⏱", NONE: "➖" };
 const SEVERITY_DOT = { critical: "🔴", major: "🟠", minor: "🟡", nit: "⚪" };
 const VERDICT_DOT = Object.fromEntries(VERDICT_WORDS.map((word, i) => [word, ["🟢", "🟠", "🔴", "⬜"][i]]));
 const QUESTION_DOT = "🟣";
@@ -271,8 +275,8 @@ function questionOfMerged(question) {
 
 function nitsOfMerged(nits, entries) {
   const lines = nits.map((nit) => `\`${nit.where.file}:${nit.where.line}\` ${plain(nit.problem)}; ${lcFirst(plain(nit.fix))}`);
-  const origin = nits.some((nit) => sourceEntries(nit, entries).some(isNew)) ? "new" : "pre-existing";
-  return { lines, origin };
+  const origins = nits.map((nit) => (sourceEntries(nit, entries).some(isNew) ? "new" : "pre-existing"));
+  return { lines, origin: origins.includes("new") ? "new" : "pre-existing", origins };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -353,14 +357,18 @@ function renderNits(nits) {
   return [`### ${SEVERITY_DOT.nit} N-01 · nit · ${nits.origin} · style and naming, ${plural(nits.lines.length, "place")}`, block(shown)].join("\n");
 }
 
-function checksCell(checks) {
-  if (!checks.length) return "none run";
-  return checks
-    .map(({ name, state, detail, log }) => {
-      const notes = [oneLine(detail), oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
-      return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
-    })
-    .join(" · ");
+/** `unconfigured`: the repository's config names no setup, suite or lint command, so there is nothing of its own to run. */
+function checksCell(checks, unconfigured = false, setupFailed = []) {
+  if (!checks.length && setupFailed.length === 0) return unconfigured ? "none configured" : "none run";
+  const lines = checks.map(({ name, state, detail, log }) => {
+    // A check that found nothing to run is not a failure and not "not run": it says so in its own words.
+    if (state === "NONE") return `${CHECK_ICON.NONE} ${name}: ${oneLine(detail) || "nothing configured"}`;
+    // A passing check shows its counts only; the log is named for a check that did not pass.
+    const notes = [oneLine(detail), state !== "PASS" && oneLine(log) ? `log ${oneLine(log)}` : ""].filter(Boolean);
+    return `${CHECK_ICON[state]} ${name} ${state}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+  });
+  const failedSetup = setupFailed.map(({ name, exit }) => `${CHECK_ICON.FAIL} setup failed: ${oneLine(name)} (exit ${exit})`);
+  return [...failedSetup, ...(unconfigured ? ["setup, suite and lint: none configured"] : []), ...lines].join(" · ");
 }
 
 function decisionsCell(questions) {
@@ -370,6 +378,24 @@ function decisionsCell(questions) {
   const parts = [blocking.length > 0 ? `${blocking.join(", ")} block${blocking.length === 1 ? "s" : ""} the merge` : "none block the merge"];
   if (bare > 0) parts.push(`${bare} without options`);
   return `${QUESTION_DOT} ${questions.length} needed (${parts.join("; ")})`;
+}
+
+/**
+ * The Findings row. `new:` counts what this change introduced, severity by severity; `pre-existing:` follows only when
+ * there is any, and names only the severities that occur; `need validation` counts the findings the review could neither
+ * trace nor run. The counts are tallyOf()'s, the same ones the verdict sentence and the batch table read.
+ */
+export function findingsRow(counts) {
+  const part = (bucket, onlyPresent) =>
+    SEVERITY_ORDER.filter((sev) => !onlyPresent || bucket[sev] > 0)
+      .map((sev) => `${SEVERITY_DOT[sev]} ${bucket[sev]} ${sev}`)
+      .join(" · ");
+  const older = SEVERITY_ORDER.reduce((sum, sev) => sum + counts.preExisting[sev], 0);
+  return [
+    `new: ${part(counts.new, false)}`,
+    ...(older > 0 ? [`pre-existing: ${part(counts.preExisting, true)}`] : []),
+    ...(counts.needsValidation > 0 ? [`⬜ ${counts.needsValidation} need validation`] : []),
+  ].join(" · ");
 }
 
 /** What the Dropped claims section says: where the claims the steps raised went. The parts add up to the raised ones. */
@@ -392,25 +418,21 @@ export function renderReport(data) {
   const { subject, verdict, defects, nits, decisions, counts, reviewed, checks, clean, followUp, previous, note, usage, pr } = data;
   const unproven = data.unproven ?? [];
   const nitGroup = nits && nits.lines.length > 0 ? nits : undefined;
-  const tally = (sev) => defects.filter((finding) => finding.sev === sev).length;
-  // One unit everywhere: a finding is counted once, and each nit line is one finding.
-  const nitCount = nitGroup ? nitGroup.lines.length : 0;
-  const fresh = defects.filter((entry) => entry.origin === "new").length + (nitGroup && nitGroup.origin === "new" ? nitCount : 0);
+  // One unit everywhere: a finding is counted once, and each nit line is one finding. The counts are the verdict's own.
+  const nitUnits = (nitGroup?.lines ?? []).map((_, i) => ({ sev: "nit", origin: nitGroup.origins?.[i] ?? nitGroup.origin }));
+  const tally = data.tally ?? tallyOf({ defects, unproven, nits: nitUnits });
   const levelCount = (level) => [...defects, ...unproven].filter((finding) => finding.level === level).length;
   const rows = [
     ["Verdict", `${VERDICT_DOT[verdict.word]} **${verdict.word}** · ${cell(verdict.reason)}`],
     ...(pr ? PR_LABELS.map((label, i) => [label, cell(pr.rows[i])]) : []),
-    [
-      "Findings",
-      `${SEVERITY_DOT.critical} ${tally("critical")} critical · ${SEVERITY_DOT.major} ${tally("major")} major · ${SEVERITY_DOT.minor} ${tally("minor")} minor · ${SEVERITY_DOT.nit} ${nitCount} nit (new ${fresh} · pre-existing ${defects.length + nitCount - fresh})${unproven.length > 0 ? ` · ⬜ ${unproven.length} need validation` : ""}`,
-    ],
+    ["Findings", findingsRow(tally)],
     ["Evidence", `${levelCount("run")} run · ${levelCount("traced")} traced · ${levelCount(NEEDS_VALIDATION)} needs validation`],
     ["Decisions", cell(decisionsCell(decisions))],
     [
       "Reviewed",
       cell(`\`${reviewed.base}..${reviewed.head}\` · ${plural(reviewed.commits, "commit")} · ${plural(reviewed.files, "file")} · +${reviewed.added}/−${reviewed.removed} · spec: ${reviewed.specs}`),
     ],
-    ["Checks", cell(checksCell(checks))],
+    ["Checks", cell(checksCell(checks, pr?.unconfigured === true, pr?.setupFailed ?? []))],
     ...(usage ? [["Run", cell(usageText(usage))]] : []),
   ];
 
@@ -429,10 +451,7 @@ export function renderReport(data) {
     "|---|---|",
     ...rows.map(([label, value]) => `| **${label}** | ${value} |`),
     "",
-    "## Decisions needed",
-    "",
-    decisions.length > 0 ? decisions.map((question, i) => renderQuestion(question, i + 1)).join("\n\n") : "None.",
-    "",
+    ...(decisions.length > 0 ? ["## Decisions needed", "", decisions.map((question, i) => renderQuestion(question, i + 1)).join("\n\n"), ""] : []),
     "## Findings",
     "",
     ...(note ? [`**Note:** ${note}`, ""] : []),
@@ -524,7 +543,8 @@ function engineChecks(runDir, meta, ready, reportState) {
     { name: "Verdict check", state: ready ? "PASS" : "FAIL", detail: "" },
     reportState,
   ];
-  const tree = spawnSync(process.execPath, [join(HERE, "capture.mjs"), "check-tree", runDir], { encoding: "utf8", cwd: meta.root && existsSync(meta.root) ? meta.root : runDir });
+  const recorded = join(out, "tree.json");
+  const tree = existsSync(recorded) ? { stdout: readFileSync(recorded, "utf8") } : spawnSync(process.execPath, [join(HERE, "capture.mjs"), "check-tree", runDir], { encoding: "utf8", cwd: meta.root && existsSync(meta.root) ? meta.root : runDir });
   try {
     const changed = JSON.parse(tree.stdout).changed;
     if (!Array.isArray(changed)) throw new Error("no comparison");
@@ -540,32 +560,76 @@ function engineChecks(runDir, meta, ready, reportState) {
   return checks;
 }
 
+/**
+ * CI as `gh pr checks` printed it into ci.txt (the output, then EXIT=<code>). A PR that GitHub runs no checks for is
+ * NONE, which is neither a failure nor "not run" nor pending; pending checks are NOT RUN and say so; a failed one fails.
+ */
+export function ciCheck(text) {
+  const rows = text.split("\n").filter((line) => line.trim() !== "" && !/^EXIT=\d+$/.test(line));
+  const exit = Number(/^EXIT=(\d+)$/m.exec(text)?.[1] ?? NaN);
+  if (rows.length === 0 || rows.some((line) => /no checks reported/i.test(line))) {
+    return { name: "CI", state: "NONE", detail: "no checks configured for this PR on GitHub" };
+  }
+  const status = (line) => (line.split("\t")[1] ?? "").trim().toLowerCase();
+  const failed = rows.filter((line) => status(line) === "fail").map((line) => line.split("\t")[0].trim());
+  const pending = rows.filter((line) => status(line) === "pending").length;
+  const passed = rows.filter((line) => status(line) === "pass").length;
+  if (failed.length > 0) return { name: "CI", state: "FAIL", detail: `${failed.length} of ${rows.length} checks failed: ${failed.join(", ")}` };
+  if (pending > 0 || exit === 8) return { name: "CI", state: "NOT RUN", detail: `${pending || "some"} of ${rows.length} checks still pending on GitHub` };
+  if (passed > 0) return { name: "CI", state: "PASS", detail: `${passed} check${passed === 1 ? "" : "s"}` };
+  return { name: "CI", state: "NOT RUN", detail: "GitHub's checks could not be read" };
+}
+
+/** The checks as the Checks row shows them: log paths relative to the repository root, CI computed from ci.txt in PR mode. */
+function checksOf(checks, prDir) {
+  if (!prDir) return checks;
+  const dir = resolve(prDir);
+  const roots = [resolve(dir, "..", "..", "..")];
+  if (existsSync(roots[0])) roots.push(realpathSync(roots[0]));
+  const rel = (text) => roots.reduce((out, root) => String(out ?? "").split(`${root}/`).join(""), text);
+  const ci = join(dir, "ci.txt");
+  const entry = existsSync(ci) ? ciCheck(readFileSync(ci, "utf8")) : undefined;
+  // CI is computed from ci.txt, replacing the skill's own entry in its place, or added at the end when it listed none.
+  const listed = entry === undefined ? checks : checks.some((check) => check.name === "CI") ? checks.map((check) => (check.name === "CI" ? entry : check)) : [...checks, entry];
+  return listed.map((check) => ({ ...check, detail: rel(check.detail), ...(check.log === undefined ? {} : { log: rel(check.log) }) }));
+}
+
 /** The pull request's rows from its review directory: pr.json, select.json and, for the stack, the state file. */
 function prInfo(prDir, date) {
   const dir = resolve(prDir);
   const pr = readOptional(join(dir, "pr.json"), {});
   const plan = readOptional(join(dir, "select.json"), {});
-  const state = readOptional(join(dir, "..", "..", "pr-review", "state.json"), { prs: {} });
   const number = pr.number ?? plan.number;
   const head = String(pr.headRefOid ?? plan.head ?? "");
   const base = String(pr.baseRefName ?? plan.base ?? "?");
   const headRef = String(pr.headRefName ?? plan.headRef ?? "?");
-  const below = Object.entries(state.prs ?? {}).find(([n, entry]) => n !== String(number) && entry?.headRef === base);
+  // Which PR this one is stacked on is decided once, by prepare (state.mjs stackedBase), and recorded in select.json.
+  const below = plan.stackedOn ? String(plan.stackedOn) : null;
+  const retargetTo = plan.retargetTo;
   const from = plan.reviewBase ? shown(plan.reviewBase) : "";
+  // Always the word and the reason: a full review says why it is not incremental.
   const mode =
     plan.mode === "delta"
-      ? `incremental since \`${shown(plan.previousHead ?? plan.reviewBase)}\``
+      ? `incremental · since \`${shown(plan.previousHead ?? plan.reviewBase)}\``
       : plan.mode === "rewritten"
-        ? `full (the branch was rewritten; last reviewed head \`${shown(plan.previousHead)}\`)`
+        ? `full · head changed since the last review (\`${shown(plan.previousHead)}\`), incremental not possible because ${/not in the repository/.test(String(plan.note ?? "")) ? "that head is no longer in the repository" : "the branch was rewritten"}`
         : plan.kind === "re-review"
-          ? "full (same head as the last review)"
-          : "full";
+          ? `full · head unchanged since the last review (\`${shown(plan.previousHead ?? head)}\`), so there is no increment to review; reviewed again from the merge base`
+          : "full · first review by this tool of this head";
   const stack = below
-    ? `stacked on PR #${below[0]}, reviewed from \`${from || "?"}\` · merge after #${below[0]}`
+    ? `stacked on PR #${below}, reviewed from \`${from || "?"}\` · merge after #${below}`
     : from
       ? `reviewed from \`${from}\``
       : "";
+  const setupFailed = Array.isArray(plan.setupFailed) ? plan.setupFailed : [];
+  const configured = plan.checksConfigured;
+  const unconfigured = configured !== undefined && configured.setup === 0 && configured.suite === false && configured.lint === 0;
   return {
+    unconfigured,
+    setupFailed,
+    number,
+    stackedOn: below,
+    retargetTo: retargetTo ?? null,
     title: `PR #${number} review: ${date}, head ${shown(head)}`,
     rows: [
       `#${number} · ${cut(pr.title ?? plan.title ?? "", 120)}${pr.url ? ` · ${pr.url}` : ""}`,
@@ -621,7 +685,17 @@ function buildData(runDir, subject, previousFile, extra = {}) {
     }
   } else {
     reportState = { name: "Report data", state: "FAIL", detail: UNMERGED };
-    if (shaped.defects.length + shaped.unproven.length + shaped.nits.length + shaped.decisions.length > 0) {
+    const rejectedFile = join(out, "report.rejected.json");
+    if (existsSync(rejectedFile)) {
+      // finish.mjs set a writeup aside that broke its rules; the verdict and this report come from the verifier's entries.
+      let problems;
+      try {
+        problems = checkReport(rawVerify, readJson(rejectedFile));
+      } catch (error) {
+        problems = [error instanceof Error ? error.message : String(error)];
+      }
+      note = `the merged writeup broke its rules (${oneLine(problems[0] ?? "it could not be read")}${problems.length > 1 ? ` and ${problems.length - 1} more` : ""}), so findings are listed as the verifier raised them, one per entry, and duplicates are not merged.`;
+    } else if (shaped.defects.length + shaped.unproven.length + shaped.nits.length + shaped.decisions.length > 0) {
       note = "out/report.json is missing, so findings are listed as raised and duplicates are not merged.";
     }
   }
@@ -643,7 +717,11 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   } else {
     defects = shaped.defects.map(viewOfEntry);
     unproven = shaped.unproven.map(viewOfEntry);
-    nits = { lines: shaped.nits.map((n) => viewOfEntry(n).nitLine), origin: shaped.nits.some((n) => n.origin === "new") ? "new" : "pre-existing" };
+    nits = {
+      lines: shaped.nits.map((n) => viewOfEntry(n).nitLine),
+      origin: shaped.nits.some((n) => n.origin === "new") ? "new" : "pre-existing",
+      origins: shaped.nits.map((n) => n.origin),
+    };
     decisions = shaped.decisions.map(questionOfEntry);
   }
 
@@ -651,6 +729,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   const run = verdictOfRun(runDir);
   const verdict = { word: run.word, reason: scrub(run.reason) };
   const ready = { ok: !run.refused };
+  const tally = run.counts;
 
   const stats = diffStats(join(runDir, "diff.patch"));
   const specDir = join(runDir, "specs");
@@ -666,8 +745,11 @@ function buildData(runDir, subject, previousFile, extra = {}) {
     .map((axis) => ({ area: AXIS_LABEL[axis], what: "examined by its step, no finding survived verification" }));
   const checksFile = join(out, "checks.json");
   return {
-    subject: subject || `changes ${shown(meta.baseline)}..${shown(meta.head)}`,
+    // Free text from the user or a PR never reaches a command line: the title of a PR report comes from pr.json, the
+    // subject of any other from the run's own meta.json (the branch name capture cut to a safe alphabet).
+    subject: subject || (/^[A-Za-z0-9._/#@+-]+$/.test(String(meta.target ?? "")) ? meta.target : `changes ${shown(meta.baseline)}..${shown(meta.head)}`),
     verdict,
+    tally,
     defects,
     unproven,
     nits,
@@ -685,7 +767,7 @@ function buildData(runDir, subject, previousFile, extra = {}) {
       removed: stats.removed,
       specs: specIds.length > 0 ? specIds.join(", ") : "none",
     },
-    checks: existsSync(checksFile) ? readJson(checksFile) : engineChecks(runDir, meta, ready.ok, reportState),
+    checks: checksOf(existsSync(checksFile) ? readJson(checksFile) : engineChecks(runDir, meta, ready.ok, reportState), extra.prDir),
     clean,
     followUp: readOptional(join(out, "follow-up.json"), []),
     previous: loadPrevious(previousFile),
@@ -693,6 +775,38 @@ function buildData(runDir, subject, previousFile, extra = {}) {
 }
 
 const sidecarOf = (reportFile) => `${reportFile.replace(/\.md$/, "")}.ids.json`;
+
+/**
+ * What a summary across reviews needs, drawn from the same data the report was: the verdict line, the counts, each
+ * finding with its id, the questions, the follow-up and CI. Written beside the report as <report>.summary.json and
+ * read by summary.mjs, so no model text goes into a summary.
+ */
+export function summaryOf(data, ids) {
+  const nitUnits = (data.nits?.lines ?? []).map((_, i) => ({ sev: "nit", origin: data.nits.origins?.[i] ?? data.nits.origin }));
+  const tally = data.tally ?? tallyOf({ defects: data.defects, unproven: data.unproven ?? [], nits: nitUnits });
+  const level = (name) => [...data.defects, ...(data.unproven ?? [])].filter((view) => view.level === name).length;
+  const ci = data.checks.find((check) => check.name === "CI");
+  return {
+    version: 1,
+    verdict: verdictLine(data.verdict),
+    word: data.verdict.word,
+    counts: tally,
+    evidence: { run: level("run"), traced: level("traced"), needsValidation: level(NEEDS_VALIDATION) },
+    findings: data.defects.map((view, i) => ({ id: ids[i], sev: view.sev, origin: view.origin, title: view.title, file: view.file ?? "", line: view.line ?? "", level: view.level ?? "" })),
+    questions: data.decisions.map((q, i) => ({
+      id: `Q${i + 1}`,
+      question: q.question,
+      default: q.defaultIndex >= 0 && q.defaultIndex < q.options.length && q.defaultReason ? `${"ABC"[q.defaultIndex]}. ${q.defaultReason}` : "not provided",
+      blocks: q.blocks,
+      blocksMerge: q.blocksMerge,
+    })),
+    followUp: data.followUp,
+    ci: ci ? { state: ci.state, detail: oneLine(ci.detail) } : null,
+    pr: data.pr ? { number: data.pr.number, stackedOn: data.pr.stackedOn, retargetTo: data.pr.retargetTo } : null,
+  };
+}
+
+export const summaryPathOf = (reportFile) => `${reportFile.replace(/\.md$/, "")}.summary.json`;
 
 /** An earlier report and the sidecar beside it; without the sidecar there is nothing to match. */
 function loadPrevious(file) {
@@ -706,7 +820,7 @@ function loadPrevious(file) {
 }
 
 const USAGE =
-  "usage: report.mjs <runDir> [--subject <text>] [--out <file>] [--previous <report.md>] [--usage <agents>,<tokens>,<seconds>] [--pr-dir <review dir>] [--date <YYYY-MM-DD>]\n";
+  "usage: report.mjs <runDir> [--subject <text>] [--out <file> [--overwrite]] [--previous <report.md>] [--usage <agents>,<tokens>,<seconds>] [--pr-dir <review dir>] [--date <YYYY-MM-DD>]\n";
 
 /** `--usage 12,480000,300` as {agents, tokens, seconds}; undefined when it is not three non-negative numbers. */
 function parseUsage(text) {
@@ -717,7 +831,10 @@ function parseUsage(text) {
 }
 
 function main(argv) {
-  const [runDirArg, ...rest] = argv;
+  const [runDirArg, ...args] = argv;
+  // --overwrite: write the report to the --out name even when it exists (finish.mjs, rendering the same run again).
+  const overwrite = args.includes("--overwrite");
+  const rest = args.filter((arg) => arg !== "--overwrite");
   const options = {};
   for (let i = 0; i < rest.length; i += 2) {
     if (!["--subject", "--out", "--previous", "--usage", "--pr-dir", "--date"].includes(rest[i]) || rest[i + 1] === undefined) {
@@ -738,6 +855,7 @@ function main(argv) {
   const runDir = resolve(runDirArg);
   let text;
   let sidecar;
+  let summary;
   try {
     const data = buildData(runDir, options.subject, options.previous, {
       usage,
@@ -748,15 +866,20 @@ function main(argv) {
       if (!CHECK_STATES.includes(check.state)) throw new Error(`checks.json: "${check.state}" is not one of ${CHECK_STATES.join(", ")}`);
     }
     text = renderReport(data);
-    sidecar = assignIds(data.defects, data.previous).sidecar;
+    const assigned = assignIds(data.defects, data.previous);
+    sidecar = assigned.sidecar;
+    summary = summaryOf(data, assigned.ids);
   } catch (error) {
     process.stderr.write(`report.mjs: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
   }
-  const target = resolve(options.out ?? join(runDir, "report.md"));
+  // A report named with --out is never overwritten: a name that is taken (or whose sidecar is) gets -2, -3, ...
+  // The default <runDir>/report.md belongs to its run directory and is rewritten when the run is rendered again.
+  const target = options.out === undefined ? resolve(runDir, "report.md") : overwrite ? resolve(options.out) : freeReportPath(resolve(options.out));
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, text);
   writeFileSync(sidecarOf(target), `${JSON.stringify(sidecar, null, 2)}\n`);
+  writeFileSync(summaryPathOf(target), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${target}\n`);
   return 0;
 }
