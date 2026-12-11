@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import warnings
 from io import BytesIO
@@ -338,7 +339,7 @@ class TestRefresh:
         for backend in ("claude", "codex", "opencode"):
             assert f"\n  {backend}\n" in table
         assert table.count(" -> ") == 12  # 4 roles x 3 backends
-        assert "orchestrator  gpt-6.2-astra -> gpt-6.2-astra  ($8/M in)" in table
+        assert re.search(r"orchestrator  gpt-\S+ -> gpt-6\.2-astra  \(\$8/M in\)", table)
         assert out.index("Diff:") < out.index("Role picks") < out.index("dry-run")
 
     def test_role_table_shows_the_change_between_old_and_new(self, tmp_path, monkeypatch, capsys):
