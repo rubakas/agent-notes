@@ -138,10 +138,10 @@ export function finish(runDir, opts) {
 
   // 1. Verbatim, and nothing stale from an earlier attempt at this run.
   mkdirSync(out, { recursive: true });
-  for (const stale of ["verify.json", "coverage.json", "delivery.json", "report.json", "report.rejected.json", "verdict.txt", "checks.json", "follow-up.json"]) {
+  for (const stale of ["verify.json", "coverage.json", "delivery.json", "dedupe.json", "report.json", "report.rejected.json", "verdict.txt", "checks.json", "follow-up.json"]) {
     rmSync(join(out, stale), { force: true });
   }
-  for (const name of ["verify", "coverage", "delivery", "report"]) {
+  for (const name of ["verify", "coverage", "delivery", "dedupe", "report"]) {
     if (isObject(result[name])) writeFileSync(join(out, `${name}.json`), `${JSON.stringify(result[name], null, 2)}\n`);
   }
   if (!isObject(result.verify)) errors.push("the engine returned no verify object");

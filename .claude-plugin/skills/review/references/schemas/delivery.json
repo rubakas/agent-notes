@@ -149,6 +149,7 @@
     "required": ["codeReviewDelivery"],
     "properties": {
       "codeReviewDelivery": {
+        "type": "array",
         "maxItems": 0
       }
     }

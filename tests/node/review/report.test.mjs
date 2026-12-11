@@ -290,6 +290,46 @@ describe("the report layout", () => {
   });
 });
 
+describe("checked and clean, derived from the steps behind each surviving finding", () => {
+  const cleanAreas = (text) => {
+    const section = text.slice(text.indexOf("## Checked and clean"), text.indexOf("## Dropped claims"));
+    return ["Correctness", "Security", "Standards", "Spec", "Test falsifiability"].filter((area) => new RegExp(`\\| ${area} \\|`).test(section));
+  };
+  const withDedupe = (dir, groups) => writeFileSync(join(dir, "out", "dedupe.json"), JSON.stringify({ entries: 9, groups, chunks: 1 }));
+  const group = (id, dims) => ({ id, file: "src/tasks/complete.js", start: 18, end: 18, sources: [id], dims });
+
+  it("a merged finding whose sources are correctness + standards makes neither area clean", () => {
+    const dir = runDir([entry({ claim: "Completing a task twice adds its points twice", group: 1 })]);
+    withDedupe(dir, [group(1, ["correctness", "standards"])]);
+    const areas = cleanAreas(render(dir));
+    assert.ok(!areas.includes("Standards"), areas.join());
+    assert.ok(!areas.includes("Correctness"), areas.join());
+    assert.ok(areas.includes("Spec") && areas.includes("Security"), "an area no source came from is still clean");
+  });
+
+  it("a nit group and a needs-validation entry count too, by their own sources", () => {
+    const dir = runDir([
+      entry({ claim: "Names drift", severity: "nit", group: 1, line: 3 }),
+      entry({ claim: "Retries may double-charge", group: 2, evidence: "needs-validation", howToValidate: "replay the webhook twice", line: 40 }),
+    ]);
+    withDedupe(dir, [group(1, ["standards"]), group(2, ["spec", "security"])]);
+    const areas = cleanAreas(render(dir));
+    assert.deepEqual(areas.sort(), ["Correctness", "Test falsifiability"]);
+  });
+
+  it("an entry that names no group and has no prefix counts against every area once a dedupe record exists", () => {
+    const dir = runDir([entry({ claim: "Completing a task twice adds its points twice" })]);
+    withDedupe(dir, [group(1, ["correctness"])]);
+    assert.deepEqual(cleanAreas(render(dir)), []);
+  });
+
+  it("with no dedupe record the claim's prefix still attributes a Standards or Spec finding", () => {
+    const dir = runDir([entry({ claim: "Standards: names drift", severity: "minor" })]);
+    const areas = cleanAreas(render(dir));
+    assert.ok(areas.includes("Spec") && !areas.includes("Standards"), areas.join());
+  });
+});
+
 describe("the verdict rules", () => {
   const shaped = (...entries) => shapeFindings(entries);
 

@@ -232,6 +232,7 @@ const SCHEMAS = {
       ],
       "properties": {
         "codeReviewDelivery": {
+          "type": "array",
           "maxItems": 0
         }
       }
@@ -258,9 +259,13 @@ const SCHEMAS = {
               "type": "string"
             },
             "line": {
-              "type": [
-                "string",
-                "number"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
               ]
             },
             "quote": {
@@ -306,9 +311,13 @@ const SCHEMAS = {
                     "type": "string"
                   },
                   "line": {
-                    "type": [
-                      "string",
-                      "number"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      }
                     ]
                   },
                   "remedySafe": {
@@ -394,6 +403,9 @@ const SCHEMAS = {
             },
             "title": {
               "type": "string"
+            },
+            "group": {
+              "type": "number"
             },
             "evidence": {
               "type": "string",
@@ -482,6 +494,7 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "howToValidate": {
+                    "type": "string",
                     "pattern": "\\S"
                   }
                 }
@@ -505,6 +518,7 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "repro": {
+                    "type": "string",
                     "pattern": "\\S"
                   }
                 }
@@ -536,9 +550,11 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "quote": {
+                    "type": "string",
                     "pattern": "\\S"
                   },
                   "probes": {
+                    "type": "object",
                     "required": [
                       "guard",
                       "reachability",
@@ -546,18 +562,21 @@ const SCHEMAS = {
                     ],
                     "properties": {
                       "guard": {
+                        "type": "string",
                         "pattern": "\\S",
                         "not": {
                           "pattern": "^\\s*[Uu]nverified"
                         }
                       },
                       "reachability": {
+                        "type": "string",
                         "pattern": "\\S",
                         "not": {
                           "pattern": "^\\s*[Uu]nverified"
                         }
                       },
                       "callers": {
+                        "type": "string",
                         "pattern": "\\S",
                         "not": {
                           "pattern": "^\\s*[Uu]nverified"
@@ -612,7 +631,9 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "sites": {
+                    "type": "array",
                     "items": {
+                      "type": "object",
                       "required": [
                         "remedySafe"
                       ],
@@ -644,6 +665,7 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "sites": {
+                    "type": "array",
                     "maxItems": 1
                   }
                 }
@@ -708,9 +730,13 @@ const SCHEMAS = {
                   "type": "string"
                 },
                 "line": {
-                  "type": [
-                    "string",
-                    "number"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
                   ]
                 },
                 "symbol": {
@@ -799,6 +825,7 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "howToValidate": {
+                    "type": "string",
                     "pattern": "\\S"
                   }
                 }
@@ -822,6 +849,7 @@ const SCHEMAS = {
                 ],
                 "properties": {
                   "repro": {
+                    "type": "string",
                     "pattern": "\\S"
                   }
                 }
@@ -848,9 +876,13 @@ const SCHEMAS = {
                   "type": "string"
                 },
                 "line": {
-                  "type": [
-                    "string",
-                    "number"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
                   ]
                 },
                 "symbol": {
@@ -910,9 +942,13 @@ const SCHEMAS = {
                   "type": "string"
                 },
                 "line": {
-                  "type": [
-                    "string",
-                    "number"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
                   ]
                 }
               },
@@ -1864,7 +1900,7 @@ const VERIFY_EXTRA =
   '\n\n<input>\nTwo further dimensions arrive beside the ones above, and each is adjudicated exactly like any other: one entry per finding, every field the schema requires. A finding that begins `Standards:` is a standards finding; one that begins `Spec:` is a spec finding; keep that prefix at the start of its `claim`. A section headed `## standards unavailable` or `## spec unavailable` is an unavailable dimension, recorded as the instructions above say.\n\n`severity` also takes `nit`: a style or naming finding that never blocks, with the same rationale rule as any other level. For an entry whose `kind` is `business-decision` or `external-confirmation`, fill `decision`: `context` (at most two sentences), `options` (two or three concrete options, each one short line), `default` (the letter of the option you would take, A, B or C) with `defaultReason` (one line), and `blocks` (`merge`, finding ids, or `nothing`). Never invent options the material does not support: when you cannot name two real options, leave `options` empty. For every other entry leave `decision` out. `title` is optional: a short title of the problem, at most eight words, that does not repeat `claim`. `evidence` is required on every entry and says how far you got. `traced`: you can quote the whole path from the entry point to the wrong outcome with file:line at each hop: where the input arrives (`probes.reachability`), the guard you checked (`probes.guard`: the line that would stop it, or the named search that found none) and the sink that goes wrong (`file`, `line`, `quote`); `probes.callers` filled too, and no probe marked `unverified`. `run`: you executed a command that shows it; give the command and what it printed in `repro`. `needs-validation`: anything less, such as a hop you could not quote, a probe you had to mark `unverified`, or a fact outside the source (configuration, a live service, data). Never lower the severity for it: keep the severity the defect would have if it holds, set `evidence` to `needs-validation` and `howToValidate` to the exact command or experiment that would settle it. A finding that needs validation blocks nothing and is listed apart, so it is not a way out of a verdict you can reach: when the path reads through, it is `traced`. For a DECLINED entry, `traced` means you read the guard that closes it.\n\nStandards:\n{{standards}}\n\nSpec:\n{{spec}}\n</input>'
 // Appended to the verify prompt only when the findings arrive deduplicated.
 const VERIFY_GROUPS =
-  '\n\n<input>\nThe findings of this call arrive deduplicated: each numbered entry \x60[g<n>]\x60 is ONE defect that one or more steps reported, with its location, whether it is about code or about a test, the severity first proposed and a one-sentence claim; the \x60also reported\x60 lines are the other wordings of the same defect. Settle each entry once and write exactly one entry per \x60[g<n>]\x60 in your output; none vanishes and none is split. The sentence is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
+  '\n\n<input>\nThe findings of this call arrive deduplicated: each numbered entry \x60[g<n>]\x60 is ONE defect that one or more steps reported, with its location, whether it is about code or about a test, the severity first proposed and a one-sentence claim; the \x60also reported\x60 lines are the other wordings of the same defect. Settle each entry once and write exactly one entry per \x60[g<n>]\x60 in your output, with \x60group\x60 set to its number n; none vanishes and none is split. The sentence is only the claim: read the repository yourself to settle it, as for any finding.\n</input>'
 // The pointers below are substituted for EVERY occurrence of their placeholder, prose
 // mentions included, so each reads as a noun phrase.
 // What each step is told to read of the material. A pointer holds no parenthesis inside its brackets.
@@ -2245,7 +2281,15 @@ if (indexed === null) {
   verify = mergeVerify(outs)
   dedupeSummary = {
     entries: indexed.entries.length,
-    groups: groups.map((group) => ({ id: group.id, file: group.file, start: group.start, end: group.end, sources: group.sources })),
+    // dims: the steps that raised any of the group's findings. The report decides what is "checked and clean" from them.
+    groups: groups.map((group) => ({
+      id: group.id,
+      file: group.file,
+      start: group.start,
+      end: group.end,
+      sources: group.sources,
+      dims: group.sources.map((i) => indexed.entries[i].dim).filter((dim, at, all) => all.indexOf(dim) === at).sort(),
+    })),
     chunks: chunks.length,
   }
 }

@@ -736,12 +736,22 @@ function buildData(runDir, subject, previousFile, extra = {}) {
   const specIds = existsSync(specDir) ? readdirSync(specDir).map((name) => name.replace(/\.[^.]+$/, "")).sort() : [];
   const prefixed = (axis, finding) => oneLine(finding.claim).toLowerCase().startsWith(`${axis}:`);
   const surviving = [...shaped.defects, ...shaped.unproven, ...shaped.nits, ...shaped.decisions];
+  // A row appears only for an area a step reported as examined (coverage.ran) with no surviving finding (merged
+  // entry, nit or one that needs validation) that the area contributed to. What contributed is derived, not read from
+  // the prose: the dedupe record (out/dedupe.json) lists the steps behind each verified entry, and the entry names its
+  // group. An entry that cannot be tied to a group falls back to its claim's prefix (Standards:, Spec:); one with
+  // neither counts against every area, because nothing says it did not come from there.
+  const dedupe = readOptional(join(out, "dedupe.json"), undefined);
+  const groups = new Map((Array.isArray(dedupe?.groups) ? dedupe.groups : []).map((group) => [group.id, group]));
   const fromAdded = (finding) => prefixed("standards", finding) || prefixed("spec", finding);
-  // A row appears only for an area a step reported as examined (coverage.ran) with no surviving
-  // finding that can be tied to it. Standards and Spec findings carry their prefix; the five
-  // original dimensions are told apart only by having no finding at all outside those prefixes.
+  const contributes = (axis, finding) => {
+    const dims = groups.get(finding.group)?.dims;
+    if (Array.isArray(dims)) return dims.includes(axis);
+    if (fromAdded(finding)) return prefixed(axis, finding);
+    return dedupe !== undefined || (axis !== "standards" && axis !== "spec");
+  };
   const clean = AXES.filter((axis) => coverage.ran.includes(axis))
-    .filter((axis) => (axis === "standards" || axis === "spec" ? !surviving.some((f) => prefixed(axis, f)) : !surviving.some((f) => !fromAdded(f))))
+    .filter((axis) => !surviving.some((finding) => contributes(axis, finding)))
     .map((axis) => ({ area: AXIS_LABEL[axis], what: "examined by its step, no finding survived verification" }));
   const checksFile = join(out, "checks.json");
   return {

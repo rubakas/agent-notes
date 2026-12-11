@@ -185,6 +185,8 @@ describe("the engine with deduplication", () => {
     assert.equal(value.dedupe.entries, 3);
     assert.deepEqual(value.dedupe.groups.map((g) => [g.id, g.file, g.sources]), [[1, "a.py", [0, 2]], [2, "b.py", [1]]]);
     assert.ok(value.coverage.notes.includes("3 reported finding(s) merged into 2 entries, verified in 1 call(s)"));
+    assert.deepEqual(value.dedupe.groups.map((g) => g.dims), [["correctness", "security"], ["correctness"]], "the steps behind each group, for the report's checked-and-clean list");
+    assert.match(prompt, /with `group` set to its number n/);
   });
 
   it("carries a failed finder's marker to the verifier once, in the first chunk", async () => {

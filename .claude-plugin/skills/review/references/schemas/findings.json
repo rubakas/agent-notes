@@ -16,9 +16,7 @@
           "file": {
             "type": "string"
           },
-          "line": {
-            "type": ["string", "number"]
-          },
+          "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
           "quote": {
             "type": "string"
           },
@@ -52,9 +50,7 @@
                 "file": {
                   "type": "string"
                 },
-                "line": {
-                  "type": ["string", "number"]
-                },
+                "line": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
                 "remedySafe": {
                   "type": "boolean"
                 },
@@ -114,6 +110,9 @@
           },
           "title": {
             "type": "string"
+          },
+          "group": {
+            "type": "number"
           },
           "evidence": {
             "type": "string",
@@ -182,7 +181,7 @@
             },
             "then": {
               "required": ["howToValidate"],
-              "properties": { "howToValidate": { "pattern": "\\S" } }
+              "properties": { "howToValidate": { "type": "string", "pattern": "\\S" } }
             }
           },
           {
@@ -193,7 +192,7 @@
             },
             "then": {
               "required": ["repro"],
-              "properties": { "repro": { "pattern": "\\S" } }
+              "properties": { "repro": { "type": "string", "pattern": "\\S" } }
             }
           },
           {
@@ -208,13 +207,14 @@
             "then": {
               "required": ["quote", "probes"],
               "properties": {
-                "quote": { "pattern": "\\S" },
+                "quote": { "type": "string", "pattern": "\\S" },
                 "probes": {
+                  "type": "object",
                   "required": ["guard", "reachability", "callers"],
                   "properties": {
-                    "guard": { "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
-                    "reachability": { "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
-                    "callers": { "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } }
+                    "guard": { "type": "string", "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
+                    "reachability": { "type": "string", "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } },
+                    "callers": { "type": "string", "pattern": "\\S", "not": { "pattern": "^\\s*[Uu]nverified" } }
                   }
                 }
               }
@@ -253,7 +253,9 @@
               "required": ["sites"],
               "properties": {
                 "sites": {
+                  "type": "array",
                   "items": {
+                    "type": "object",
                     "required": ["remedySafe"],
                     "properties": {
                       "remedySafe": {
@@ -279,6 +281,7 @@
               "required": ["sites"],
               "properties": {
                 "sites": {
+                  "type": "array",
                   "maxItems": 1
                 }
               }
