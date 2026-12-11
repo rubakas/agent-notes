@@ -318,6 +318,12 @@ describe("a pull request's report", () => {
     );
   });
 
+  it("a command killed at the time limit is its own state, with its log named", () => {
+    const dir = liveRun();
+    writeFileSync(join(dir, "out", "checks.json"), JSON.stringify([{ name: "Suite", state: "TIMED OUT", detail: "checks timed out after 3600 s", log: "tmp/42-review/a119e9f5/checks/suite.log" }]));
+    assert.equal(row(render(dir), "Checks"), "⏱ Suite TIMED OUT (checks timed out after 3600 s; log tmp/42-review/a119e9f5/checks/suite.log)");
+  });
+
   it("prints a log path relative to the repository root, never the absolute one", () => {
     const dir = liveRun();
     const pr = prDir();

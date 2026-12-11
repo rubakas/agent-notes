@@ -7,17 +7,28 @@
 # trusted, so nothing runs unless the config sets "runChecksOnForks": true. The skip is written
 # to <logdir>/checks-skipped.txt and printed. Any other first argument exits 2.
 # Every log ends with EXIT=<code>. Output goes to files, never a pipe, so codes stay real.
-# Exits 0 when every command ran, whatever their codes; judge green by the EXIT lines.
+# Exits 0 when every command ran, whatever their codes; judge green by the EXIT lines. Exit 4: the lock was held for
+# the whole wait. Exit 5: a command ran longer than the limit and was killed (its log ends with EXIT=124).
+#
+# Every command runs in a process group of its own (group-run.pl), in the background, and this script waits for it: a TERM
+# or INT sent to this script kills the group at once and releases the lock, and the config's "checksTimeoutSeconds"
+# (default 3600) is a limit on each command, enforced by group-run.pl, which keeps enforcing it if this script is killed.
 #
 # Suite and lint runs of one repository never overlap (the PR worktrees share a test database): they take a lock, one per
 # config file, a directory under ${TMPDIR:-/tmp}. A second caller prints one line, "waiting for the checks of PR #<x>",
-# and polls until the lock is free. The lock is stale, and taken over, when the pid that holds it is gone or it is older
-# than the config's "checksTimeoutSeconds" (default 3600). After RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the
-# script gives up: it prints "checks not run: another run held the lock", writes <logdir>/checks-not-run.txt and exits 4.
+# and polls until the lock is free. The lock names the script (pid and start time) and the group of the command that is
+# running (pgid); it is held while the script is alive or any process of that group is, so a suite that outlives a killed
+# script still holds it. It is stale, and taken over, only when both are gone; a lock directory with no pid file (its
+# creator died before writing it) is stale once it is older than RUN_CHECKS_GRACE_SECONDS (default 10). A takeover is
+# serialised by a second directory, "<lock>.takeover": whoever holds it re-reads the holder and removes the lock only if
+# that holder is dead right then, so a lock that was replaced in the meantime is never removed. After
+# RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the script gives up: it prints "checks not run: another run held the
+# lock", writes <logdir>/checks-not-run.txt and exits 4.
 # The config key "parallel_checks": true turns the lock off, for repositories whose suites are isolated.
 # RUN_CHECKS_POLL_SECONDS (default 5) is the polling interval. The setup phase takes no lock.
 
 setopt extendedglob
+zmodload -F zsh/stat b:zstat
 
 usage="usage: run-checks.sh (--fork|--same-repo) <worktree> <logdir> <config.json> [setup|suite|lint]  (logs in <logdir>, each ending in EXIT=<code>; exit 2 on bad input)"
 [[ ${1:-} == (--help|-h) ]] && { print "$usage"; exit 0 }
@@ -34,6 +45,8 @@ worktree=$1 logdir=$2 config=$3 only=${4:-both}
 [[ -d $worktree ]] || { print -u2 "not a directory: $worktree"; exit 2 }
 [[ -f $config ]] || { print -u2 "no config: $config"; exit 2 }
 mkdir -p "$logdir" || exit 2
+group_run=${0:A:h}/group-run.pl
+[[ -f $group_run ]] || { print -u2 "missing $group_run"; exit 2 }
 
 if [[ $origin == --fork ]]; then
   allowed=$(node -e '
@@ -56,9 +69,96 @@ config_value() {
   ' "$config" "$1"
 }
 
+# slurp <variable> <file>: the first line of a file, or empty. A file that is not there (another caller removed the lock
+# a moment ago) is not an error and prints nothing: the redirect is inside the braces, whose stderr is closed.
+slurp() {
+  local value=
+  { read -r value < "$2"; } 2>/dev/null
+  typeset -g "$1=$value"
+}
+
+# start_of <pid>: when the process started, `ps -o lstart=` with its padding squeezed (ps pads the line with spaces, and a
+# value read back from a file has none). A pid that was reused has another start time.
+start_of() {
+  local s
+  s=$(ps -o lstart= -p "$1" 2>/dev/null)
+  print -r -- "${(j: :)${(s: :)s}}"
+}
+
+timeout=$(config_value checksTimeoutSeconds)
+[[ $timeout == <1-> ]] || timeout=3600
+grace=${RUN_CHECKS_GRACE_SECONDS:-10}
+
 lock=
+have_lock=0
+mutex=
+child_pgid=
+timed_out=0
+
+# TERM, then KILL after five seconds, to the whole group of the command that is running.
+kill_group() {
+  [[ -n $child_pgid ]] || return 0
+  local i=0
+  kill -TERM -- -$child_pgid 2>/dev/null
+  while kill -0 -- -$child_pgid 2>/dev/null && (( i < 50 )); do
+    sleep 0.1
+    i=$(( i + 1 ))
+  done
+  kill -KILL -- -$child_pgid 2>/dev/null
+  child_pgid=
+  return 0
+}
+
 release_lock() {
-  [[ -n $lock && -f $lock/pid && $(<"$lock/pid") == $$ ]] && rm -rf "$lock"
+  [[ -n $mutex ]] && rmdir "$mutex" 2>/dev/null
+  mutex=
+  if (( have_lock )) && [[ -n $lock ]]; then
+    local holder=
+    slurp holder "$lock/pid"
+    [[ -z $holder || $holder == $$ ]] && rm -rf "$lock"
+  fi
+  have_lock=0
+  return 0
+}
+
+cleanup() {
+  kill_group
+  release_lock
+}
+
+# Is the lock stale: no live script (same pid and start time) and no live process in the group it names?
+# A lock with no pid file is one whose creator has not written it yet, or died before it did: stale after the grace.
+lock_is_stale() {
+  local pid= lstart= pgid= now_start= mtime=
+  slurp pid "$lock/pid"
+  if [[ -z $pid ]]; then
+    mtime=$(zstat +mtime -- "$lock" 2>/dev/null) || return 1
+    (( $(date +%s) - mtime > grace ))
+    return
+  fi
+  slurp lstart "$lock/lstart"
+  slurp pgid "$lock/pgid"
+  if kill -0 "$pid" 2>/dev/null; then
+    now_start=$(start_of "$pid")
+    [[ -z $lstart || $now_start == $lstart ]] && return 1
+  fi
+  [[ -n $pgid ]] && kill -0 -- -$pgid 2>/dev/null && return 1
+  return 0
+}
+
+# Remove a stale lock, one caller at a time. The mutex is a directory; one that its owner died holding is removed once it
+# is older than thirty seconds. Under it the holder is judged again, so a lock another caller put in place after the first
+# judgement is never removed.
+reap_stale() {
+  local mtime=
+  if [[ -d $lock.takeover ]]; then
+    mtime=$(zstat +mtime -- "$lock.takeover" 2>/dev/null) && (( $(date +%s) - mtime > 30 )) && rmdir "$lock.takeover" 2>/dev/null
+  fi
+  mkdir "$lock.takeover" 2>/dev/null || return 1
+  mutex=$lock.takeover
+  lock_is_stale && rm -rf "$lock"
+  rmdir "$mutex" 2>/dev/null
+  mutex=
   return 0
 }
 
@@ -67,35 +167,32 @@ take_lock() {
   local key=$(print -rn -- "${config:A}" | cksum | cut -d' ' -f1)
   local dir=${TMPDIR:-/tmp}
   lock=${dir%/}/agent-notes-review-checks-$key.lock
-  local timeout=$(config_value checksTimeoutSeconds)
-  [[ $timeout == <1-> ]] || timeout=3600
   local wait_limit=${RUN_CHECKS_WAIT_SECONDS:-1800} poll=${RUN_CHECKS_POLL_SECONDS:-5}
-  local waited=0 told=0 holder started now
+  local waited=0 told=0 holder= whose=
   while true; do
     if mkdir "$lock" 2>/dev/null; then
-      print $$ > "$lock/pid"
+      have_lock=1
       print "PR #${worktree:t}" > "$lock/pr"
+      start_of $$ > "$lock/lstart"
       date +%s > "$lock/started"
+      # The pid file comes last and appears whole: its presence says the lock names this script.
+      print $$ > "$lock/pid.tmp" && mv "$lock/pid.tmp" "$lock/pid"
       return 0
     fi
-    holder=$(<"$lock/pid" 2>/dev/null)
-    started=$(<"$lock/started" 2>/dev/null)
-    now=$(date +%s)
-    # A lock with no pid yet is one being made right now: it counts as held.
-    if [[ -n $holder ]] && { ! kill -0 "$holder" 2>/dev/null || { [[ -n $started ]] && (( now - started > timeout )); }; }; then
-      # Stale: moved aside in one step, so of several callers only one takes it over.
-      mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
+    if lock_is_stale; then
+      reap_stale
       continue
     fi
+    slurp holder "$lock/pid"
+    slurp whose "$lock/pr"
     if (( waited >= wait_limit )); then
-      local why="checks not run: another run held the lock ($(<"$lock/pr" 2>/dev/null), pid $holder)"
+      local why="checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})"
       print "$why" > "$logdir/checks-not-run.txt"
       print "$why"
-      lock=
       exit 4
     fi
     if (( ! told )); then
-      print "waiting for the checks of $(<"$lock/pr" 2>/dev/null || print another run)"
+      print "waiting for the checks of ${whose:-another run}"
       told=1
     fi
     sleep $poll
@@ -104,8 +201,9 @@ take_lock() {
 }
 
 # The traps are set here, not in take_lock: in zsh an EXIT trap set inside a function runs when the function returns.
-trap release_lock EXIT
-trap 'exit 130' INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM HUP
 [[ $only == setup ]] || take_lock
 
 # One command per line; the config's commands contain no newlines.
@@ -119,11 +217,20 @@ read_cmds() {
 }
 
 run_one() {
-  local label=$1 cmd=$2 log=$3 dir=$4
+  local label=$1 cmd=$2 log=$3 dir=$4 rc
   print "\$ $cmd" > "$log"
-  # The cd stays in this subshell; stdin is closed so nothing waits on a prompt.
-  ( cd "$dir" && zsh -c "$cmd" ) < /dev/null >> "$log" 2>&1
-  local rc=$?
+  # In its own group, in the background, waited for: a signal to this script interrupts the wait and the trap kills the
+  # group. The lock's pgid file is written by group-run.pl before the command starts. stdin is closed.
+  perl "$group_run" "${lock:+$lock/pgid}" "$timeout" "$dir" zsh -c "$cmd" < /dev/null >> "$log" 2>&1 &
+  child_pgid=$!
+  wait $child_pgid
+  rc=$?
+  child_pgid=
+  if (( rc == 124 )); then
+    timed_out=1
+    print "checks timed out after $timeout s" >> "$log"
+    print "checks timed out after $timeout s ($label)"
+  fi
   print "EXIT=$rc" >> "$log"
   print "$label: EXIT=$rc  $log"
 }
@@ -138,6 +245,7 @@ if [[ $only == setup ]]; then
     cmd=${cmd//\{worktree\}/${(q)worktree}}
     run_one "setup $i" "$cmd" "$logdir/setup-$(printf %02d $i).log" "$PWD"
   done
+  (( timed_out )) && exit 5
   exit 0
 fi
 
@@ -152,7 +260,6 @@ i=0
 for cmd in "${(@f)$(read_cmds lint)}"; do
   [[ -n $cmd && $only != suite ]] || continue
   i=$((i + 1))
-  slug=${${cmd//[^A-Za-z0-9]##/-}[1,40]}
   run_one "lint $i" "$cmd" "$logdir/lint-$(printf %02d $i).log" "$worktree"
 done
 
@@ -160,4 +267,5 @@ if [[ -n $suite_log ]]; then
   summary=$(grep -E '^Summary:' "$suite_log" | tail -n 1)
   print "${summary:-Summary: (no Summary: line in $suite_log)}"
 fi
+(( timed_out )) && exit 5
 exit 0

@@ -8,7 +8,7 @@
 // Reads <runDir>/out/verify.json and out/coverage.json, <runDir>/meta.json, commits.txt,
 // changed-files.txt and diff.patch, and optionally out/report.json (the merged findings the
 // engine's writeup step produced), out/checks.json (a list of {name, state, detail, log?}, state one of
-// PASS FAIL NOT RUN SKIPPED; log is the path of the check's log) and out/follow-up.json (a list of strings).
+// PASS FAIL NOT RUN SKIPPED TIMED OUT NONE; log is the path of the check's log) and out/follow-up.json (a list of strings).
 //
 // With a valid out/report.json the findings, questions and nits are drawn from it, merged, one
 // concern each. Without it the report is drawn from the verifier's own entries, one finding per real entry, and says so
@@ -63,8 +63,8 @@ export const HEADER_LABELS = ["Verdict", "Findings", "Evidence", "Decisions", "R
 export const PR_LABELS = ["PR", "Head", "Base", "Mode"];
 /** Lines of a reproduction kept in the report. */
 export const REPRO_LINES = 40;
-export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED", "NONE"];
-const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭", NONE: "➖" };
+export const CHECK_STATES = ["PASS", "FAIL", "NOT RUN", "SKIPPED", "TIMED OUT", "NONE"];
+const CHECK_ICON = { PASS: "✅", FAIL: "❌", "NOT RUN": "⬜", SKIPPED: "⏭", "TIMED OUT": "⏱", NONE: "➖" };
 const SEVERITY_DOT = { critical: "🔴", major: "🟠", minor: "🟡", nit: "⚪" };
 const VERDICT_DOT = Object.fromEntries(VERDICT_WORDS.map((word, i) => [word, ["🟢", "🟠", "🔴", "⬜"][i]]));
 const QUESTION_DOT = "🟣";
