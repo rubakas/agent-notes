@@ -28,7 +28,7 @@ def install_memory_hooks(
 
     "brain" installs the three brain hooks when the CLI supports them and turns Claude Code's
     auto memory off. Built-in installs no memory hooks and removes the brain hooks; the auto
-    memory setting is removed only when the brain was on before. The legacy memory-bridge hooks
+    memory setting is removed only when this file held the brain hooks. The legacy memory-bridge hooks
     of older versions are always removed.
     """
     from ..services.settings_writer import install_hook, remove_setting, set_setting
@@ -45,20 +45,16 @@ def install_memory_hooks(
                      timeout=Hooks.BRAIN_SESSION_END_TIMEOUT, legacy=Hooks.BRAIN_SESSION_END)
         set_setting(settings_path, AUTO_MEMORY_KEY, False)
     else:
-        if _brain_was_on(settings_path):
+        if _brain_hook_present(settings_path):
             remove_setting(settings_path, AUTO_MEMORY_KEY)
         _remove_brain_hooks(settings_path)
 
 
-def _brain_was_on(settings_path: Path) -> bool:
-    """The brain is the saved backend, or its SessionStart hook is still in settings.json."""
+def _brain_hook_present(settings_path: Path) -> bool:
+    """The brain SessionStart hook, in either form, is in this settings file."""
     from ..services.settings_writer import has_hook
-    from ..services.state_store import load_state
     from ..constants import Hooks
 
-    state = load_state()
-    if state is not None and state.memory.backend == "brain":
-        return True
     command = Hooks.BRAIN_SESSION_START
     return has_hook(settings_path, "SessionStart", Hooks.fail_open(command)) \
         or has_hook(settings_path, "SessionStart", command)
@@ -90,7 +86,7 @@ def uninstall_memory_hooks(settings_path: Path) -> None:
     from ..services.settings_writer import remove_setting
 
     _remove_legacy_memory_bridge_hooks(settings_path)
-    if _brain_was_on(settings_path):
+    if _brain_hook_present(settings_path):
         remove_setting(settings_path, AUTO_MEMORY_KEY)
     _remove_brain_hooks(settings_path)
 
@@ -105,16 +101,17 @@ def install_memory_allow_entries(
 
     Brain adds Bash(agent-notes brain *) and Read(<brain>/**). Built-in adds nothing.
     Always removed first: the legacy Bash(agent-notes memory *) and
-    Bash(agent-notes hook memory-bridge) entries, and the Read/Write/Edit entries for the
-    previous memory folder and for the old Obsidian default folder, which includes the brain's
-    own entries when the brain is switched off.
+    Bash(agent-notes hook memory-bridge) entries, the Read/Write/Edit entries of the default and
+    the stored brain folder (the brain's own entries when it is switched off), and those of the old
+    Obsidian default folder and its project folders.
     """
     from ..services.settings_writer import install_allow_entry, remove_allow_entries_where, remove_allow_entry
 
     for entry in _LEGACY_ALLOW:
         remove_allow_entry(settings_path, entry)
-    roots = _legacy_roots(current_state)
-    remove_allow_entries_where(settings_path, lambda entry: _is_folder_entry(entry, roots))
+    keep = _brain_root_or_none(memory_path) if memory_backend == "brain" else None
+    exact, obsidian = _exact_roots(current_state, keep), _old_obsidian_root()
+    remove_allow_entries_where(settings_path, lambda entry: _is_folder_entry(entry, exact, obsidian))
 
     if memory_backend == "brain":
         from ..constants import Hooks
@@ -128,34 +125,41 @@ def install_memory_allow_entries(
             install_allow_entry(settings_path, f"Read({root}/**)")
 
 
-def _legacy_roots(current_state) -> set[str]:
-    """The folders whose Read/Write/Edit entries an earlier install may have added."""
+def _exact_roots(current_state, keep) -> set[str]:
+    """Folders whose Read/Write/Edit(<root>/**) entries are dropped: the default brain folder and the
+    stored brain folder, except *keep* (the brain being installed). Never "/", the home folder or above."""
+    from ..config import default_brain_dir
+
+    roots = {str(default_brain_dir())}
+    if current_state is not None and current_state.memory.path:
+        roots.add(str(Path(current_state.memory.path).expanduser()))
+        stored = _brain_root_or_none(current_state.memory.path)
+        if stored:
+            roots.add(str(stored))
+    home = Path.home().resolve()
+    unsafe = {str(home), str(Path.home()), *map(str, home.parents)}
+    return roots - unsafe - {str(keep)}
+
+
+def _old_obsidian_root() -> str:
     from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME
 
-    roots = {str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME / "projects")}
-    if current_state is not None:
-        memory = current_state.memory
-        if memory.path:
-            roots.add(str(Path(memory.path).expanduser()))
-        brain = _brain_root_or_none(memory.path) if memory.backend == "brain" else None
-        if brain:
-            roots.add(str(brain))
-    return roots
+    return str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME / "projects")
 
 
-def _is_folder_entry(entry, roots: set[str]) -> bool:
-    """Read/Write/Edit(<root>/**) or Read/Write/Edit(<root>/<one folder>/**) for one of *roots*."""
+def _is_folder_entry(entry, exact: set[str], obsidian: str) -> bool:
+    """Read/Write/Edit(<root>/**) for a root in *exact*, or Read/Write/Edit(<obsidian>/**) and
+    (<obsidian>/<one folder>/**) for the old Obsidian default folder."""
     if not isinstance(entry, str) or not entry.endswith("/**)"):
         return False
     for tool in ("Read", "Write", "Edit"):
         if entry.startswith(tool + "("):
             folder = entry[len(tool) + 1:-4]
-            for root in roots:
-                if folder == root:
-                    return True
-                rest = folder[len(root) + 1:] if folder.startswith(root + "/") else ""
-                if rest and "/" not in rest:
-                    return True
+            if folder in exact or folder == obsidian:
+                return True
+            rest = folder[len(obsidian) + 1:] if folder.startswith(obsidian + "/") else ""
+            if rest and "/" not in rest:
+                return True
     return False
 
 

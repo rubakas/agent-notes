@@ -55,19 +55,53 @@ def seed(settings, entries):
 
 
 def test_legacy_allow_entries_go_and_other_entries_stay(settings, tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    old = tmp_path / "vault" / "projects"
-    default = tmp_path / "home" / "Obsidian" / "agent-notes" / "projects"
-    legacy = [f"{tool}({root}{sub}/**)" for tool in ("Read", "Write", "Edit")
-              for root in (old, default) for sub in ("", "/proj")]
-    keep = [f"Read({old}/proj/deep/**)", f"Read({tmp_path}/other/**)", f"Write({old}x/**)",
-            "Bash(my-tool)", "Bash(agent-notes cost-report)"]
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    old = tmp_path / "old-brain"
+    obsidian = home / "Obsidian" / "agent-notes" / "projects"
+    legacy = [f"{tool}({root}/**)" for tool in ("Read", "Write", "Edit") for root in (old, obsidian)]
+    legacy += [f"{tool}({obsidian}/proj/**)" for tool in ("Read", "Write", "Edit")]
+    keep = [f"Read({old}/proj/**)", f"Read({obsidian}/proj/deep/**)", f"Read({tmp_path}/other/**)",
+            f"Write({old}x/**)", "Bash(my-tool)", "Bash(agent-notes cost-report)"]
     seed(settings, ["Bash(agent-notes memory *)", "Bash(agent-notes hook memory-bridge)", *legacy, *keep])
     state = State(memory=MemoryConfig(backend="builtin", path=str(old)))
 
     mem_install.install_memory_allow_entries(settings, "builtin", str(old), state)
 
     assert allow(settings) == keep
+
+
+def test_the_default_brain_entry_goes_when_the_saved_state_is_builtin_with_no_path(settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    mem_install.install_memory_allow_entries(settings, "brain", "", None)
+    state = State(memory=MemoryConfig(backend="builtin", path=""))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", "", state)
+
+    assert allow(settings) == ["Bash(agent-notes brain *)"]
+
+
+def test_the_remembered_brain_entry_goes_when_the_saved_state_is_builtin_with_a_path(settings, tmp_path):
+    brain = tmp_path / "brain"
+    mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
+    state = State(memory=MemoryConfig(backend="builtin", path=str(brain)))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", "", state)
+
+    assert f"Read({brain.resolve()}/**)" not in allow(settings)
+
+
+def test_the_home_folder_and_its_parents_are_never_a_root(settings, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    entries = [f"Read({home}/**)", f"Read({home}/code/**)", f"Read({tmp_path}/**)", "Read(/**)"]
+    seed(settings, entries)
+    state = State(memory=MemoryConfig(backend="builtin", path=str(home)))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", "", state)
+
+    assert allow(settings) == entries
 
 
 def test_leaving_brain_drops_its_cli_and_read_entries(settings, tmp_path):

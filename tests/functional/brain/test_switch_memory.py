@@ -100,7 +100,7 @@ def test_brain_switch_on_survives_a_reinstall_and_switches_off(box):
 
 
 def test_an_obsidian_install_loads_as_builtin_and_the_next_install_strips_what_it_left(box):
-    vault = box.home / "Vault" / "projects"
+    vault = box.home / "Obsidian" / "agent-notes" / "projects"
     (vault / "proj").mkdir(parents=True)
     note = vault / "proj" / "note.md"
     note.write_text("kept")
@@ -120,12 +120,31 @@ def test_an_obsidian_install_loads_as_builtin_and_the_next_install_strips_what_i
 
     result = box.run("install", "--yes")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (box.memory["backend"], box.memory["path"]) == ("builtin", str(vault))
+    assert (box.memory["backend"], box.memory["path"]) == ("builtin", "")
     assert "strategy" not in box.memory
     assert box.hook_count(Hooks.MEMORY_BRIDGE) == 0 and "precompact-memory-bridge" not in box.settings_text
     assert not [e for e in box.allow if e in own or "memory" in e]
     assert all(entry in box.allow for entry in keep)
     assert note.read_text() == "kept"
+
+
+def test_an_old_vault_path_never_becomes_the_brain_folder(box):
+    vault = box.home / "MyVault" / "projects"
+    (vault / "proj").mkdir(parents=True)
+    (vault / "proj" / "note.md").write_text("kept")
+    before = sorted(p.relative_to(vault) for p in vault.rglob("*"))
+    state_path = box.home / "xdg" / "agent-notes" / "state.json"
+    state = json.loads(state_path.read_text())
+    state["memory"] = {"backend": "obsidian", "path": str(vault)}
+    state_path.write_text(json.dumps(state))
+
+    result = box.run("config", "memory", stdin="2\n\ny\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    default = (box.home / "Obsidian" / "agent-notes-brain").resolve()
+    assert (box.memory["backend"], box.memory["path"]) == ("brain", str(default))
+    assert f"Read({default}/**)" in box.allow
+    assert not [e for e in box.allow if str(vault) in e]
+    assert sorted(p.relative_to(vault) for p in vault.rglob("*")) == before
 
 
 def test_regenerate_puts_back_brain_hooks_that_were_removed(box):

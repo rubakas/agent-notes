@@ -21,8 +21,13 @@ class TestMemoryConfigMigration:
     def test_brain_loads_as_brain(self):
         assert _load({"backend": "brain", "path": "/b"}).memory.backend == "brain"
 
-    def test_a_stored_path_is_kept_whatever_the_backend(self):
-        assert _load({"backend": "obsidian", "path": "/vault/projects"}).memory.path == "/vault/projects"
+    @pytest.mark.parametrize("backend", ["brain", "builtin"])
+    def test_a_brain_or_builtin_path_is_kept(self, backend):
+        assert _load({"backend": backend, "path": "/b"}).memory.path == "/b"
+
+    @pytest.mark.parametrize("old", ["local", "obsidian", "none", "wiki", "", "surprise"])
+    def test_the_path_of_an_old_backend_is_dropped(self, old):
+        assert _load({"backend": old, "path": "/vault/projects"}).memory.path == ""
 
     def test_an_old_strategy_key_is_ignored(self):
         loaded = _load({"backend": "obsidian", "path": "/v", "strategy": "per-project"})
@@ -33,4 +38,4 @@ class TestMemoryConfigMigration:
 
     def test_the_next_save_stores_builtin_and_no_strategy(self):
         data = _state_to_dict(_load({"backend": "obsidian", "path": "/v", "strategy": "per-project"}))
-        assert data["memory"] == {"backend": "builtin", "path": "/v"}
+        assert data["memory"] == {"backend": "builtin", "path": ""}

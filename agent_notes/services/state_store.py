@@ -254,9 +254,10 @@ def _state_from_dict(data: dict) -> State:
     global_installs = {label: _scope_from_dict(sd) for label, sd in global_installs_data.items()}
 
     memory_data = data.get("memory", {})
+    backend = memory_data.get("backend")
     memory = MemoryConfig(
-        backend="brain" if memory_data.get("backend") == "brain" else "builtin",
-        path=memory_data.get("path", ""),
+        backend="brain" if backend == "brain" else "builtin",
+        path=memory_data.get("path", "") if backend in ("brain", "builtin") else "",
         prompt_recall=memory_data.get("prompt_recall", True) is not False,
     )
 

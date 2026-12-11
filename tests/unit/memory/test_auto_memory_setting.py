@@ -36,13 +36,6 @@ def test_a_cli_without_the_brain_hooks_gets_no_key(settings):
     assert not settings.exists()
 
 
-def test_switching_to_builtin_removes_the_key_when_the_saved_state_was_brain(settings, monkeypatch):
-    settings.write_text(json.dumps({KEY: False, "model": "x"}))
-    monkeypatch.setattr(state_store, "load_state", lambda: State(memory=MemoryConfig(backend="brain")))
-    mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
-    assert data(settings) == {"model": "x"}
-
-
 def test_switching_to_builtin_removes_the_key_when_the_brain_hooks_are_installed(settings):
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
@@ -65,5 +58,14 @@ def test_uninstall_while_brain_is_on_removes_the_key(settings):
 
 def test_uninstall_without_the_brain_leaves_the_users_value(settings):
     settings.write_text(json.dumps({KEY: False}))
+    mem_install.uninstall_memory_hooks(settings)
+    assert data(settings)[KEY] is False
+
+
+def test_a_project_file_without_the_brain_hook_keeps_the_users_key_whatever_the_global_state(
+        settings, monkeypatch):
+    settings.write_text(json.dumps({KEY: False}))
+    monkeypatch.setattr(state_store, "load_state", lambda: State(memory=MemoryConfig(backend="brain")))
+    mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
     mem_install.uninstall_memory_hooks(settings)
     assert data(settings)[KEY] is False
