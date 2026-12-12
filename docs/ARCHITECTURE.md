@@ -55,29 +55,19 @@ Beyond the 4-layer core, independent subsystems handle cross-cutting concerns:
 
 ### Memory Subsystem (`agent_notes/memory/`)
 
-Manages persistent agent knowledge across sessions. Supports multiple backends (Local, Obsidian, and future expansions). Provides a backend-agnostic router (`memory_router.py`) that dispatches operations to the active backend.
+Two memory options: Built-in (the default, nothing to install) and Brain. `install.py` installs Brain's hooks and allow entries into Claude Code's `settings.json`, sets `autoMemoryEnabled` to `false` while Brain is on, and removes the hooks, allow entries and legacy entries of the removed backends. `instructions.py` renders the memory text for the `{{MEMORY_*}}` placeholders; it is empty for Built-in.
 
 **Directory structure:**
 ```
 agent_notes/memory/
-├── memory_backend.py       # Abstract backend interface
-├── memory_router.py        # Router — dispatches to active backend
-├── local_backend.py        # Local filesystem backend (~/.claude/agent-memory/)
-├── obsidian_backend.py     # Obsidian vault backend
-├── install.py              # Backend install logic
-├── instructions.py         # Memory instruction templates
-├── commands/               # CLI commands for memory operations
-│   ├── notes.py           # memory list/show/add
-│   ├── vault.py           # vault init/config
-│   ├── migrate.py         # migrate between backends
-│   ├── reset.py           # clear memory
-│   └── transfer.py        # export/import
+├── install.py              # Brain hooks, autoMemoryEnabled, allow entries, legacy cleanup
+├── instructions.py         # Memory text for {{MEMORY_*}} placeholders (empty for Built-in)
 └── __init__.py
 ```
 
 ### Brain (`agent_notes/brain/`)
 
-One folder of Markdown notes for all projects (the source of truth) with a derived, rebuildable SQLite FTS5 index under `$XDG_CACHE_HOME/agent-notes/brain/`. It sits beside the memory subsystem, not inside it, and is reached from the rest of the program in two ways only: the `BrainBackend` registered in `memory/memory_backend.py` (which creates the folder and the index) and the hook command `agent-notes hook brain-*` (`commands/hook/__init__.py`, the one place that catches every error so a hook exits 0). The `agent-notes brain` command (`commands/brain.py`) is the user-facing CLI.
+One folder of Markdown notes for all projects (the source of truth) with a derived, rebuildable SQLite FTS5 index under `$XDG_CACHE_HOME/agent-notes/brain/`. It sits beside the memory subsystem, not inside it. The rest of the program reaches it through `memory/install.py`, which creates the folder and the index at install and after a config change; the `agent-notes brain` command (`commands/brain.py`); and the hook command `agent-notes hook brain-*` (`commands/hook/__init__.py`, the one place that catches every error so a hook exits 0).
 
 **Allowed imports.** The brain imports the standard library, other `brain/` modules and the public names `services/_memory_utils.slugify` and `now_iso`. The only upward imports are lazy ones: `brain/settings.py` reads the state file (`services/state_store`) and the default folder (`config`), and `brain/index.py` asks `config` for `cache_dir` so that importing the brain never pulls in the installer. Nothing else in `brain/` imports `commands/`, `services/` or `memory/`.
 
@@ -268,7 +258,6 @@ agent_notes/services/
 ├── diff.py                    # compute_diff (state comparison)
 ├── diagnostics.py             # check_health, identify_issues (validation)
 ├── validation.py              # validate_yaml (linting)
-├── memory_router.py           # backend-agnostic dispatch for memory operations
 └── __init__.py                # Public service exports
 ```
 
@@ -305,7 +294,6 @@ agent_notes/commands/
 ├── update.py          # update command — calls services.diff, services.installer
 ├── build.py           # build command — calls services.rendering
 ├── validate.py        # validate command — calls services.validation
-├── memory/            # memory command — calls services for state manipulation
 ├── regenerate.py      # regenerate command — rebuilds agents from state
 ├── set_role.py        # set role command — updates state, calls services
 ├── info.py            # info command

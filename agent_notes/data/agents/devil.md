@@ -46,11 +46,7 @@ Minor issues worth noting.
 
 End with: number of issues by severity, overall risk assessment (low/medium/high), and recommendation (approve/revise/reject).
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

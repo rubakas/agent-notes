@@ -59,4 +59,4 @@ agent-notes install
 | Slash commands (/review /debug /brainstorm) | — | ✓ |
 | User config overrides | — | ✓ |
 | Doctor / health checks | — | ✓ |
-| Memory backends (Local, Obsidian, Wiki) | — | ✓ |
+| Memory option (Built-in or Brain) | — | ✓ |

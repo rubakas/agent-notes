@@ -221,7 +221,7 @@ ok "Changes committed"
 phase "BUILD"
 
 info "Building wheel and sdist..."
-rm -rf dist/
+rm -rf dist/ build/ ./*.egg-info
 PY_MOD build --outdir dist/
 ok "Package built: $(ls dist/)"
 

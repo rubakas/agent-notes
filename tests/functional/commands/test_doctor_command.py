@@ -451,31 +451,6 @@ class TestCheckSkillFrontmatter:
         assert issues == [], "invalid group must NOT add a fatal Issue"
         assert fix_actions == [], "invalid group must NOT add a FixAction"
 
-    def test_warning_on_invalid_requires_memory_token(self, tmp_path, capsys, monkeypatch):
-        """Prints a warning for an invalid requires_memory token; does not add to issues."""
-        skill_dir = tmp_path / "bad-memory-skill"
-        skill_dir.mkdir()
-        (skill_dir / "SKILL.md").write_text(
-            "---\nname: bad-memory-skill\ndescription: \"A test skill.\"\ngroup: process\nrequires_memory: obsidian,notabackend\n---\n\n# bad-memory-skill\n"
-        )
-
-        from agent_notes.registries.skill_registry import load_skill_registry
-        monkeypatch.setattr(
-            "agent_notes.commands.doctor.load_skill_registry",
-            lambda: load_skill_registry(skills_dir=tmp_path),
-        )
-
-        from agent_notes.commands.doctor import check_skill_frontmatter
-        issues: list = []
-        fix_actions: list = []
-        check_skill_frontmatter("global", issues, fix_actions)
-
-        out = capsys.readouterr().out
-        assert "[skill-frontmatter]" in out
-        assert "notabackend" in out
-        assert issues == [], "invalid requires_memory token must NOT add a fatal Issue"
-        assert fix_actions == [], "invalid requires_memory token must NOT add a FixAction"
-
     def test_doctor_exit_code_unaffected_by_skill_warning(self, tmp_path, monkeypatch, capsys):
         """doctor's return value (exit code) is unchanged by skill frontmatter warnings."""
         _patch_state(tmp_path, monkeypatch)

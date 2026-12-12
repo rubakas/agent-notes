@@ -2,7 +2,7 @@
 
 Kinds:
 - backend  — multi-select AI-provider (claude/codex/...); generates dist/<name>/
-- provider — single-select slot (memory: local/obsidian); exactly one active
+- provider — single-select slot (memory: builtin/brain); exactly one active
 - toggle   — on/off subsystem (cost-report); can be disabled
 - core     — always installed, never shown (credential guard)
 

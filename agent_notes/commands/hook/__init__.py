@@ -1,13 +1,12 @@
 """Hook command — Claude Code hook integrations.
 
-Entry-point functions (_guard_credentials, _memory_bridge, _precompact_memory_bridge)
+Entry-point functions (_guard_credentials, _brain_hook)
 are defined here so that ``patch("agent_notes.commands.hook.<name>", ...)`` targets
 in tests resolve to this module's namespace and intercept calls correctly.
 
 Implementation logic is split across focused submodules:
   _guard.py    — credential detection helpers + evaluate_credential_access
   _session.py  — _session_discover
-  _memory.py   — _load_memory_index (shared renderer)
 """
 
 from __future__ import annotations
@@ -38,7 +37,6 @@ from ._guard import (
     _COMMAND_PREFIXES,
 )
 from ._session import _session_discover
-from ._memory import _load_memory_index
 
 
 # ---------------------------------------------------------------------------
@@ -47,11 +45,7 @@ from ._memory import _load_memory_index
 
 def hook(subaction: str) -> None:
     """Handle hook subactions."""
-    if subaction == "memory-bridge":
-        _memory_bridge()
-    elif subaction == "precompact-memory-bridge":
-        _precompact_memory_bridge()
-    elif subaction == "session-discover":
+    if subaction == "session-discover":
         _session_discover()
     elif subaction == "guard-credentials":
         _guard_credentials()
@@ -126,41 +120,3 @@ def _guard_credentials() -> None:
                 print(json.dumps(decision))
         except Exception:
             pass  # Non-guarded tool errors fail open
-
-
-def _memory_bridge() -> None:
-    """SessionStart hook that prints the agent-notes memory index.
-
-    Unconditionally loads and prints the memory index so it is visible in
-    context at the start of every Claude Code session.
-    """
-    content = _load_memory_index()
-    if content is None:
-        return
-    print("<!-- agent-notes memory index (auto-loaded) -->")
-    print(content)
-
-
-def _precompact_memory_bridge() -> None:
-    """PreCompact hook that re-emits the memory index before context compaction.
-
-    When Claude Code compacts a long conversation the SessionStart context
-    injected by memory-bridge can be summarised away, losing the pointer to
-    durable memory.  This hook fires immediately before compaction and returns
-    the index via the `additionalContext` field in the hook JSON output schema
-    (see docs/CLI_CAPABILITIES.md §Hooks → "JSON output schema").  Claude Code
-    merges `additionalContext` into the compacted context, keeping the memory
-    pointer alive.
-
-    Contract: exit 0, emit a single JSON object to stdout:
-        {"additionalContext": "<header>\\n<index content>"}
-    If the memory index is unavailable (no backend configured, no index file)
-    the hook exits silently with no output so compaction proceeds normally.
-    """
-    content = _load_memory_index()
-    if content is None:
-        return
-    payload = {
-        "additionalContext": "<!-- agent-notes memory index (auto-loaded) -->\n" + content,
-    }
-    print(json.dumps(payload))

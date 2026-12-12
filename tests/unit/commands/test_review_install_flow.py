@@ -67,8 +67,7 @@ def test_two_keypresses_install_the_recommended_setup(calls):
     assert (run["clis"], run["scope"], run["copy_mode"]) == ({"claude"}, "global", False)
     models, efforts = recommended_choices(Catalog(), load_registry().get("claude"))
     assert (run["role_models"]["claude"], run["role_efforts"]["claude"]) == (models, efforts)
-    assert (run["memory_backend"], run["memory_path"], run["memory_strategy"]) == (
-        "local", "", "single-brain")
+    assert (run["memory_backend"], run["memory_path"]) == ("builtin", "")
     assert (run["profile_label"], run["folder_overrides"], run["global_home_override"]) == (
         "", None, "")
     assert run["enabled_plugins"] == {"cost-report": False}

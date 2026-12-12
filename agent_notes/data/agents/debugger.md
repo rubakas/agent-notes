@@ -46,11 +46,7 @@ High-level approach to resolve (no code).
 
 End with: bug severity (critical/high/medium/low), confidence in root cause (high/medium/low), and estimated fix complexity (simple/moderate/complex).
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

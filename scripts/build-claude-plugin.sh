@@ -2,7 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PYTHON="${PYTHON:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)}"
-"$PYTHON" -m agent_notes.commands.build
+# Render in a throwaway HOME so the caller's pins, memory choice and folders never reach the plugin.
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+HOME="$SCRATCH" XDG_CONFIG_HOME="$SCRATCH/config" XDG_CACHE_HOME="$SCRATCH/cache" \
+  XDG_DATA_HOME="$SCRATCH/data" "$PYTHON" -m agent_notes.commands.build_plugin
 rm -rf .claude-plugin/agents
 mkdir -p .claude-plugin/agents
 for f in agent_notes/dist/claude/agents/*.md; do

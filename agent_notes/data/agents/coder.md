@@ -25,12 +25,6 @@ When done, report back with:
 - Test results (pass/fail, any failures you couldn't fix)
 - Anything you noticed but didn't change (out of scope observations)
 
-## Memory (read-before-work, write-on-discovery)
-
 {{MEMORY_READING_GUIDE}}
 
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
-
 <!-- include: agent_rules -->
-
-<!-- include: discoveries -->

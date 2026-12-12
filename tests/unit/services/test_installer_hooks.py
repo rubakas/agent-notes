@@ -33,7 +33,6 @@ def patch_deps(tmp_path):
          patch("agent_notes.registries.skill_registry.default_skill_registry") as mock_reg, \
          patch("agent_notes.services.state_store.load_state") as mock_state, \
          patch("agent_notes.config.get_version", return_value="0.0.0-test"), \
-         patch("agent_notes.config.memory_dir_for_backend", return_value=None), \
          patch("agent_notes.services.installer.load_state") as mock_state2:
         mock_reg.return_value.all.return_value = []
         mock_state.return_value = None
@@ -41,20 +40,25 @@ def patch_deps(tmp_path):
         yield
 
 
-class TestInstallRegistersMemoryBridge:
-    def test_obsidian_backend_registers_memory_bridge(self, mock_backend, tmp_path):
+LEGACY_HOOKS = (("SessionStart", Hooks.MEMORY_BRIDGE), ("PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE),
+                ("PostToolUse", Hooks.MEMORY_BRIDGE))
+
+
+def _seed_legacy_hooks(settings_path):
+    for event, command in LEGACY_HOOKS:
+        install_hook(settings_path, event, command)
+        install_hook(settings_path, event, Hooks.fail_open(command))
+
+
+class TestInstallInstallsNoMemoryHooks:
+    def test_builtin_installs_no_memory_hooks(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
 
-        _install_session_hook(mock_backend, "global", memory_backend="obsidian")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
-        assert has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
-
-    def test_local_backend_skips_memory_bridge(self, mock_backend, tmp_path):
-        settings_path = tmp_path / "settings.json"
-
-        _install_session_hook(mock_backend, "global", memory_backend="local")
-
-        assert not has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
+        for event, command in LEGACY_HOOKS:
+            assert not has_hook(settings_path, event, Hooks.fail_open(command))
+        assert not has_hook(settings_path, "UserPromptSubmit", Hooks.fail_open(Hooks.BRAIN_PROMPT))
 
 
 class TestInstallRegistersCostReport:
@@ -65,7 +69,7 @@ class TestInstallRegistersCostReport:
             "agent_notes.services.user_config.load_user_config",
             return_value={"enabled_plugins": {"cost-report": True}},
         ):
-            _install_session_hook(mock_backend, "global", memory_backend="local")
+            _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         assert has_hook(settings_path, "Stop", Hooks.COST_REPORT)
 
@@ -76,43 +80,33 @@ class TestInstallRegistersCostReport:
             "agent_notes.services.user_config.load_user_config",
             return_value={},
         ):
-            _install_session_hook(mock_backend, "global", memory_backend="local")
+            _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         assert not has_hook(settings_path, "Stop", Hooks.COST_REPORT)
 
 
-class TestInstallCleansUpStaleHooks:
-    def test_removes_stale_post_tool_use(self, mock_backend, tmp_path):
+class TestInstallCleansUpLegacyMemoryBridgeHooks:
+    @pytest.mark.parametrize("backend", ["builtin", "brain"])
+    def test_removes_both_forms_on_all_three_events(self, mock_backend, tmp_path, backend):
         settings_path = tmp_path / "settings.json"
-        # Pre-seed a stale PostToolUse memory-bridge entry
-        install_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
-        assert has_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
+        _seed_legacy_hooks(settings_path)
 
-        _install_session_hook(mock_backend, "global", memory_backend="obsidian")
+        _install_session_hook(mock_backend, "global", memory_backend=backend)
 
-        assert not has_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
-
-    def test_removes_memory_bridge_when_switching_to_local(self, mock_backend, tmp_path):
-        settings_path = tmp_path / "settings.json"
-        # Pre-seed a SessionStart memory-bridge (from a previous obsidian install)
-        install_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
-        assert has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
-
-        _install_session_hook(mock_backend, "global", memory_backend="local")
-
-        assert not has_hook(settings_path, "SessionStart", Hooks.MEMORY_BRIDGE)
-        assert not has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
+        for event, command in LEGACY_HOOKS:
+            assert not has_hook(settings_path, event, command)
+            assert not has_hook(settings_path, event, Hooks.fail_open(command))
 
 
 class TestUninstallRemovesAllHooks:
-    def test_removes_memory_bridge(self, mock_backend, tmp_path):
+    def test_removes_legacy_memory_bridge(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
-        _install_session_hook(mock_backend, "global", memory_backend="obsidian")
-        assert has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
+        _seed_legacy_hooks(settings_path)
 
         _uninstall_session_hook(mock_backend, "global")
 
-        assert not has_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE))
+        for event, command in LEGACY_HOOKS:
+            assert not has_hook(settings_path, event, Hooks.fail_open(command))
 
     def test_removes_cost_report(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
@@ -120,19 +114,20 @@ class TestUninstallRemovesAllHooks:
             "agent_notes.services.user_config.load_user_config",
             return_value={"enabled_plugins": {"cost-report": True}},
         ):
-            _install_session_hook(mock_backend, "global", memory_backend="local")
+            _install_session_hook(mock_backend, "global", memory_backend="builtin")
         assert has_hook(settings_path, "Stop", Hooks.COST_REPORT)
 
         _uninstall_session_hook(mock_backend, "global")
 
         assert not has_hook(settings_path, "Stop", Hooks.COST_REPORT)
 
-    def test_removes_stale_post_tool_use_on_uninstall(self, mock_backend, tmp_path):
+
+class TestSwitchingFromBrainToBuiltin:
+    def test_the_brain_cli_allow_entry_goes(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
-        # Pre-seed a stale PostToolUse entry
-        install_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
-        assert has_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
+        _install_session_hook(mock_backend, "global", memory_backend="brain", memory_path=str(tmp_path / "b"))
+        assert Hooks.BRAIN_ALLOW in json.loads(settings_path.read_text())["permissions"]["allow"]
 
-        _uninstall_session_hook(mock_backend, "global")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
-        assert not has_hook(settings_path, "PostToolUse", Hooks.MEMORY_BRIDGE)
+        assert Hooks.BRAIN_ALLOW not in json.loads(settings_path.read_text())["permissions"]["allow"]

@@ -20,7 +20,7 @@ agent-notes doctor
 - 22 subagents: 20 specialized ones (Opus reasons, Sonnet executes, Haiku explores) and the two internal steps of `/review`, `review-step` and `review-prove`; browser-tester is Claude Code only, OpenCode and Codex use the manual fallback
 - 27 on-demand skills (Rails, Docker, Git, Kamal, Process)
 - Global rules and guardrails (including a ban on AI self-attribution in commits/PRs)
-- Agent memory with 3 storage options (Local, Obsidian, Wiki)
+- Agent memory with 2 options: Built-in (default) or Brain
 - Configuration for Claude Code, OpenCode, and GitHub Copilot
 
 ---
@@ -112,7 +112,7 @@ To produce a release artifact (wheel for distribution), use `python -m build` + 
 - **Claude Code**: install via the Claude Code plugin marketplace or copy/symlink `.claude-plugin/` into `~/.claude/plugins/agent-notes/`.
 - **OpenCode**: copy or symlink `.claude-plugin/` into `~/.config/opencode/plugins/agent-notes/` and add `"plugin": ["agent-notes"]` to `opencode.json`.
 
-The plugin runs a `session.start` hook that surfaces agent-notes context to the CLI session. It does **not** include the full `agent-notes` CLI (review screen, doctor, config, memory, etc.). For those, use install method 1 or 2.
+The plugin runs a `session.start` hook that surfaces agent-notes context to the CLI session. It does **not** include the full `agent-notes` CLI (review screen, doctor, config, etc.). For those, use install method 1 or 2.
 
 ---
 
@@ -226,9 +226,9 @@ rm -rf .venv
 
 Run `agent-notes uninstall` first to clean up installed components, then deactivate the environment and delete the `.venv` directory.
 
-**Note on memory and vault permissions:**
+**Note on memory folder permissions:**
 
-If you configured agent-notes to access your memory vault (Obsidian or local), those read/write permissions are intentionally left in place after uninstalling so Claude Code and other tools can still access your notes. To remove them, edit `~/.claude/settings.json` and delete the entries under `permissions.allow` that reference your vault path (e.g. `Read(/path/to/your/vault/**)`, `Write(/path/to/your/vault/**)`, `Edit(/path/to/your/vault/**)`).
+Uninstall leaves the `Read` entry for your brain folder (`Read(/path/to/your/brain/**)`) in `permissions.allow`, so Claude Code can still read your notes. If the saved Memory option is Brain, it also removes the brain's `Write` and `Edit` entries. It also leaves any `Read`, `Write` or `Edit` entries that an older version added for an Obsidian vault. To remove those, edit `~/.claude/settings.json` and delete the entries under `permissions.allow`. Uninstall does not delete brain notes.
 
 </details>
 
@@ -319,36 +319,20 @@ agent-notes config                                            # review screen fo
 <details>
 <summary>Memory Storage</summary>
 
-Agents accumulate knowledge across sessions. Choose a backend during `agent-notes install`:
+Agents keep knowledge across sessions. The Memory row in `agent-notes install` (or `agent-notes config memory`) has two options:
 
-**Backends:**
-- **`local`** (default) — Plain markdown in `~/.claude/agent-memory/<agent>/`. No external tools. Simple, portable.
-- **`obsidian`** — Notes in an external Obsidian vault, with categories: `Patterns/`, `Decisions/`, `Mistakes/`, `Context/`, `Feedback/`, `Sessions/`. Includes YAML frontmatter and `[[wikilinks]]`. Choose a storage strategy at setup: `single-brain` (one shared vault across all projects, default) or `per-project` (notes organized under `<vault>/<project-name>/`).
+- **Built-in** (default) — agent-notes adds nothing for memory. Claude Code's own memory works as shipped: auto memory, and the `memory:` setting in each agent's frontmatter.
+- **Brain** (Claude Code only) — One folder of Markdown notes for all projects, with a local search index. At session start Claude Code gets the newest notes for the project; with each prompt, the notes that match it. At session end, a digest of the session (prompts, final answers, edited files, commands run; secret-like text redacted) is saved as a note. Default folder: `~/Obsidian/agent-notes-brain`. See `docs/BRAIN-DEMO.md`.
 
-- **`brain`** (preview, Claude Code only) — One folder of Markdown notes for all projects, with a local search index and automatic session digests. Choose `Brain (preview)` in the Memory row; the default folder is `~/Obsidian/agent-notes-brain`. See `docs/BRAIN-DEMO.md`.
+With Brain on, agent-notes also writes `"autoMemoryEnabled": false` into the Claude Code `settings.json` that holds the brain hooks (`~/.claude/settings.json` for a global install). Claude Code then neither reads nor writes its own auto memory, and an agent's `memory:` setting has no effect. Switching back to Built-in, and uninstalling, remove that key from a settings file that still has the brain hooks.
 
-**To reconfigure after install:**
-```bash
-agent-notes install                      # review screen on existing install; replaces configuration
-agent-notes config memory               # interactive backend selector
-```
-
-`--reconfigure` is still accepted (it's an alias for a plain reinstall) but no longer required. A reinstall now replaces the old install and cleans up leftovers.
-
-### Local (default)
-
-**Storage:** `~/.claude/agent-memory/<agent>/`
+Switching between the two keeps your brain folder.
 
 ```bash
-agent-notes memory list               # list all notes by agent
-agent-notes memory show <agent>       # show one agent's notes
-agent-notes memory size               # disk usage
-agent-notes memory reset [agent]      # clear memory (confirmation required)
-agent-notes memory export             # back up to memory-backup/
-agent-notes memory import             # restore from memory-backup/
+agent-notes config memory             # choose Built-in or Brain
 ```
 
-### Brain (preview)
+### Brain
 
 **Storage:** `<brain>/<project>/` for each project, `<brain>/_global/` for global notes. The index is `~/.cache/agent-notes/brain/index.sqlite` and can be rebuilt from the notes.
 
@@ -359,23 +343,6 @@ agent-notes brain recall              # newest notes for this project
 agent-notes brain reindex             # rebuild the index from the files
 agent-notes brain status              # paths, counts and index health
 ```
-
-### Obsidian
-
-**Storage:** `<vault-root>/projects/<project-name>/` (single-brain) or `<vault-root>/<project-name>/` (per-project)
-
-```bash
-agent-notes memory init               # create folder structure and Index.md
-agent-notes memory list               # list all notes (by category or agent)
-agent-notes memory vault              # show storage path and init status
-agent-notes memory index              # regenerate Index.md
-agent-notes memory add <title> <body> [type] [agent] [project] [--description "..."]  # type: pattern|decision|mistake|context|feedback|session
-agent-notes memory reset [agent]      # clear memory (confirmation required)
-agent-notes memory export             # back up to memory-backup/
-agent-notes memory import             # restore from memory-backup/
-```
-
-**Setup:** Run `agent-notes install`, set the Memory row to `Obsidian`, then pick a strategy (`single-brain` or `per-project`). The Memory row's Obsidian editor lists vaults detected under `~/Documents`, `~/Desktop`, and `~`. Then run `agent-notes memory init`.
 
 </details>
 
@@ -468,7 +435,7 @@ agent-notes <command> [options]
 | `set role <role> <model> [--cli <cli>]` | Change model for a role (Phase 10+) |
 | `regenerate [--cli <cli>]` | Rebuild files from state.json (Phase 10+) |
 | `validate` | Lint source configuration files |
-| `memory [add\|init\|vault\|index\|ingest\|query\|lint\|list\|size\|show\|reset\|export\|import] [name]` | Manage agent memory |
+| `brain [add\|search\|recall\|reindex\|status]` | Brain notes and index (Memory option Brain) |
 | `cost-report` | Show session cost breakdown by agent and model |
 
 ### Supported platforms
@@ -496,11 +463,8 @@ agent-notes list agents
 agent-notes list models
 agent-notes list skills
 
-# Manage agent memory
-agent-notes memory list
-agent-notes memory add "Rails enum prefix" \
-  "Always use _prefix: true to avoid method name collisions" \
-  pattern coder
+# Search the brain (when the Memory option is Brain)
+agent-notes brain search "enum prefix"
 
 # Check API key configuration
 agent-notes config provider openrouter   # prints "configured" or "no key"
@@ -635,7 +599,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ADD_CLI.md](docs/ADD_CLI
 
 ## Inspired by
 
-- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) — an earlier "wiki" memory backend implemented his compile-once, query-forever knowledge pattern with structured page types and ingest/query/lint operations. It has since been removed in favor of the Obsidian backend (`local`, `obsidian` and `brain` are the supported backends today)
+- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) — an earlier "wiki" memory backend implemented his compile-once, query-forever knowledge pattern with structured page types and ingest/query/lint operations. That backend was later removed. The memory options today are Built-in and Brain.
 - [Matt Pocock's skills repo](https://github.com/mattpocock/skills) — Skill format (SKILL.md per directory), failure-mode table (misalignment, broken code, architectural degradation), and 16 engineering/productivity skills vendored from the upstream repo, reviewed for prompt-injection before import. Provenance, sync commit, and per-skill local modifications are tracked in [`THIRD_PARTY_SKILLS.yaml`](THIRD_PARTY_SKILLS.yaml).
 
 ## License

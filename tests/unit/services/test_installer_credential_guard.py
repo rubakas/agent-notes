@@ -49,7 +49,6 @@ def patch_deps(tmp_path):
          patch("agent_notes.registries.skill_registry.default_skill_registry") as mock_reg, \
          patch("agent_notes.services.state_store.load_state") as mock_state, \
          patch("agent_notes.config.get_version", return_value="0.0.0-test"), \
-         patch("agent_notes.config.memory_dir_for_backend", return_value=None), \
          patch("agent_notes.services.installer.load_state") as mock_state2:
         mock_reg.return_value.all.return_value = []
         mock_state.return_value = None

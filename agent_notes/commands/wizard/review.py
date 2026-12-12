@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ...config import default_brain_dir
-from ...constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME, Obsidian
 from ...domain.capability import KIND_BACKEND, KIND_PROVIDER, KIND_TOGGLE
 from ...domain.state import MemoryConfig
 from ...services.tui.screen import DIM, YELLOW, elide_middle, tilde
@@ -206,23 +205,14 @@ def skills_row(ctx: ReviewContext) -> Row:
 
 # ── Memory and toggles (shared with config) ──────────────────────────────────
 
-MEMORY_OPTIONS = [("built-in", "local"), ("Obsidian", "obsidian"), ("Brain (preview)", "brain")]
+MEMORY_OPTIONS = [("Built-in", "builtin"), ("Brain", "brain")]
 
 
 def memory_label(memory: MemoryConfig) -> str:
     """The one name each memory backend has everywhere (spec 005 FR-028)."""
-    if memory.backend == "obsidian":
-        where = f" · {tilde(memory.path)}" if memory.path else ""
-        return f"Obsidian · {memory.strategy}{where}"
     if memory.backend == "brain":
-        return f"Brain (preview) · {tilde(memory.path or _default_brain())}"
-    return "built-in"
-
-
-def _default_vault() -> str:
-    from . import _detect_obsidian_vaults
-    candidates = _detect_obsidian_vaults()
-    return str(candidates[0]) if candidates else str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME)
+        return f"Brain · {tilde(memory.path or _default_brain())}"
+    return "Built-in"
 
 
 def _default_brain() -> str:
@@ -231,30 +221,15 @@ def _default_brain() -> str:
 
 def memory_row(ui, memory: MemoryConfig) -> Row:
     def set_backend(value: str) -> None:
-        changed = value != memory.backend
         memory.backend = value
-        if value == "obsidian":
-            if changed or not memory.path:
-                memory.path = str(Path(_default_vault()).expanduser() / Obsidian.SUBFOLDER)
-        elif value == "brain":
-            if changed or not memory.path:
-                memory.path = _default_brain()
-            memory.strategy = "single-brain"
-        else:
-            memory.path, memory.strategy = "", "single-brain"
 
     def lines() -> list[str]:
         if memory.backend == "brain":
-            return [f"{cycle_text('Brain (preview)')}   {ui.style(tilde(memory.path or _default_brain()), DIM)}"]
-        if memory.backend != "obsidian":
-            return [cycle_text("built-in")]
-        return [f"{cycle_text('Obsidian')}   {memory.strategy} · "
-                f"{ui.style(tilde(Path(memory.path).parent), DIM)}"]
+            return [f"{cycle_text('Brain')}   {ui.style(tilde(memory.path or _default_brain()), DIM)}"]
+        return [cycle_text("Built-in")]
 
     def edit() -> None:
-        if memory.backend == "obsidian":
-            edit_obsidian(ui, memory)
-        elif memory.backend == "brain":
+        if memory.backend == "brain":
             edit_brain(ui, memory)
 
     def line_edit() -> None:
@@ -266,36 +241,6 @@ def memory_row(ui, memory: MemoryConfig) -> Row:
 
     return Row("memory", "Memory", lines, options=MEMORY_OPTIONS,
                get=lambda: memory.backend, set=set_backend, edit=edit, line_edit=line_edit)
-
-
-def edit_obsidian(ui, memory: MemoryConfig) -> None:
-    """Strategy (←→) and vault path (⏎) for Obsidian memory."""
-    from . import _detect_obsidian_vaults, _validate_vault_path
-
-    def vault() -> str:
-        return str(Path(memory.path).parent) if memory.path else _default_vault()
-
-    def edit_vault() -> None:
-        current = vault()
-        notes = [f"detected: {tilde(path)}" for path in _detect_obsidian_vaults()[:3]]
-        notes.append(f"notes go in <vault>/{Obsidian.SUBFOLDER}")
-        chosen = ui.text("Memory · Obsidian vault", "Vault", current, notes=notes,
-                         complete=complete_path,
-                         validate=lambda text: _validate_vault_path(text or current)[1])
-        if chosen is not None:
-            memory.path = str(Path(chosen.strip() or current).expanduser() / Obsidian.SUBFOLDER)
-
-    def rows() -> list[Row]:
-        return [
-            Row("strategy", "Strategy", lambda: [cycle_text(memory.strategy)],
-                options=[("single-brain", "single-brain"), ("per-project", "per-project")],
-                get=lambda: memory.strategy,
-                set=lambda value: setattr(memory, "strategy", value)),
-            Row("vault", "Vault", lambda: [tilde(vault())], edit=edit_vault),
-        ]
-
-    ui.form(ReviewForm("Memory · Obsidian", rows, hints="↑↓ move   ←→ change   ⏎ edit   esc done",
-                       escape_closes=True, style=ui.style))
 
 
 def _validate_brain_path(text: str) -> str:

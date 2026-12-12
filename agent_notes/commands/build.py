@@ -76,7 +76,7 @@ def _skill_is_visible(skill_dir: Path) -> bool:
     from ..services.stability import is_visible, normalize_stability
 
     skill_md = skill_dir / "SKILL.md"
-    stability = normalize_stability(_parse_skill_frontmatter(skill_md)[3], skill_md)
+    stability = normalize_stability(_parse_skill_frontmatter(skill_md)[2], skill_md)
     return is_visible(stability, skill_dir.name)
 
 

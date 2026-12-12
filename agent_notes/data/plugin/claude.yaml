@@ -22,3 +22,7 @@ vendored_skills:
   - to-tickets
   - triage
   - wayfinder
+
+# Efforts that replace the catalog's recommended effort for a role in the plugin agents.
+role_efforts:
+  scout: high

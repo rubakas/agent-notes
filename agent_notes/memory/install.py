@@ -1,22 +1,22 @@
 """Memory-subsystem install helpers.
 
-Extracted from services/installer.py and services/install_executor.py.
 These functions own the memory-specific portions of the session-hook
-install/uninstall cycle: memory-bridge hooks, vault allow-entries, and
-skill filtering by memory backend requirement.
+install/uninstall cycle: the brain hooks, the brain allow entries and the
+cleanup of what the removed Obsidian backend left in settings.json.
 
-The hook command strings (Hooks.MEMORY_BRIDGE, Hooks.PRECOMPACT_MEMORY_BRIDGE)
-remain in constants.py — they are the *installed contract* matched by
-settings_writer.remove_hook for every user's settings.json, not the
-implementation. settings.json holds their Hooks.fail_open form; the bare string is the
-older form that install rewrites and remove also matches. This module uses those
-constants and never re-defines them.
+The hook command strings live in constants.py: they are the *installed contract*
+matched by settings_writer.remove_hook for every user's settings.json. settings.json holds
+their Hooks.fail_open form; the bare string is the older form that install rewrites and remove
+also matches. Hooks.MEMORY_BRIDGE and Hooks.PRECOMPACT_MEMORY_BRIDGE are legacy strings,
+used only here, to remove what an older version installed.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+
+AUTO_MEMORY_KEY = "autoMemoryEnabled"
+_LEGACY_ALLOW = ("Bash(agent-notes memory *)", "Bash(agent-notes hook memory-bridge)")
 
 
 def install_memory_hooks(
@@ -26,21 +26,15 @@ def install_memory_hooks(
 ) -> None:
     """Install (or remove) the memory hooks for the chosen backend.
 
-    "obsidian" installs the SessionStart and PreCompact memory-bridge hooks.
-    "brain" installs the three brain hooks when the CLI supports them and removes
-    the memory-bridge hooks. Any other backend removes both sets so stale entries
-    are cleaned up. Also removes the now-stale PostToolUse memory-bridge from older versions.
+    "brain" installs the three brain hooks when the CLI supports them and turns Claude Code's
+    auto memory off. Built-in installs no memory hooks and removes the brain hooks; the auto
+    memory setting is removed only when this file held the brain hooks. The legacy memory-bridge hooks
+    of older versions are always removed.
     """
-    from ..services.settings_writer import install_hook, remove_hook
+    from ..services.settings_writer import install_hook, remove_setting, set_setting
     from ..constants import Hooks
 
-    if memory_backend == "obsidian":
-        install_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE),
-                     legacy=Hooks.MEMORY_BRIDGE)
-        install_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE),
-                     legacy=Hooks.PRECOMPACT_MEMORY_BRIDGE)
-    else:
-        _remove_memory_bridge_hooks(settings_path)
+    _remove_legacy_memory_bridge_hooks(settings_path)
 
     if memory_backend == "brain" and brain_hooks:
         install_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START),
@@ -49,20 +43,33 @@ def install_memory_hooks(
                      timeout=Hooks.BRAIN_FAST_TIMEOUT, legacy=Hooks.BRAIN_PROMPT)
         install_hook(settings_path, "SessionEnd", Hooks.fail_open(Hooks.BRAIN_SESSION_END),
                      timeout=Hooks.BRAIN_SESSION_END_TIMEOUT, legacy=Hooks.BRAIN_SESSION_END)
+        set_setting(settings_path, AUTO_MEMORY_KEY, False)
     else:
+        if _brain_hook_present(settings_path):
+            remove_setting(settings_path, AUTO_MEMORY_KEY)
         _remove_brain_hooks(settings_path)
 
-    # Clean up stale PostToolUse hooks from previous versions
-    remove_hook(settings_path, "PostToolUse", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
+
+def _brain_hook_present(settings_path: Path) -> bool:
+    """Any of the three brain hooks, in either form, is in this settings file."""
+    from ..services.settings_writer import has_hook
+    from ..constants import Hooks
+
+    for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START), ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
+                           ("SessionEnd", Hooks.BRAIN_SESSION_END)):
+        if has_hook(settings_path, event, Hooks.fail_open(command)) or has_hook(settings_path, event, command):
+            return True
+    return False
 
 
-def _remove_memory_bridge_hooks(settings_path: Path) -> None:
+def _remove_legacy_memory_bridge_hooks(settings_path: Path) -> None:
     from ..services.settings_writer import remove_hook
     from ..constants import Hooks
 
     remove_hook(settings_path, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
     remove_hook(settings_path, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE),
                 legacy=Hooks.PRECOMPACT_MEMORY_BRIDGE)
+    remove_hook(settings_path, "PostToolUse", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
 
 
 def _remove_brain_hooks(settings_path: Path) -> None:
@@ -77,12 +84,12 @@ def _remove_brain_hooks(settings_path: Path) -> None:
 
 
 def uninstall_memory_hooks(settings_path: Path) -> None:
-    """Remove the memory-bridge and brain hooks (both the fail-open and the older bare form)."""
-    from ..services.settings_writer import remove_hook
-    from ..constants import Hooks
+    """Remove the brain hooks and the auto memory setting (both hook forms, and the legacy memory-bridge hooks)."""
+    from ..services.settings_writer import remove_setting
 
-    _remove_memory_bridge_hooks(settings_path)
-    remove_hook(settings_path, "PostToolUse", Hooks.fail_open(Hooks.MEMORY_BRIDGE), legacy=Hooks.MEMORY_BRIDGE)
+    _remove_legacy_memory_bridge_hooks(settings_path)
+    if _brain_hook_present(settings_path):
+        remove_setting(settings_path, AUTO_MEMORY_KEY)
     _remove_brain_hooks(settings_path)
 
 
@@ -92,66 +99,70 @@ def install_memory_allow_entries(
     memory_path: str,
     current_state,
 ) -> None:
-    """Install Bash/Read/Write/Edit allow entries for memory operations.
+    """Install the allow entries of the chosen backend and drop the legacy ones.
 
-    Installs:
-    - Bash(agent-notes memory *)  — always (for non-obsidian memory commands)
-    - Bash(<MEMORY_BRIDGE>)       — only for obsidian backend
-    - Bash(agent-notes brain *)   — only for brain backend
-    - Read/Write/Edit(<vault>/**) — only for obsidian and brain backends
-
-    Also removes stale vault path entries from the obsidian default path and
-    any custom path from the previous state, before adding fresh entries.
+    Brain adds Bash(agent-notes brain *) and Read(<brain>/**). Built-in adds nothing.
+    Always removed first: the legacy Bash(agent-notes memory *) and
+    Bash(agent-notes hook memory-bridge) entries, the Read/Write/Edit entries of the default and
+    the stored brain folder (the brain's own entries when it is switched off), and those of the old
+    Obsidian default folder and its project folders.
     """
-    from ..services.settings_writer import (
-        install_allow_entry,
-        remove_allow_entry,
-    )
-    from ..constants import Hooks
-    from ..config import memory_dir_for_backend
+    from ..services.settings_writer import install_allow_entry, remove_allow_entries_where, remove_allow_entry
 
-    install_allow_entry(settings_path, "Bash(agent-notes memory *)")
+    for entry in _LEGACY_ALLOW:
+        remove_allow_entry(settings_path, entry)
+    keep = _brain_root_or_none(memory_path) if memory_backend == "brain" else None
+    exact, obsidian = _exact_roots(current_state, keep), _old_obsidian_root()
+    remove_allow_entries_where(settings_path, lambda entry: _is_folder_entry(entry, exact, obsidian))
 
-    if memory_backend == "obsidian":
-        install_allow_entry(settings_path, f"Bash({Hooks.MEMORY_BRIDGE})")
     if memory_backend == "brain":
+        from ..constants import Hooks
+
         install_allow_entry(settings_path, Hooks.BRAIN_ALLOW)
         remove_brain_write_entries(settings_path, memory_path)
-
-    # Remove memory path permissions for the obsidian default path so that
-    # stale entries from previous installs are cleaned up before adding fresh ones.
-    default_path = memory_dir_for_backend("obsidian", "")
-    if default_path:
-        p = str(default_path) + "/**"
-        remove_allow_entry(settings_path, f"Read({p})")
-        remove_allow_entry(settings_path, f"Write({p})")
-        remove_allow_entry(settings_path, f"Edit({p})")
-
-    # Also remove any custom path recorded in old state
-    if current_state and current_state.memory.backend in ("obsidian", "brain") and current_state.memory.path:
-        old_resolved = memory_dir_for_backend(
-            current_state.memory.backend, current_state.memory.path
-        )
-        if old_resolved:
-            old_pattern = str(old_resolved) + "/**"
-            remove_allow_entry(settings_path, f"Read({old_pattern})")
-            remove_allow_entry(settings_path, f"Write({old_pattern})")
-            remove_allow_entry(settings_path, f"Edit({old_pattern})")
-
-    # Add permissions for the new memory path. Brain notes are written through the CLI, which
-    # validates them, so the brain gets Read only; a Write entry would let an agent hand-write
-    # a note that claims any scope or source.
-    if memory_backend == "obsidian":
-        resolved_path = memory_dir_for_backend(memory_backend, memory_path)
-        if resolved_path:
-            path_pattern = str(resolved_path) + "/**"
-            install_allow_entry(settings_path, f"Read({path_pattern})")
-            install_allow_entry(settings_path, f"Write({path_pattern})")
-            install_allow_entry(settings_path, f"Edit({path_pattern})")
-    elif memory_backend == "brain":
+        # Brain notes are written through the CLI, which validates them, so the brain gets Read
+        # only; a Write entry would let an agent hand-write a note that claims any scope or source.
         root = _brain_root_or_none(memory_path)
         if root:
             install_allow_entry(settings_path, f"Read({root}/**)")
+
+
+def _exact_roots(current_state, keep) -> set[str]:
+    """Folders whose Read/Write/Edit(<root>/**) entries are dropped: the default brain folder and the
+    stored brain folder, except *keep* (the brain being installed). Never "/", the home folder or above."""
+    from ..config import default_brain_dir
+
+    roots = {str(default_brain_dir())}
+    if current_state is not None and current_state.memory.path:
+        roots.add(str(Path(current_state.memory.path).expanduser()))
+        stored = _brain_root_or_none(current_state.memory.path)
+        if stored:
+            roots.add(str(stored))
+    home = Path.home().resolve()
+    unsafe = {str(home), str(Path.home()), *map(str, home.parents)}
+    return roots - unsafe - {str(keep)}
+
+
+def _old_obsidian_root() -> str:
+    from ..constants import DEFAULT_VAULT_DIR, DEFAULT_VAULT_NAME
+
+    return str(Path.home() / DEFAULT_VAULT_DIR / DEFAULT_VAULT_NAME / "projects")
+
+
+def _is_folder_entry(entry, exact: set[str], obsidian: str) -> bool:
+    """Read/Write/Edit(<root>/**) for a root in *exact*, or Read/Write/Edit(<obsidian>/**) and
+    (<obsidian>/<one folder>/**) for the old Obsidian default folder."""
+    if not isinstance(entry, str) or not entry.endswith("/**)"):
+        return False
+    for tool in ("Read", "Write", "Edit"):
+        if entry.startswith(tool + "("):
+            folder = entry[len(tool) + 1:-4]
+            if folder in exact or folder == obsidian:
+                return True
+            rest = folder[len(obsidian) + 1:] if folder.startswith(obsidian + "/") else ""
+            if rest and "/" not in rest:
+                return True
+    return False
 
 
 def _brain_root_or_none(memory_path: str):
@@ -175,19 +186,25 @@ def remove_brain_write_entries(settings_path: Path, memory_path: str) -> None:
         remove_allow_entry(settings_path, pattern)
 
 
-def filter_skills_by_backend(skills, memory_backend: str) -> list:
-    """Return skills compatible with the given memory backend.
+def init_brain(path: str) -> Path:
+    """Create the brain folder and its index; return the folder."""
+    from ..brain import fs, index
+    from ..brain.settings import configured_brain_path
 
-    Skills without a requires_memory constraint are always included.
-    Skills with requires_memory are included only if memory_backend appears
-    in their comma-separated backend list.
-    """
-    result = []
-    for skill in skills:
-        if skill.requires_memory is None:
-            result.append(skill)
-        else:
-            allowed = {b.strip() for b in skill.requires_memory.split(",")}
-            if memory_backend in allowed:
-                result.append(skill)
-    return result
+    root = configured_brain_path(path)
+    fs.init_brain(root)
+    try:
+        index.connect(root=root).close()
+    except (index.IndexMissing, index.IndexUnreadable):
+        index.reindex(root)
+    return root
+
+
+def init_brain_folder(memory) -> None:
+    """Create the brain folder after a config change; report, never raise."""
+    if memory.backend != "brain":
+        return
+    try:
+        init_brain(memory.path)
+    except Exception as exc:
+        print(f"Warning: the brain folder could not be initialised ({exc}).")
