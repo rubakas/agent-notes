@@ -56,6 +56,7 @@ def _make_claude_backend(home: Path) -> CLIBackend:
             "supports_symlink": True,
             "session_hook": True,
             "stop_hook": True,
+            "brain_hooks": True,
             "pretooluse_hooks": True,
             "allow_entries": True,
         },
@@ -148,7 +149,7 @@ def _any_allow_starts_with(settings: dict, prefix: str) -> bool:
 class TestUninstallRemovesAllHooksAndPermissions:
     """End-to-end: install_all (real hook install) → assert BEFORE → uninstall_all (real hook removal) → assert AFTER."""
 
-    def test_full_hook_roundtrip_obsidian_backend(self, tmp_path, monkeypatch):
+    def test_full_hook_roundtrip_brain_backend(self, tmp_path, monkeypatch):
         """install_all installs hooks+perms; uninstall_all removes them; user data survives."""
         registry, claude_home, xdg, dist = _setup(tmp_path, monkeypatch)
 
@@ -161,13 +162,9 @@ class TestUninstallRemovesAllHooksAndPermissions:
         }
         settings_path.write_text(json.dumps(user_data))
 
-        # Use a local path for obsidian vault that stays in tmp
-        obsidian_vault = tmp_path / "vault" / "projects"
-        obsidian_vault.mkdir(parents=True, exist_ok=True)
+        brain = tmp_path / "brain"
 
-        # Patch memory_init so it doesn't try to create a real Obsidian index on disk
         with patch("agent_notes.services.installer.load_registry", return_value=registry), \
-             patch("agent_notes.memory.memory_router.memory_init"), \
              patch("agent_notes.services.installer._install_universal_skills"):
             from agent_notes.services.installer import install_all
             install_all(
@@ -176,7 +173,7 @@ class TestUninstallRemovesAllHooksAndPermissions:
                 registry=registry,
             )
 
-        # Also run the session hook manually with obsidian backend so memory-bridge hooks fire.
+        # Also run the session hook manually with the brain backend so the brain hooks fire.
         # Enable cost-report so the Stop hook is installed (it's off by default).
         with patch("agent_notes.services.installer.load_registry", return_value=registry), \
              patch(
@@ -188,8 +185,8 @@ class TestUninstallRemovesAllHooksAndPermissions:
             _install_session_hook(
                 backend,
                 "global",
-                memory_backend="obsidian",
-                memory_path=str(obsidian_vault),
+                memory_backend="brain",
+                memory_path=str(brain),
             )
 
         # ── BEFORE: assert installed state ──────────────────────────────────
@@ -203,13 +200,13 @@ class TestUninstallRemovesAllHooksAndPermissions:
         session_start_hooks = settings.get("hooks", {}).get("SessionStart", [])
         assert session_start_hooks, "SessionStart hooks must exist after install"
 
-        # Memory-bridge hook (obsidian backend)
-        assert _has_hook(settings, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE)), \
-            "Memory-bridge SessionStart hook must be installed for obsidian backend"
-
-        # PreCompact memory-bridge hook
-        assert _has_hook(settings, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)), \
-            "PreCompact memory-bridge hook must be installed for obsidian backend"
+        # Brain hooks and the auto memory switch
+        for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START),
+                               ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
+                               ("SessionEnd", Hooks.BRAIN_SESSION_END)):
+            assert _has_hook(settings, event, Hooks.fail_open(command)), \
+                f"{event} brain hook must be installed for the brain backend"
+        assert settings["autoMemoryEnabled"] is False
 
         # Stop cost-report hook
         assert _has_hook(settings, "Stop", Hooks.COST_REPORT), \
@@ -256,13 +253,13 @@ class TestUninstallRemovesAllHooksAndPermissions:
                 assert "agent-notes" not in cmd and "agent-notes-context" not in cmd, \
                     f"agent-notes SessionStart hook '{cmd}' was not removed"
 
-        # Memory-bridge hook gone
-        assert not _has_hook(settings_after, "SessionStart", Hooks.fail_open(Hooks.MEMORY_BRIDGE)), \
-            "Memory-bridge SessionStart hook must be removed by uninstall"
-
-        # PreCompact memory-bridge hook gone
-        assert not _has_hook(settings_after, "PreCompact", Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)), \
-            "PreCompact memory-bridge hook must be removed by uninstall"
+        # Brain hooks and the auto memory switch gone
+        for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START),
+                               ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
+                               ("SessionEnd", Hooks.BRAIN_SESSION_END)):
+            assert not _has_hook(settings_after, event, Hooks.fail_open(command)), \
+                f"{event} brain hook must be removed by uninstall"
+        assert "autoMemoryEnabled" not in settings_after
 
         # Stop cost-report hook gone
         assert not _has_hook(settings_after, "Stop", Hooks.COST_REPORT), \
@@ -281,13 +278,6 @@ class TestUninstallRemovesAllHooksAndPermissions:
             "Pre-existing user key must survive uninstall"
         assert _has_allow(settings_after, "Bash(my-custom-tool)"), \
             "Pre-existing allow entry must survive uninstall"
-
-        # Memory-vault Read/Write/Edit entries are intentionally PRESERVED (documented behavior)
-        # The installer leaves vault access entries in place after uninstall.
-        # Here we simply ensure they didn't clobber other entries — the user may
-        # still want Claude to access their vault without agent-notes running.
-        # (No assertion forcing their presence — they may or may not be present
-        # depending on whether the vault path resolved to a real directory.)
 
         # State file: global scope cleared
         sf = xdg / "agent-notes" / "state.json"

@@ -33,11 +33,7 @@ Never run a network check against an application that works offline. Never print
 
 End with the count by severity and a one-sentence risk assessment. When the target's threat model does not apply (pure functions, internal helpers never exposed to untrusted input), say so as the final verdict instead of padding with theoretical findings. Only report what you can tie to a concrete exploit against this code in its real deployment.
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

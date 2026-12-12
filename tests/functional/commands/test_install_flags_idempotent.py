@@ -63,12 +63,12 @@ class TestAFlagsReinstallIsIdempotent:
 
         assert (world.dist / "claude" / "agents" / "coder.md").read_text() == first
 
-    def test_a_persisted_obsidian_memory_is_rendered_as_saved(self, world, tmp_path):
+    def test_a_persisted_brain_memory_is_rendered_as_saved(self, world, tmp_path):
         import json
         world.use("main")
         install(local=True)
         state = json.loads(world.state_file.read_text())
-        state["memory"] = {"backend": "obsidian", "path": str(tmp_path / "vault"), "strategy": "single-brain"}
+        state["memory"] = {"backend": "brain", "path": str(tmp_path / "vault")}
         world.state_file.write_text(json.dumps(state))
 
         install(local=True, assume_yes=True)

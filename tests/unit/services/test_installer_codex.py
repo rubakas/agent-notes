@@ -66,7 +66,6 @@ def patch_session_deps(tmp_path):
          patch("agent_notes.registries.skill_registry.default_skill_registry") as mock_reg, \
          patch("agent_notes.services.state_store.load_state") as mock_state, \
          patch("agent_notes.config.get_version", return_value="0.0.0-test"), \
-         patch("agent_notes.config.memory_dir_for_backend", return_value=None), \
          patch("agent_notes.services.installer.load_state") as mock_state2:
         mock_reg.return_value.all.return_value = []
         mock_state.return_value = None
@@ -318,12 +317,12 @@ class TestSessionHookFeatureFlags:
         """A backend with stop_hook=false and allow_entries=false emits no memory/allow entries."""
         from agent_notes.constants import Hooks
         codex = _make_codex_backend(tmp_path)
-        _install_session_hook(codex, "global", memory_backend="obsidian")
+        _install_session_hook(codex, "global", memory_backend="brain")
         hooks_path = codex.global_home / "hooks.json"
         # No Stop hook
         assert not has_hook(hooks_path, "Stop", Hooks.COST_REPORT)
-        # No memory bridge
-        assert not has_hook(hooks_path, "SessionStart", Hooks.MEMORY_BRIDGE)
+        # No brain hooks
+        assert not has_hook(hooks_path, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START))
 
     def test_registry_missing_backend_does_not_crash_plan(self, tmp_path):
         """A registry with no session_hook backends must not crash plan_install."""

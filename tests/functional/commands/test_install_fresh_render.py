@@ -139,15 +139,15 @@ class TestUnmentionedPinsAreNotPreserved:
 
 
 class TestMemoryAndPluginsTakeEffectOnTheFirstInstall:
-    def test_obsidian_reaches_the_rendered_agents_and_claude_md(self, world, tmp_path):
+    def test_brain_reaches_the_rendered_agents_and_claude_md(self, world, tmp_path):
         world.use("main")
         vault = tmp_path / "vault"
-        choices = _choices(memory=MemoryConfig(backend="obsidian", path=str(vault)))
+        choices = _choices(memory=MemoryConfig(backend="brain", path=str(vault)))
 
         assert orchestrator._render(choices, with_selections=True) is None
 
         assert str(vault) in _coder(world)
-        assert str(vault) in (world.dist / "claude" / "CLAUDE.md").read_text()
+        assert "agent-notes brain add" in (world.dist / "claude" / "CLAUDE.md").read_text()
 
     def test_a_plugin_switched_on_installs_its_hook_and_allow_entry_at_once(self, world):
         world.use("main")
@@ -184,7 +184,7 @@ class TestADeclineChangesNothing:
 
         def changed(catalog, cli_registry, *a, **k):
             choices = real(catalog, cli_registry, *a, **k)
-            choices.memory = MemoryConfig(backend="obsidian", path=str(tmp_path / "vault"))
+            choices.memory = MemoryConfig(backend="brain", path=str(tmp_path / "vault"))
             choices.plugins = {"cost-report": True}
             choices.role_models["claude"]["worker"] = PINNED
             return choices

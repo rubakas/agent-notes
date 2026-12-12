@@ -182,7 +182,6 @@ def _install(choices: InstallChoices) -> None:
         role_efforts=choices.role_efforts,
         memory_backend=choices.memory.backend,
         memory_path=choices.memory.path,
-        memory_strategy=choices.memory.strategy,
         profile_label=choices.profile_label,
         folder_overrides=choices.folder_overrides,
         global_home_override=choices.global_home_override,

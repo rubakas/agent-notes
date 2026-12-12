@@ -66,7 +66,7 @@ def test_a_resolve_failure_becomes_a_brain_path_error(monkeypatch):
         validate_brain_path("/tmp/x/brain")
 
 
-def test_regenerate_index_validates_the_path():
-    from agent_notes.memory.memory_backend import get_backend
+def test_init_brain_validates_the_path():
+    from agent_notes.memory.install import init_brain
     with pytest.raises(BrainPathError):
-        get_backend("brain").regenerate_index(Path("relative/brain"))
+        init_brain("relative/brain")

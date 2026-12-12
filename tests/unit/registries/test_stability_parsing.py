@@ -90,9 +90,3 @@ def test_agent_stability_parsed(tmp_path):
     assert reg.get("stableagent").stability == "stable"
     # stability must NOT be treated as a per-backend override
     assert "stability" not in reg.get("wipagent").backends
-
-
-def test_memory_backend_default_stability():
-    from agent_notes.memory.memory_backend import get_backend
-    assert get_backend("local").stability == "stable"
-    assert get_backend("obsidian").stability == "stable"

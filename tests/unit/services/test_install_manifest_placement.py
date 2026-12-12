@@ -43,10 +43,9 @@ def _skills(dist: Path) -> list[str]:
 
 
 def _wizard(scope, *, skills, copy=False, clis=("claude",)):
-    with patch("agent_notes.memory.memory_router.memory_init"):
-        _execute_install(
-            clis=set(clis), scope=scope, copy_mode=copy, selected_skills=list(skills),
-            role_models={}, memory_backend="local", memory_path="")
+    _execute_install(
+        clis=set(clis), scope=scope, copy_mode=copy, selected_skills=list(skills),
+        role_models={}, memory_backend="builtin", memory_path="")
 
 
 def _backend(scope_state, cli="claude"):
@@ -255,7 +254,7 @@ class TestOldStateFiles:
                            "agents": {"lead.md": {"sha": "x", "target": "/t/lead.md", "mode": "symlink"}},
                            "skills": {"tdd": {"sha": "y", "target": "/t/tdd", "mode": "symlink"}},
                        }}}},
-            "local": {}, "memory": {"backend": "local", "path": ""},
+            "local": {}, "memory": {"backend": "builtin", "path": ""},
         }))
 
         installed = load_state().global_install.clis["claude"].installed

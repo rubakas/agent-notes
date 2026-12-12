@@ -45,12 +45,6 @@ When done, report:
 - Any code smells you saw but left alone (out of scope)
 - Commit references for each refactoring step
 
-## Memory (read-before-work, write-on-discovery)
-
 {{MEMORY_READING_GUIDE}}
 
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
-
 <!-- include: agent_rules -->
-
-<!-- include: discoveries -->

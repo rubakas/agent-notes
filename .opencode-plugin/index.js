@@ -2,21 +2,9 @@
 // agent-notes OpenCode plugin v3.0.0
 // AI agent configuration manager for Claude Code, OpenCode, and Copilot
 //
-// This plugin runs a SessionStart hook that surfaces agent-notes context
-// to OpenCode. The full agent/skill team is installed via the Python CLI:
+// The full agent/skill team is installed via the Python CLI:
 //   pip install agent-notes && agent-notes install
 
-export const AgentNotes = async ({ project, client, $, directory, worktree }) => {
-  return {
-    "session.start": async () => {
-      const vault = "disabled";
-      if (vault === "disabled") return;
-      try {
-        // Surface the agent-notes Index.md if the vault exists
-        await $`cat ${vault}/Index.md`.nothrow();
-      } catch (err) {
-        client.app.log({ level: "debug", message: `agent-notes: vault not readable (${err.message})` });
-      }
-    }
-  };
+export const AgentNotes = async () => {
+  return {};
 };

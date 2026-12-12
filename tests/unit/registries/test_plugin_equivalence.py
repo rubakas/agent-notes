@@ -25,7 +25,7 @@ from agent_notes.registries.plugin_registry import load_plugin_registry, PluginR
 from agent_notes.services.rendering import _plugin_include_skip
 
 
-_FAKE_SKILLS = ["git", "obsidian-memory", "cost-report"]
+_FAKE_SKILLS = ["git", "fake-skill", "cost-report"]
 
 
 def _disabled_owned(registry: PluginRegistry, cfg: dict) -> set:

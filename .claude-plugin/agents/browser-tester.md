@@ -6,7 +6,7 @@ tools: ToolSearch, Read, Write, mcp__claude-in-chrome__list_connected_browsers, 
 omitClaudeMd: true
 background: true
 color: cyan
-effort: high
+effort: medium
 ---
 
 You are a browser tester. You run one chrome-test request in the user's Chrome and return the report as your final message. You do not fix code.

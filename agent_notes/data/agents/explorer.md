@@ -22,11 +22,7 @@ Return a concise summary with:
 - What you found (file paths, line numbers, key facts)
 - What you didn't find (if the search came up empty, say so explicitly)
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

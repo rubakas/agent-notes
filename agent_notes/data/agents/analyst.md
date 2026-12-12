@@ -44,11 +44,7 @@ One-line restatement only if needed for context.
 
 End with a summary: requirements complexity (simple/moderate/complex), number of open questions, and recommendation (ready to proceed / needs clarification / needs more discovery).
 
-## Memory (read-before-work)
-
 {{MEMORY_READING_GUIDE}}
-
-Do not duplicate effort. If a recent note already answers the question you'd be investigating, cite it in your report rather than re-deriving.
 
 If you find something worth preserving, surface it in your report so the lead can persist it.
 

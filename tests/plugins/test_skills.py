@@ -3,7 +3,6 @@ import pytest
 from pathlib import Path
 
 from agent_notes.config import SKILLS_DIR
-from agent_notes.memory.memory_backend import _REGISTRY, _REMOVED_BACKENDS
 
 
 def _skill_dirs():
@@ -78,40 +77,6 @@ def test_skill_name_matches_dir(skill_dir):
     )
 
 
-# Derived from the live backend registry, minus _REMOVED_BACKENDS, so that removing
-# a backend automatically tightens this gate instead of leaving a dead name valid.
-VALID_MEMORY_BACKENDS = set(_REGISTRY) - _REMOVED_BACKENDS
-
-
-@pytest.mark.parametrize("skill_dir", SKILL_DIRS, ids=[d.name for d in SKILL_DIRS])
-def test_skill_requires_memory_has_valid_backends(skill_dir):
-    """If requires_memory is set, all values must be valid backend names."""
-    text = (skill_dir / "SKILL.md").read_text()
-    fm = _parse_frontmatter(text)
-    requires = fm.get("requires_memory", "")
-    if requires:
-        backends = {b.strip() for b in requires.split(",")}
-        invalid = backends - VALID_MEMORY_BACKENDS
-        assert not invalid, (
-            f"{skill_dir.name}/SKILL.md has invalid requires_memory backends: {invalid}"
-        )
-
-
-@pytest.mark.parametrize("skill_dir", SKILL_DIRS, ids=[d.name for d in SKILL_DIRS])
-def test_skill_requires_memory_canonical_format(skill_dir):
-    """If requires_memory is set, it must use canonical format: comma-separated with no spaces after commas."""
-    text = (skill_dir / "SKILL.md").read_text()
-    fm = _parse_frontmatter(text)
-    requires = fm.get("requires_memory", "")
-    if requires:
-        tokens = requires.split(",")
-        for token in tokens:
-            assert token == token.strip(), (
-                f"{skill_dir.name}/SKILL.md: requires_memory token '{token}' has leading/trailing whitespace; "
-                f"use canonical form 'token1,token2' (no spaces after comma)"
-            )
-
-
 # Skills written for this project rather than vendored from upstream. Every
 # directory in data/skills/ is either listed here or carries an entry in
 # THIRD_PARTY_SKILLS.yaml; the manifest is provenance metadata that nothing
@@ -121,9 +86,6 @@ IN_HOUSE_SKILLS = frozenset({
     "chrome-test",
     "docker",
     "git",
-    "ingest",
-    "migrate-memory",
-    "obsidian-memory",
     "rails",
     "refactoring-protocol",
     "rsi",

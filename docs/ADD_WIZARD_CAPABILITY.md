@@ -68,7 +68,7 @@ role_models, role_efforts = collect_backend_config(
 
 ### KIND_PROVIDER — Single-Select Slot
 
-**What it means:** A capability that users select once and only one option is active at a time. Example: `memory` (local, obsidian, etc.). The "floor" (default, always resolves) is wired into the view.
+**What it means:** A capability that users select once and only one option is active at a time. Example: `memory` (Built-in or Brain). The "floor" (default, always resolves) is wired into the view.
 
 **How it's collected:**
 - One **selection step** (`view`): returns the selected value (a dict, string, or object — up to the view).
@@ -77,32 +77,18 @@ role_models, role_efforts = collect_backend_config(
 **In the wizard:**
 - Step 7: `collect_provider_selections()` — returns `{capability_name: selection}`.
 
-**Example in the codebase:**
+**Example in the codebase** (`agent_notes/commands/wizard/capabilities.py`; the row itself is in `review.py`):
 ```python
-# In capabilities.py
 MEMORY = Capability(name="memory", kind=KIND_PROVIDER, default=True, order=0)
 
-def _memory_view(step, total, version="") -> dict:
-    from agent_notes.commands import wizard as _wiz
-    backend, path, strategy = _wiz._select_memory(
-        step=step, total=total, version=version
-    )
-    return {"backend": backend, "path": path, "strategy": strategy}
+def _memory_rows(ctx) -> list:
+    from .review import memory_row
+    return [memory_row(ctx.ui, ctx.choices.memory)]
 
-reg.register(MEMORY, view=_memory_view)
+reg.register(MEMORY, row=_memory_rows, config_row=_memory_config_rows)
 ```
 
-**In the orchestrator:**
-```python
-# Step 7: Select memory provider (returns one choice)
-provider_selections = collect_provider_selections(
-    step=7, total=TOTAL_STEPS, version=version
-)
-memory = provider_selections["memory"]
-memory_backend = memory["backend"]
-memory_path = memory["path"]
-memory_strategy = memory["strategy"]
-```
+**In the orchestrator** (`agent_notes/commands/wizard/orchestrator.py`), the saved choice is a `MemoryConfig`, read as `choices.memory.backend` (`builtin` or `brain`) and `choices.memory.path`. There is no strategy field.
 
 ---
 
@@ -300,13 +286,13 @@ def _my_feature_view(step, total, version) -> bool:
 
 Notice the pattern in existing code:
 ```python
-def _memory_view(step, total, version="") -> dict:
-    # lazy import: avoids a circular import between wizard.__init__ and capabilities
-    from agent_notes.commands import wizard as _wiz
-    return _wiz._select_memory(...)
+def _memory_rows(ctx) -> list:
+    # lazy import: avoids a circular import between review.py and capabilities.py
+    from .review import memory_row
+    return [memory_row(ctx.ui, ctx.choices.memory)]
 ```
 
-This avoids a circular import: `wizard/__init__.py` imports `capabilities.py` to build the registry, and if `capabilities.py` imported `wizard/__init__.py` at module level, Python would fail to load either file. The solution: import `wizard` **inside the view function**, not at module level. This defers the import until the view is called (during the wizard run), by which time both modules have finished loading.
+This avoids a circular import: `review.py` imports `capabilities.py` for the registry, and if `capabilities.py` imported `review.py` at module level, Python would fail to load either file. The solution: import `review` **inside the row function**, not at module level. This defers the import until the row is built (during the wizard run), by which time both modules have finished loading.
 
 **Step 3: Register**
 

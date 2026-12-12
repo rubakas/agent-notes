@@ -35,6 +35,19 @@ def test_tool_results_and_injected_text_are_not_prompts(transcript_lines):
     assert parsed.prompts == ["real prompt"]
 
 
+def test_task_notifications_are_neither_prompts_nor_the_title(brain_env, transcript_lines):
+    t = transcript_lines
+    lines = [
+        t.user("<task-notification>\n<task-id>b1</task-id> finished</task-notification>"),
+        t.user("Fix the flaky test"),
+    ]
+    assert digest.parse_transcript(lines).prompts == ["Fix the flaky test"]
+    out = run_digest(brain_env, t.write(brain_env.repo.parent / "t.jsonl", lines))
+    note = n.parse(out.read_text())
+    assert note.title == "Fix the flaky test"
+    assert "task-notification" not in note.body
+
+
 def test_caps_hold_on_large_session(transcript_lines):
     t = transcript_lines
     lines = []

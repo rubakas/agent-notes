@@ -9,9 +9,9 @@
 # Coverage rule (enforced by test_evals.py): every skill directory has at least
 # 3 should_trigger and 1 near_miss entry, and the file has at least 100 entries.
 #
-# USER-ONLY SKILLS. Fourteen skills set `disable-model-invocation: true`:
+# USER-ONLY SKILLS. Thirteen skills set `disable-model-invocation: true`:
 # grill-me, grill-with-docs, handoff, i-have-adhd, improve-codebase-architecture,
-# migrate-memory, review, rsi, security-audit, setup-agent-tracker, to-spec,
+# review, rsi, security-audit, setup-agent-tracker, to-spec,
 # to-tickets, triage, wayfinder.
 # The model cannot auto-trigger them, so for these skills:
 #   - should_trigger prompts are SLASH INVOCATIONS (the user types /<skill> ...),
@@ -264,7 +264,7 @@
 - skill: handoff
   category: near_miss
   prompt: "save a note about today's decision about the retry policy to memory"
-  expected_behaviour: "Does not run handoff. Routes to obsidian-memory (saving a decision to the vault)."
+  expected_behaviour: "Does not run handoff. This is a request to save one note, not to hand a session over."
 
 # ------------------------------------------------ improve-codebase-architecture
 - skill: improve-codebase-architecture
@@ -287,84 +287,6 @@
   category: near_miss
   prompt: "pull the retry logic out of the client class, one step at a time"
   expected_behaviour: "Does not run improve-codebase-architecture. Routes to refactoring-protocol (one refactor)."
-
-# --------------------------------------------------------------------- ingest
-- skill: ingest
-  category: should_trigger
-  prompt: "ingest this project into the knowledge base"
-  expected_behaviour: "Loads ingest, scans the project (excluding credential files), analyses it and writes category-mapped Obsidian notes via the CLI."
-- skill: ingest
-  category: should_trigger
-  prompt: "ingest https://martinfowler.com/articles/microservices.html"
-  expected_behaviour: "Loads ingest, fetches the URL as data and creates a source note with concepts and entities in the vault."
-- skill: ingest
-  category: should_trigger
-  prompt: "can you learn from the docs/ folder and add it to my vault?"
-  expected_behaviour: "Loads ingest with a folder argument and ingests the files as Obsidian notes."
-- skill: ingest
-  category: should_trigger
-  prompt: "ingest ./design/payments-rfc.pdf"
-  expected_behaviour: "Loads ingest with a file argument and writes the resulting notes into the vault."
-- skill: ingest
-  category: near_miss
-  prompt: "gather what the official Stripe docs say about idempotency keys and write it up as a markdown file"
-  expected_behaviour: "Does not load ingest. Routes to research (primary-source findings in a repo file, not vault notes)."
-- skill: ingest
-  category: near_miss
-  prompt: "remember that we decided to use UUID primary keys"
-  expected_behaviour: "Does not load ingest. Routes to obsidian-memory (save one decision)."
-
-# -------------------------------------------------------------- migrate-memory
-- skill: migrate-memory
-  category: should_trigger
-  prompt: "migrate memory"
-  expected_behaviour: "Loads migrate-memory, detects the backend with agent-notes memory vault and reconciles folders, frontmatter and filenames."
-- skill: migrate-memory
-  category: should_trigger
-  prompt: "I upgraded agent-notes and my vault structure looks outdated, can you bring it up to date?"
-  expected_behaviour: "Loads migrate-memory and reconciles the Obsidian vault to the canonical layout, then regenerates Index.md."
-- skill: migrate-memory
-  category: should_trigger
-  prompt: "/migrate-memory"
-  expected_behaviour: "Loads migrate-memory and reports the changes it made to the vault."
-- skill: migrate-memory
-  category: should_trigger
-  prompt: "some of my vault notes have missing frontmatter and the filenames don't have dates. fix the memory store"
-  expected_behaviour: "Loads migrate-memory: reconciles note frontmatter and filenames to YYYY-MM-DD_<slug>.md."
-- skill: migrate-memory
-  category: near_miss
-  prompt: "save this pattern to my vault: always wrap external calls in a timeout"
-  expected_behaviour: "Does not load migrate-memory. Routes to obsidian-memory (saving a pattern)."
-- skill: migrate-memory
-  category: near_miss
-  prompt: "run the Rails database migration for adding the status column"
-  expected_behaviour: "Does not load migrate-memory. Routes to rails (migrations); this is a schema migration, not a vault migration."
-
-# ------------------------------------------------------------- obsidian-memory
-- skill: obsidian-memory
-  category: should_trigger
-  prompt: "save this decision to the vault: we use UUIDs for primary keys because of sharding"
-  expected_behaviour: "Loads obsidian-memory and runs agent-notes memory add with the decision type, a slugified title and the reasons."
-- skill: obsidian-memory
-  category: should_trigger
-  prompt: "what do we already know in memory about our retry policy?"
-  expected_behaviour: "Loads obsidian-memory and retrieves existing notes with the memory CLI before answering."
-- skill: obsidian-memory
-  category: should_trigger
-  prompt: "record a mistake note: I forgot to run migrations before the seed script"
-  expected_behaviour: "Loads obsidian-memory and saves a mistake-type note following the single record format (filename and frontmatter rules)."
-- skill: obsidian-memory
-  category: should_trigger
-  prompt: "write the session state to the vault so the next session knows where we stopped"
-  expected_behaviour: "Loads obsidian-memory and saves a type=session note named YYYY-MM-DD_<session-id>.md."
-- skill: obsidian-memory
-  category: near_miss
-  prompt: "write up a handoff doc for the next agent in a temp folder"
-  expected_behaviour: "Does not load obsidian-memory. Handoff documents are the user-only /handoff skill; may suggest it."
-- skill: obsidian-memory
-  category: near_miss
-  prompt: "bring my old vault layout up to the latest format"
-  expected_behaviour: "Does not load obsidian-memory. Routes to migrate-memory."
 
 # ------------------------------------------------------------------ prototype
 - skill: prototype
@@ -463,8 +385,8 @@
   expected_behaviour: "Loads research; claims cite a URL and date, and anything unconfirmed from a primary source is labelled unverified."
 - skill: research
   category: near_miss
-  prompt: "ingest this article into my knowledge base: https://example.com/post"
-  expected_behaviour: "Does not load research. Routes to ingest (vault notes from an external source)."
+  prompt: "summarise docs/design/retry-policy.md in three bullets"
+  expected_behaviour: "Does not load research. It is a summary of a local file; no external sources are gathered."
 - skill: research
   category: near_miss
   prompt: "what's the difference between a mutex and a semaphore?"

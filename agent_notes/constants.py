@@ -7,15 +7,6 @@ DEFAULT_VAULT_NAME = "agent-notes"
 DEFAULT_BRAIN_NAME = "agent-notes-brain"
 
 
-class Obsidian:
-    """Obsidian backend folder structure constants."""
-    INDEX = "Index.md"
-    SUBFOLDER = "projects"
-    CATEGORIES = ["Patterns", "Decisions", "Mistakes", "Context", "Feedback", "Sessions"]
-    INDEX_SECTIONS = ["Decisions", "Patterns", "Context", "Mistakes", "Feedback"]
-    SESSION_CAP = 5
-
-
 class SubagentCaps:
     """Claude Code env settings that bound subagent fan-out (settings.json "env")."""
     ENV = {
@@ -26,6 +17,7 @@ class SubagentCaps:
 
 class Hooks:
     """Hook command strings used in Claude Code settings.json."""
+    # Legacy: installed by 3.0.0 and older; used only to remove them.
     MEMORY_BRIDGE = "agent-notes hook memory-bridge"
     PRECOMPACT_MEMORY_BRIDGE = "agent-notes hook precompact-memory-bridge"
     COST_REPORT = "agent-notes cost-report"

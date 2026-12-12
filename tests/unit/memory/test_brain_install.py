@@ -4,11 +4,9 @@ from unittest.mock import patch
 
 import pytest
 
-from agent_notes.config import memory_dir_for_backend
 from agent_notes.constants import Hooks
 from agent_notes.domain.state import MemoryConfig, State
 from agent_notes.memory import install as mem_install
-from agent_notes.memory.memory_backend import get_backend
 from agent_notes.services import settings_writer, state_store
 
 
@@ -59,18 +57,20 @@ def test_install_is_idempotent(settings):
     assert commands(settings, "SessionStart") == [Hooks.fail_open(Hooks.BRAIN_SESSION_START)]
 
 
-def test_brain_replaces_obsidian_hooks(settings):
-    mem_install.install_memory_hooks(settings, "obsidian")
-    assert commands(settings, "PreCompact") == [Hooks.fail_open(Hooks.PRECOMPACT_MEMORY_BRIDGE)]
+def test_installing_removes_the_legacy_memory_bridge_hooks(settings):
+    for event, command in (("SessionStart", Hooks.MEMORY_BRIDGE), ("PreCompact", Hooks.PRECOMPACT_MEMORY_BRIDGE),
+                           ("PostToolUse", Hooks.MEMORY_BRIDGE)):
+        settings_writer.install_hook(settings, event, command)
+        settings_writer.install_hook(settings, event, Hooks.fail_open(command))
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     assert commands(settings, "PreCompact") == []
+    assert commands(settings, "PostToolUse") == []
     assert commands(settings, "SessionStart") == [Hooks.fail_open(Hooks.BRAIN_SESSION_START)]
 
 
-@pytest.mark.parametrize("other", ["local", "obsidian"])
-def test_leaving_brain_removes_its_hooks(settings, other):
+def test_leaving_brain_removes_its_hooks(settings):
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
-    mem_install.install_memory_hooks(settings, other, brain_hooks=True)
+    mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
     for event in ("UserPromptSubmit", "SessionEnd"):
         assert commands(settings, event) == []
     assert Hooks.fail_open(Hooks.BRAIN_SESSION_START) not in commands(settings, "SessionStart")
@@ -90,27 +90,21 @@ def test_brain_allow_entries(settings, tmp_path):
     assert Hooks.BRAIN_ALLOW in entries
     assert f"Read({brain}/**)" in entries
     assert f"Write({brain}/**)" not in entries and f"Edit({brain}/**)" not in entries
-    assert f"Bash({Hooks.MEMORY_BRIDGE})" not in entries
 
 
-def test_brain_allow_entries_are_not_added_for_other_backends(settings):
-    mem_install.install_memory_allow_entries(settings, "local", "", None)
-    assert Hooks.BRAIN_ALLOW not in allow(settings)
+def test_builtin_adds_no_allow_entries(settings):
+    mem_install.install_memory_allow_entries(settings, "builtin", "", None)
+    assert not settings.exists()
 
 
 def test_install_then_uninstall_leaves_folder_and_index(settings, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     brain = tmp_path / "brain"
-    get_backend("brain").init(brain)
+    mem_install.init_brain(str(brain))
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     mem_install.uninstall_memory_hooks(settings)
     assert (brain / "_global").is_dir() and (brain / "Review").is_dir()
     assert (tmp_path / "cache" / "agent-notes" / "brain" / "index.sqlite").is_file()
-
-
-def test_memory_dir_for_brain_has_no_project_suffix(tmp_path):
-    assert memory_dir_for_backend("brain", str(tmp_path / "b")) == tmp_path / "b"
-    assert memory_dir_for_backend("brain", "") == Path.home() / "Obsidian" / "agent-notes-brain"
 
 
 def test_state_round_trips_brain_backend(tmp_path):
@@ -123,7 +117,7 @@ def test_state_round_trips_brain_backend(tmp_path):
 
 
 def test_state_without_prompt_recall_key_loads_true():
-    loaded = state_store._state_from_dict({"memory": {"backend": "local", "path": ""}})
+    loaded = state_store._state_from_dict({"memory": {"backend": "builtin", "path": ""}})
     assert loaded.memory.prompt_recall is True
 
 
@@ -134,22 +128,12 @@ def test_prompt_recall_false_round_trips():
     assert state_store._state_from_dict(data).memory.prompt_recall is False
 
 
-def test_backend_brain_is_unknown_to_the_old_registry_message():
-    from agent_notes.memory.memory_backend import _REGISTRY
-    saved = _REGISTRY.pop("brain")
-    try:
-        with pytest.raises(ValueError, match="Unknown memory backend"):
-            get_backend("brain")
-    finally:
-        _REGISTRY["brain"] = saved
-
-
 def test_config_memory_offers_brain_and_records_the_folder(tmp_path):
     from agent_notes.commands.config import _wizard_memory
 
     state = State()
     folder = tmp_path / "chosen"
-    with patch("agent_notes.services.ui._safe_input", return_value="3"), \
+    with patch("agent_notes.services.ui._safe_input", return_value="2"), \
          patch("agent_notes.services.ui._path_input", return_value=str(folder)), \
          patch("agent_notes.commands.config._apply_and_regenerate") as apply:
         assert _wizard_memory(state, "") is True
@@ -162,7 +146,7 @@ def test_config_memory_refuses_an_unsafe_brain_folder_and_writes_nothing(raw, ca
     from agent_notes.commands.config import _wizard_memory
 
     state = State()
-    with patch("agent_notes.services.ui._safe_input", return_value="3"), \
+    with patch("agent_notes.services.ui._safe_input", return_value="2"), \
          patch("agent_notes.services.ui._path_input", return_value=raw), \
          patch("agent_notes.commands.config._apply_and_regenerate") as apply:
         assert _wizard_memory(state, "") is False
@@ -171,18 +155,19 @@ def test_config_memory_refuses_an_unsafe_brain_folder_and_writes_nothing(raw, ca
     assert "No changes made" in capsys.readouterr().out
 
 
-def test_config_memory_menu_names_brain_preview(capsys):
+def test_config_memory_menu_offers_exactly_builtin_and_brain(capsys):
     from agent_notes.commands.config import _wizard_memory
 
     with patch("agent_notes.services.ui._safe_input", return_value="9"):
         assert _wizard_memory(State(), "") is False
-    assert "3) Brain (preview)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "1) Built-in" in out and "2) Brain\n" in out and "3)" not in out and "preview" not in out
 
 
 def test_memory_label_names_the_brain():
     from agent_notes.commands.wizard.review import memory_label
 
-    assert memory_label(MemoryConfig(backend="brain", path="/x/brain")) == "Brain (preview) · /x/brain"
+    assert memory_label(MemoryConfig(backend="brain", path="/x/brain")) == "Brain · /x/brain"
 
 
 def test_memory_instructions_for_brain_point_at_brain_add():
@@ -191,18 +176,6 @@ def test_memory_instructions_for_brain_point_at_brain_add():
     state = State(memory=MemoryConfig(backend="brain", path="/x/brain"))
     assert "agent-notes brain add" in _memory_instructions(state)
     assert _memory_path(state) == "/x/brain"
-
-
-def test_old_memory_commands_point_to_brain(brain_env, capsys):
-    from agent_notes.memory.commands import notes
-
-    notes.do_list()
-    notes.do_show("x")
-    assert capsys.readouterr().out.count("agent-notes brain") == 2
-    with pytest.raises(SystemExit) as exc:
-        notes.do_add("t", "b")
-    assert exc.value.code == 1
-    assert "agent-notes brain add" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("cli,gets_brain_text", [("claude", True), ("codex", False), ("opencode", False)])
@@ -217,4 +190,4 @@ def test_brain_text_only_renders_for_clis_with_the_brain_hooks(cli, gets_brain_t
     assert (_memory_path(state, backend) == "/x/brain") is gets_brain_text
     if not gets_brain_text:
         assert "native memory" in _memory_path(state, backend)
-        assert "handled locally by your AI CLI" in rendered[0]
+        assert rendered == ("", "")

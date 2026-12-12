@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agent_notes.constants import Hooks
-from agent_notes.memory.memory_backend import get_backend
+from agent_notes.memory.install import init_brain
 from agent_notes.registries.cli_registry import load_registry
 from agent_notes.services import installer, settings_writer
 
@@ -43,7 +43,7 @@ def test_a_brain_folder_with_a_space_works_from_install_to_search(brain_env):
     state.write_text(json.dumps({"memory": {"backend": "brain", "path": str(spaced)}}))
     backend = load_registry().get("claude")
     settings = installer._session_hook_paths(backend, "global")[0]
-    get_backend("brain").init(spaced)
+    init_brain(str(spaced))
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(spaced))
     assert settings_writer.has_allow_entry(settings, f"Read({spaced}/**)")
     assert settings_writer.has_hook(settings, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START))

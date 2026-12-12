@@ -34,7 +34,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("agent_notes.commands.plugins.enable_plugin", mocks["enable"])
     monkeypatch.setattr("agent_notes.commands.plugins.disable_plugin", mocks["disable"])
     monkeypatch.setattr(config_review, "enabled_toggles", lambda *a: {"cost-report": False})
-    monkeypatch.setattr("agent_notes.commands.wizard._detect_obsidian_vaults", lambda: [])
     mocks["project"], mocks["state"] = project, state
     return mocks
 
@@ -52,7 +51,7 @@ def test_quitting_without_changes_writes_nothing(env):
 
 
 def test_three_edits_save_with_one_write_and_one_regenerate(env):
-    # Models row is focused: u, then Memory → Obsidian, Cost report → on.
+    # Models row is focused: u, then Memory → Brain, Cost report → on.
     ui = _run(env, "u", DOWN, RIGHT, DOWN, RIGHT, "s", ENTER)
     env["record"].assert_called_once()
     saved = env["record"].call_args.args[0]
@@ -60,14 +59,14 @@ def test_three_edits_save_with_one_write_and_one_regenerate(env):
     star = starred_model(Catalog(), load_registry().get("claude"),
                          load_role_registry().get("reasoner")).id
     assert install.clis["claude"].role_models["reasoner"] == star
-    assert saved.memory.backend == "obsidian"
+    assert saved.memory.backend == "brain"
     env["regenerate"].assert_called_once_with(scope="local", project_path=env["project"].resolve(),
                                               profile_label="")
     env["enable"].assert_called_once_with("cost-report")
     shown = "\n".join("\n".join(frame) for frame in ui.term.frames)
     assert f"claude reasoner: claude-sonnet-4-5 → {star}" in shown
     assert "cost-report: off → on" in shown
-    assert env["state"].memory.backend == "local"  # the loaded state itself is untouched
+    assert env["state"].memory.backend == "builtin"  # the loaded state itself is untouched
 
 
 def test_quit_with_staged_edits_asks_and_escape_keeps_editing(env):

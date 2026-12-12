@@ -50,6 +50,14 @@ jobs:
             exit "$rc"
           fi
 
+      - name: Set up Node
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install zsh
+        if: steps.diff.outputs.changed == 'true'
+        run: command -v zsh || sudo apt-get install -y zsh
       - name: Run test suite (recorded, not a gate on opening the PR)
         id: tests
         if: steps.diff.outputs.changed == 'true'

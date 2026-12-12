@@ -6,7 +6,7 @@ import pytest
 from agent_notes.commands.wizard import review
 from agent_notes.commands.wizard.capabilities import _build_registry, default_capability_registry
 from agent_notes.commands.wizard.review import (
-    ReviewContext, edit_obsidian, initial_choices, install_rows, memory_row,
+    ReviewContext, initial_choices, install_rows, memory_row,
     models_row, toggle_row,
 )
 from agent_notes.commands.wizard.role_models import Catalog, recommended_choices
@@ -94,59 +94,38 @@ def test_a_cli_without_compatible_models_is_shown_but_not_editable(catalog):
     assert "no compatible models" in row.lines()[0]
 
 
-def test_choosing_obsidian_points_at_the_first_detected_vault(monkeypatch, tmp_path):
-    monkeypatch.setattr("agent_notes.commands.wizard._detect_obsidian_vaults",
-                        lambda: [tmp_path / "Vault"])
+def test_memory_row_offers_exactly_builtin_and_brain():
+    row = memory_row(tui_session(), MemoryConfig())
+    assert row.options == [("Built-in", "builtin"), ("Brain", "brain")]
+    assert row.get() == "builtin"
+
+
+def test_cycling_the_memory_row_toggles_between_builtin_and_brain():
     memory = MemoryConfig()
     row = memory_row(tui_session(), memory)
     row.cycle(1)
-    assert memory.backend == "obsidian"
-    assert memory.path == str(tmp_path / "Vault" / "projects")
-    row.cycle(1)
     assert memory.backend == "brain"
     row.cycle(1)
-    assert (memory.backend, memory.path, memory.strategy) == ("local", "", "single-brain")
+    assert memory.backend == "builtin"
 
 
-def test_choosing_brain_defaults_to_the_agent_notes_brain_folder(monkeypatch, tmp_path):
+def test_choosing_brain_without_a_stored_folder_uses_the_default_folder(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     memory = MemoryConfig()
     row = memory_row(tui_session(), memory)
     row.cycle(1)
+    assert memory.path == ""
+    assert str(tmp_path / "Obsidian" / "agent-notes-brain") in "\n".join(row.lines()).replace(
+        "~", str(tmp_path))
+
+
+def test_a_custom_brain_folder_survives_going_to_builtin_and_back(tmp_path):
+    memory = MemoryConfig(backend="brain", path=str(tmp_path / "custom"))
+    row = memory_row(tui_session(), memory)
     row.cycle(1)
-    assert memory.backend == "brain"
-    assert memory.path == str(tmp_path / "Obsidian" / "agent-notes-brain")
-    assert memory.strategy == "single-brain"
-
-
-def test_without_a_detected_vault_the_default_is_obsidian_agent_notes(monkeypatch, tmp_path):
-    monkeypatch.setattr("agent_notes.commands.wizard._detect_obsidian_vaults", lambda: [])
-    monkeypatch.setenv("HOME", str(tmp_path))
-    memory = MemoryConfig()
-    memory_row(tui_session(), memory).cycle(1)
-    assert memory.path == str(tmp_path / "Obsidian" / "agent-notes" / "projects")
-
-
-def test_obsidian_editor_sets_strategy_and_vault(monkeypatch, tmp_path):
-    vault = tmp_path / "MyVault"
-    (vault / ".obsidian").mkdir(parents=True)
-    monkeypatch.setattr("agent_notes.commands.wizard._detect_obsidian_vaults", lambda: [])
-    memory = MemoryConfig(backend="obsidian", path=str(tmp_path / "Other" / "projects"))
-    ui = tui_session(RIGHT, DOWN, ENTER, *[BACKSPACE] * 300, *typed(str(vault)), ENTER, ESCAPE)
-    edit_obsidian(ui, memory)
-    assert memory.strategy == "per-project"
-    assert memory.path == str(vault / "projects")
-
-
-def test_a_folder_that_is_not_a_vault_needs_a_second_enter(monkeypatch, tmp_path):
-    monkeypatch.setattr("agent_notes.commands.wizard._detect_obsidian_vaults", lambda: [])
-    memory = MemoryConfig(backend="obsidian", path=str(tmp_path / "Other" / "projects"))
-    target = tmp_path / "plain"
-    target.mkdir()
-    ui = tui_session(DOWN, ENTER, *[BACKSPACE] * 300, *typed(str(target)), ENTER, ENTER, ESCAPE)
-    edit_obsidian(ui, memory)
-    assert memory.path == str(target / "projects")
-    assert any("isn't an Obsidian vault" in "\n".join(f) for f in ui.term.frames)
+    assert (memory.backend, memory.path) == ("builtin", str(tmp_path / "custom"))
+    row.cycle(1)
+    assert (memory.backend, memory.path) == ("brain", str(tmp_path / "custom"))
 
 
 def test_skills_editor_keeps_process_skills_and_drops_a_deselected_one(monkeypatch, catalog):
@@ -230,5 +209,5 @@ def test_one_cli_review_fits_80_by_24(catalog):
 
 def test_post_install_summary_uses_the_same_memory_names():
     from agent_notes.commands.wizard.execute import _memory_line
-    assert _memory_line("local", "/m") == "built-in  →  /m"
-    assert _memory_line("obsidian", "/v/projects") == "Obsidian  →  /v/projects"
+    assert _memory_line("builtin", "") == "Built-in"
+    assert _memory_line("brain", "/m") == "Brain · /m"

@@ -70,7 +70,7 @@ def test_prompts_yaml_parses():
 
 
 def test_skill_directories_exist():
-    assert len(skill_names()) >= 25
+    assert len(skill_names()) >= 24
 
 
 def test_mutation_dropping_a_skill_is_detected():

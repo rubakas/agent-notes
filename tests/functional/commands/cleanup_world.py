@@ -64,14 +64,13 @@ class World:
 
     def wizard(self, *, scope="global", skills=None, clis=("claude",), copy=False,
                profile="", folder_overrides=None, global_home="", plugins=None,
-               role_models=None, memory=("local", "")):
-        with patch("agent_notes.memory.memory_router.memory_init"):
-            _execute_install(
-                clis=set(clis), scope=scope, copy_mode=copy,
-                selected_skills=self.skills() if skills is None else list(skills),
-                role_models=role_models or {}, memory_backend=memory[0], memory_path=memory[1],
-                profile_label=profile, folder_overrides=folder_overrides,
-                global_home_override=global_home, enabled_plugins=plugins)
+               role_models=None, memory=("builtin", "")):
+        _execute_install(
+            clis=set(clis), scope=scope, copy_mode=copy,
+            selected_skills=self.skills() if skills is None else list(skills),
+            role_models=role_models or {}, memory_backend=memory[0], memory_path=memory[1],
+            profile_label=profile, folder_overrides=folder_overrides,
+            global_home_override=global_home, enabled_plugins=plugins)
 
     def dist_files(self) -> dict:
         """What the shared dist/ holds for claude, rules and commands: path -> sha."""
