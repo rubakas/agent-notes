@@ -143,7 +143,7 @@ def test_an_old_vault_path_never_becomes_the_brain_folder(box):
     default = (box.home / "Obsidian" / "agent-notes-brain").resolve()
     assert (box.memory["backend"], box.memory["path"]) == ("brain", str(default))
     assert f"Read({default}/**)" in box.allow
-    assert not [e for e in box.allow if str(vault) in e]
+    assert [e for e in box.allow if e.startswith(("Read(", "Write(", "Edit("))] == [f"Read({default}/**)"]
     assert sorted(p.relative_to(vault) for p in vault.rglob("*")) == before
 
 

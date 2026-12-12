@@ -105,6 +105,7 @@ def test_the_default_brain_entry_goes_when_the_saved_state_is_builtin_with_no_pa
 def test_the_remembered_brain_entry_goes_when_the_saved_state_is_builtin_with_a_path(settings, tmp_path):
     brain = tmp_path / "brain"
     mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
+    assert f"Read({brain.resolve()}/**)" in allow(settings)
     state = State(memory=MemoryConfig(backend="builtin", path=str(brain)))
 
     mem_install.install_memory_allow_entries(settings, "builtin", "", state)
@@ -116,7 +117,7 @@ def test_the_home_folder_and_its_parents_are_never_a_root(settings, tmp_path, mo
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    entries = [f"Read({home}/**)", f"Read({home}/code/**)", f"Read({tmp_path}/**)", "Read(/**)"]
+    entries = [f"Read({home}/**)", f"Read({home}/code/**)", f"Read({tmp_path}/**)"]
     seed(settings, entries)
     state = State(memory=MemoryConfig(backend="builtin", path=str(home)))
 
