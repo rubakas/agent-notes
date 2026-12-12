@@ -51,13 +51,15 @@ def install_memory_hooks(
 
 
 def _brain_hook_present(settings_path: Path) -> bool:
-    """The brain SessionStart hook, in either form, is in this settings file."""
+    """Any of the three brain hooks, in either form, is in this settings file."""
     from ..services.settings_writer import has_hook
     from ..constants import Hooks
 
-    command = Hooks.BRAIN_SESSION_START
-    return has_hook(settings_path, "SessionStart", Hooks.fail_open(command)) \
-        or has_hook(settings_path, "SessionStart", command)
+    for event, command in (("SessionStart", Hooks.BRAIN_SESSION_START), ("UserPromptSubmit", Hooks.BRAIN_PROMPT),
+                           ("SessionEnd", Hooks.BRAIN_SESSION_END)):
+        if has_hook(settings_path, event, Hooks.fail_open(command)) or has_hook(settings_path, event, command):
+            return True
+    return False
 
 
 def _remove_legacy_memory_bridge_hooks(settings_path: Path) -> None:

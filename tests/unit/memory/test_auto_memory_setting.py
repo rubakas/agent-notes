@@ -69,3 +69,13 @@ def test_a_project_file_without_the_brain_hook_keeps_the_users_key_whatever_the_
     mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
     mem_install.uninstall_memory_hooks(settings)
     assert data(settings)[KEY] is False
+
+
+def test_any_one_brain_hook_counts_as_the_brain_being_on(settings):
+    from agent_notes.constants import Hooks
+    from agent_notes.services import settings_writer
+
+    settings.write_text(json.dumps({KEY: False}))
+    settings_writer.install_hook(settings, "UserPromptSubmit", Hooks.fail_open(Hooks.BRAIN_PROMPT))
+    mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
+    assert KEY not in data(settings)
