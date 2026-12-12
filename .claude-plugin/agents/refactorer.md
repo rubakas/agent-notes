@@ -1,7 +1,7 @@
 ---
 name: refactorer
 description: "Refactors code without changing behavior. Extracts methods, reduces duplication, improves naming, fixes code smells. Requires tests to exist or writes them first. Triggers: refactor, cleanup, rename, extract, DRY, duplication, code smell, tidy up, simplify."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Write, Edit, Bash, Grep, Glob
 memory: user
 omitClaudeMd: true

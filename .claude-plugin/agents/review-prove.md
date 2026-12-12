@@ -1,7 +1,7 @@
 ---
 name: review-prove
 description: "Reproduces one verified defect of a review by running a minimal script in a temporary directory outside the repository. Started by the review skill's workflow when the user allows runs, not by hand."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash
 omitClaudeMd: true
 color: yellow

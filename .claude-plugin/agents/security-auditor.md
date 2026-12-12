@@ -1,7 +1,7 @@
 ---
 name: security-auditor
 description: "Audits code for security vulnerabilities including auth bypass, injection, XSS, secrets exposure, and insecure defaults. Triggers: security, audit, vulnerability, auth, injection, XSS, secrets, CVE."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, WebFetch
 omitClaudeMd: true
 color: red

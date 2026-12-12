@@ -1,7 +1,7 @@
 ---
 name: performance-profiler
 description: "Profiles application performance including response times, memory usage, query efficiency, and bundle size. Read-only analysis. Triggers: slow, performance, profile, memory, bundle size, response time, bottleneck."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, WebFetch
 omitClaudeMd: true
 color: purple

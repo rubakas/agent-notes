@@ -1,7 +1,7 @@
 ---
 name: test-writer
 description: "Writes tests for any framework. Reads source code first, detects test framework, follows project conventions. Triggers: write test, add test, coverage, spec, unit test, integration test."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Write, Edit, Bash, Grep, Glob
 memory: user
 omitClaudeMd: true

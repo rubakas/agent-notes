@@ -1,7 +1,7 @@
 ---
 name: database-specialist
 description: "Analyzes database schema design, query performance, indexes, and migrations. Read-only analysis with structured output. Triggers: schema, migration, index, query, slow query, N+1, database design."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, WebFetch
 omitClaudeMd: true
 color: cyan

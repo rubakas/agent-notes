@@ -1,7 +1,7 @@
 ---
 name: integrations
 description: "Implements and reviews third-party integrations: OAuth flows, webhooks, API clients, SSO, payment providers. Handles auth tokens, retries, idempotency, signature verification. Triggers: integration, OAuth, webhook, API client, SSO, SAML, OIDC, third-party, Stripe, payment, signature."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Write, Edit, Bash, Grep, Glob, WebFetch
 memory: user
 omitClaudeMd: true

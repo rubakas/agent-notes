@@ -1,7 +1,7 @@
 ---
 name: system-auditor
 description: "Audits codebase health for duplication, dead code, coupling, and convention violations. Triggers: health, duplication, dead code, coupling, complexity, tech debt."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, WebFetch
 omitClaudeMd: true
 color: orange

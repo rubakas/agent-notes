@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: "Reviews code for quality, readability, correctness, and adherence to project conventions. Read-only analysis with structured output. Triggers: review, code review, quality, readability, feedback."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, WebFetch
 omitClaudeMd: true
 color: yellow

@@ -1,7 +1,7 @@
 ---
 name: coder
 description: "Implements features, fixes bugs, and refactors code. The hands-on builder that writes and edits files. Triggers: implement, build, fix, write code, edit, refactor, add feature."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Write, Edit, Bash, Grep, Glob
 memory: user
 omitClaudeMd: true

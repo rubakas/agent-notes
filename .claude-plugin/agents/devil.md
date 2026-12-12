@@ -1,7 +1,7 @@
 ---
 name: devil
 description: "Devil's advocate. Challenges plans, architectural proposals, and requirements before implementation. Surfaces hidden assumptions, risks, scope creep, and over-engineering. Read-only. Triggers: challenge, devil, critique, poke holes, second opinion, what could go wrong, stress test."
-model: sonnet
+model: claude-sonnet-5-5
 tools: Read, Grep, Glob, WebFetch
 disallowedTools: Write, Edit, Bash
 omitClaudeMd: true
