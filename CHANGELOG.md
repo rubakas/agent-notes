@@ -28,6 +28,12 @@ All notable changes to this project will be documented in this file.
 
 - **The "Update model catalog" workflow sets up Node 24 and zsh before its tests,** as `validate.yml` does. A models test no longer depends on which codex model the committed catalog picks.
 
+- **Plugin agents are built from a blank install** with full versioned model names (for example `claude-sonnet-5-5`, never `sonnet`) and effort `high` for scout agents. The maintainer's settings no longer leak in; earlier plugins carried a maintainer's folder path.
+
+- **The wheel no longer installs a top-level `tests` package.** It shipped in 3.0.0 and earlier; only `agent_notes` is packaged now.
+
+- **The release removes stale build output before packaging,** so deleted modules cannot ship from an old `build/` folder.
+
 ## [3.0.0] - 2026-12-12
 
 ### Added

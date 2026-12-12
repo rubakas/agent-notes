@@ -77,6 +77,20 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: set the version to 3.0.1 and make the release commit. The lead decides the merge steps with the owner.
   - Acceptance: both workflows are green after the merge to `develop`. The owner confirms the release.
 
+## Phase D — Release artifacts (T10, T11, T12)
+
+- [ ] **T10 Reproducible plugin agents** (Req 13a)
+  - Owner: coder. Files: `scripts/build-claude-plugin.sh`, `agent_notes/commands/build_plugin.py`, `agent_notes/data/plugin/claude.yaml`, `.claude-plugin/agents/`, `tests/unit/registries/test_plugin_agents.py`.
+  - Acceptance: every plugin agent has a full catalog model id, scout agents have effort `high`, the committed agents equal a fresh render, and `bash scripts/build-plugins` run twice leaves `git status` clean.
+
+- [ ] **T11 Ship only the agent_notes package** (Req 13b)
+  - Owner: coder. Files: `pyproject.toml`.
+  - Acceptance: a wheel built from a clean `git archive` has no `tests/` entries and still holds `agent_notes/data/**`.
+
+- [ ] **T12 Remove stale build output in the release** (Req 13c)
+  - Owner: coder. Files: `scripts/release`.
+  - Acceptance: the release script removes `build/` and `*.egg-info` before packaging.
+
 ## Dependencies
 
 | Ticket | Blocked by |

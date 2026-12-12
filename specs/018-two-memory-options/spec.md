@@ -179,6 +179,12 @@ Checked 2026-12-12 on `develop` at `a01765f`. Line numbers in this section were 
 - **12b. Kept behaviour.** Tests that cover kept behaviour are updated. This includes the brain tests and the state tests.
 - **12c. New tests.** New tests cover Requirements 1 to 5 and 8, as the tickets state.
 
+### Requirement 13 — Release artifacts (owner decision 2026-12-12)
+
+- **13a. Plugin agents are reproducible.** `scripts/build-claude-plugin.sh` always renders the plugin agents in a throwaway HOME (with its own XDG folders), so the caller's pins, memory choice and folders never reach `.claude-plugin/agents`. Models are the catalog's recommended pick per role, as `agent-notes install --yes` chooses them, always full versioned ids and never `sonnet`, `haiku` or `opus`. Efforts are the recommended efforts with the overrides in `agent_notes/data/plugin/claude.yaml` (`role_efforts`: scout is `high`). No model id is hard-coded. A test checks the committed agents against a fresh render.
+- **13b. The wheel ships only `agent_notes`.** `[tool.setuptools.packages.find]` has `include = ["agent_notes*"]`. The 3.0.0 wheel installed a top-level `tests` package (207 entries of 534 in a build of the 3.0.0 tree; 326 entries after the fix, none under `tests/`).
+- **13c. The release removes stale build output.** `scripts/release` removes `build/` and `*.egg-info` at the repo root before `build --outdir dist/`, so a git-ignored `build/lib` cannot ship deleted modules.
+
 ## Success Criteria
 
 These are the owner's six acceptance criteria, with the checks that prove each one.
