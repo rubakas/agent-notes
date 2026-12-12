@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-12
+
 ### Changed
 
 - **Memory has two options: Built-in (default) and Brain.** The Memory row in `agent-notes install`, `agent-notes config memory` and `agent-notes config show` offer only these. The Brain label drops "(preview)". Built-in adds nothing for memory: no memory folder, hooks, allow entries or memory text, and Claude Code's own memory works as shipped. Saved values `local`, `obsidian`, `none`, `wiki` and an empty value load as Built-in, and the next save writes `builtin`.
