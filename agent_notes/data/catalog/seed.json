@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "fetched_at": "2026-12-02T02:03:33Z",
+  "fetched_at": "2026-12-12T02:11:25Z",
   "providers": {
     "anthropic": [
       {
@@ -118,8 +118,8 @@
     ],
     "openai": [
       {
-        "id": "gpt-6.2-astra",
-        "display_name": "gpt-6.2-astra",
+        "id": "gpt-6.3-astra",
+        "display_name": "gpt-6.3-astra",
         "price_in": 8.0,
         "price_out": 40.0,
         "context_length": null,
@@ -130,6 +130,14 @@
         "display_name": "gpt-6.2-sol",
         "price_in": 2.0,
         "price_out": 10.0,
+        "context_length": null,
+        "deprecated": false
+      },
+      {
+        "id": "gpt-6.2-astra",
+        "display_name": "gpt-6.2-astra",
+        "price_in": 8.0,
+        "price_out": 40.0,
         "context_length": null,
         "deprecated": false
       },
