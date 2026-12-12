@@ -195,7 +195,7 @@ The `install_hook` escape hatch (in `agent_notes/services/settings_writer.py`) i
 - Non-declarative sources (e.g., computed during install based on user config)
 
 **Current escape-hatch users:**
-- **Memory subsystem** — `install_memory_hooks()` reads the current memory backend and installs the right hooks (SessionStart/PreCompact for Obsidian, nothing for others)
+- **Memory subsystem** — `install_memory_hooks()` reads the current memory option and installs the brain's three hooks when it is Brain on Claude Code; for Built-in it installs no memory hooks
 - **Credential guard** — `Hooks.GUARD_CREDENTIALS` is installed unconditionally for backends that support `pretooluse_hooks`
 
 **Why they're not plugins:**

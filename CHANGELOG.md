@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Memory has two options: Built-in (default) and Brain.** The Memory row in `agent-notes install`, `agent-notes config memory` and `agent-notes config show` offer only these. The Brain label drops "(preview)". Built-in adds nothing for memory: no memory folder, hooks, allow entries or memory text, and Claude Code's own memory works as shipped. Saved values `local`, `obsidian`, `none`, `wiki` and an empty value load as Built-in, and the next save writes `builtin`.
+
+- **Brain turns Claude Code's auto memory off.** With Brain on, agent-notes writes `"autoMemoryEnabled": false` into the `settings.json` that holds the brain hooks. Claude Code then neither reads nor writes its own auto memory, and an agent's `memory:` setting has no effect. Switching to Built-in, and uninstalling, remove the key from a settings file that still has the brain hooks, so Claude Code's default (on) applies again. A Built-in install leaves the key alone unless the brain hooks are in that settings file. A value you set yourself before choosing Brain is removed with the key.
+
+- **Switching the Memory option keeps the brain folder.** Moving the Memory row off Brain and back used to reset a custom folder to `~/Obsidian/agent-notes-brain`. The default applies only when no folder is saved.
+
+- **Agent prompts render no memory text for Built-in.** The memory placeholders render nothing for Built-in. The shared `discoveries` blocks, which rendered only for Obsidian, and their seven includes are removed, and so are the Obsidian-only Done Gate items and anti-pattern in the shared guardrails.
+
+### Removed
+
+- **Breaking for Obsidian memory users and `agent-notes memory` users: the Obsidian backend, the `local` backend and the `agent-notes memory` commands are removed.** The commands `init`, `list`, `vault`, `index`, `add`, `size`, `show`, `reset`, `export` and `import` are gone, and `agent-notes memory` now exits 2 with an invalid-choice error. The `strategy` setting (`single-brain` or `per-project`) is removed too. Your notes stay on disk and are not moved or converted: the Obsidian vault, and the `local` notes in `~/.claude/agent-memory/<agent>/`, which is also the folder Claude Code's own agent memory uses. agent-notes no longer reads or writes them through a memory option, and Brain does not import them. To move on, choose Built-in or Brain with `agent-notes config memory`.
+
+- **The skills `obsidian-memory`, `ingest` and `migrate-memory` are removed,** and `requires_memory` is no longer a skill frontmatter key.
+
+- **Older memory hooks and allow entries are removed by the next `agent-notes install`.** Those are the `agent-notes hook memory-bridge` and `agent-notes hook precompact-memory-bridge` hooks, the `Bash(agent-notes memory *)` and `Bash(agent-notes hook memory-bridge)` allow entries, and the Read, Write and Edit entries for the default Obsidian folder (`~/Obsidian/agent-notes/projects/`). Allow entries for a custom Obsidian vault are not removed; delete them from `settings.json` by hand if you no longer want them. Until then the old hook entries stay in `settings.json`. They do no harm: `agent-notes hook <unknown>` prints an error to stderr and exits 0.
+
+### Fixed
+
+- **Session digests skip background-task notices.** A message that starts with `<task-notification` is no longer recorded as a prompt in a session note.
+
+- **The "Update model catalog" workflow sets up Node 24 and zsh before its tests,** as `validate.yml` does. A models test no longer depends on which codex model the committed catalog picks.
+
+## [3.0.0] - 2026-12-12
+
 ### Added
 
 - **One `/review`.** The `review` skill reviews a branch, a pull request (`/review 123`) or the changes since a ref (`/review since main`), and watches open pull requests hourly (`/review loop`). It runs seven reviewers (correctness, security, blast radius, test falsifiability, delivery, standards, spec), verifies every claim against the files, and computes the verdict by code. The security step profiles the repository and skips the attack classes that do not apply. Every finding carries an evidence level (`traced`, `run` or `needs-validation`); a finding that needs validation is listed apart and sets no verdict. When you ask to prove or reproduce, up to five blocking or major findings are also run as small reproductions in a temporary directory. Two agents come with it, `review-step` and `review-prove`. Review only: it never edits code and never posts to GitHub. See the README, section `/review`.

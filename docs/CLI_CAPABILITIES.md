@@ -784,7 +784,7 @@ Add to Claude Desktop config:
 | `alwaysThinkingEnabled` | boolean | false | Enable extended thinking by default |
 | `apiKeyHelper` | string | — | Shell script to generate auth value (sent as `X-Api-Key` and `Authorization: Bearer` headers) |
 | `attribution` | object | `{commit: "🤖 Generated with Claude Code", pr: ""}` | Customize git commit/PR attribution: `{commit: "text", pr: "text"}` |
-| `autoMemoryEnabled` | boolean | true | Enable auto memory (persist learnings across sessions) |
+| `autoMemoryEnabled` | boolean | true | Enable auto memory (persist learnings across sessions). agent-notes writes `false` while its Memory option is Brain, and removes the key from a settings file that still has the brain hooks when Brain is switched off or uninstalled (see README, Memory Storage) |
 | `autoMemoryDirectory` | string | `~/.claude/projects/<project>/memory/` | Custom directory for auto memory (accepts `~/`-expanded paths; not in project settings) |
 | `autoMode` | object | — | Customize auto mode classifier blocking/allowing: `{environment: [], allow: [], soft_deny: []}` (prose rules) |
 | `autoUpdatesChannel` | string | `latest` | Release channel: `stable` (week-old, skip regressions) or `latest` (most recent) |
