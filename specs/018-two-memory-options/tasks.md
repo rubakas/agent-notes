@@ -16,13 +16,13 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: write the spec from the owner's brief, checked against the code at `a01765f`.
   - Acceptance: both files exist. Every code claim in the spec names a file and line that were read. Items not confirmed are listed under Open items.
 
-- [ ] **T05 Digest skips task notifications** (Req 4; SC-004)
+- [x] **T05 Digest skips task notifications** (Req 4; SC-004)
   - Owner: coder. Blocked by: T01.
   - Files: `agent_notes/brain/digest.py` (line 25, `_INJECTED_PREFIXES`); the existing digest test file under `tests/unit/brain/`.
   - Changes: add the prefix `<task-notification` to the list. Add one test with a user message that starts with that tag, and assert it is not a prompt.
   - Acceptance: the new test passes. The suite passes.
 
-- [ ] **T06 CI parity and decoupled models test** (Req 5a, 5b; SC-005 in part)
+- [x] **T06 CI parity and decoupled models test** (Req 5a, 5b; SC-005 in part)
   - Owner: coder. Blocked by: T01.
   - Files: `.github/workflows/update-models.yml` (add the Node 24 setup step and the zsh install step from `validate.yml:22-27`); `tests/unit/commands/test_models_command.py` (line 341).
   - Changes: the catalog workflow gets the same two steps as `validate.yml`. Line 341 stops depending on the codex pick in the committed `seed.json`.
@@ -30,42 +30,42 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase B — Remove and rebuild the memory model (T02, T03, T04)
 
-- [ ] **T02 Remove the Obsidian and local backends, the router, the memory commands, the Obsidian skills and `requires_memory`** (Req 6, 7, 10; D2)
+- [x] **T02 Remove the Obsidian and local backends, the router, the memory commands, the Obsidian skills and `requires_memory`** (Req 6, 7, 10; D2)
   - Owner: coder. Blocked by: T01.
   - Files: the list in `spec.md` Requirements 6, 7 and 10. The removed modules are `agent_notes/memory/obsidian_backend.py`, `local_backend.py`, `memory_router.py`, and the memory command package `agent_notes/memory/commands/` and `agent_notes/commands/memory/`. The skills are `agent_notes/data/skills/obsidian-memory/`, `ingest/` and `migrate-memory/`.
   - Changes: delete the removed code. Remove the `agent-notes memory` subcommand from `cli.py`. Remove the `requires_memory` key and its filter. Keep the brain command and its code. Keep `DEFAULT_VAULT_DIR`.
   - Test files: the grep of `tests/` in `spec.md` (Investigation, Tests) matched 56 files. The ticket note lists each file as delete or update.
   - Acceptance: the grep in `spec.md` Verification finds only the legacy-removal list. The suite passes. Build and validate pass.
 
-- [ ] **T03 Two-option model: built-in value and migration, the review row, the config menu, the folder fix, legacy cleanup, rendered text** (Req 1, 2, 3, 9; SC-001, SC-002, SC-003)
+- [x] **T03 Two-option model: built-in value and migration, the review row, the config menu, the folder fix, legacy cleanup, rendered text** (Req 1, 2, 3, 9; SC-001, SC-002, SC-003)
   - Owner: coder. Blocked by: T02.
   - Files: `agent_notes/domain/state.py` (`MemoryConfig`); `agent_notes/services/state_store.py` (write at `:205`, read at `:256`); `agent_notes/commands/wizard/review.py` (`MEMORY_OPTIONS`, `set_backend`, `memory_row`); `agent_notes/commands/wizard/capabilities.py`; `agent_notes/commands/config.py` (menu and `config show`); `agent_notes/commands/config_review.py` (describe and apply); `agent_notes/commands/wizard/execute.py` (`_memory_line`, `MemoryConfig` construction); `agent_notes/memory/install.py` (cleanup of legacy hooks and allow entries; legacy strings from Requirement 2e); `agent_notes/memory/instructions.py`; `agent_notes/services/rendering.py` (lines 459-462 and the placeholders); `agent_notes/data/agents/shared/guardrails.md`; `agent_notes/data/agents/shared/discoveries.md` and its seven includes (delete).
   - Changes:
-    - Two values: `builtin` and `brain`. Loading `local`, `obsidian`, `none`, `wiki` or an empty value gives `builtin`.
+    - Two values: `builtin` and `brain`. A stored `brain` or `builtin` keeps its path. Every other value (`local`, `obsidian`, `none`, `wiki`, empty, unknown) gives `builtin` with an empty path (Req 2b, lead review round 1).
     - The Brain label drops "(preview)".
     - Set the brain folder only when none is stored (Req 3).
-    - The install and regenerate cleanup removes the legacy hooks and allow entries (Req 2c).
+    - The install and regenerate cleanup removes the legacy hooks and allow entries (Req 2c). Obsidian Read, Write and Edit entries are removed only for the old default root `~/Obsidian/agent-notes/projects/<one folder>/**`; a custom vault's entries stay. Brain folder entries are removed by exact `<root>/**` match for the default and stored brain folders. Never `/`, the home folder or its parents (lead review round 1).
     - Built-in renders no memory text (Req 9a). Brain text stays.
     - Remove the strategy field from the model (Req 2g).
     - Delete `discoveries.md` and its seven includes, and the rendering branch at `services/rendering.py:459-462` (Req 9c).
     - Remove Done Gate items 3 and 4 and anti-pattern 7 from `guardrails.md` (Req 9d).
   - Acceptance: SC-001, SC-002 and SC-003 checked in the sandbox (Verification). The suite passes. Build and validate pass.
 
-- [ ] **T04 Brain turns auto memory off** (Req 8; D1, resolved 2026-12-12)
+- [x] **T04 Brain turns auto memory off** (Req 8; D1, resolved 2026-12-12)
   - Owner: coder. Blocked by: T03.
   - Files: the settings writer that writes `settings.json` (`agent_notes/services/settings_writer.py`, `install_hook` at line 130, or a new key writer next to it); `agent_notes/services/installer.py` (the apply path used by install, regenerate and config, where the brain hooks are installed).
-  - Changes: when Brain is chosen, write `"autoMemoryEnabled": false` into the same `settings.json` as the brain hooks. When the previous backend is Brain and the new choice is built-in, or on uninstall while Brain is on, remove the key. A built-in install that was not previously Brain never writes or removes the key (Req 8d, 8e). Agent files are not changed: `memory: user` stays (Req 8c).
+  - Changes: when Brain is chosen, write `"autoMemoryEnabled": false` into the same `settings.json` as the brain hooks. "The brain was on" means the brain SessionStart hook is present in that settings file; the saved state is not used (Req 8g). When the new choice is built-in, or on uninstall, and the brain was on in that file, remove the key. A built-in install that did not have the brain hooks in that file never writes or removes the key (Req 8d, 8e). Agent files are not changed: `memory: user` stays (Req 8c).
   - Acceptance: with Brain, `settings.json` has `autoMemoryEnabled: false`. Switching to built-in removes the key. A built-in install that was never Brain leaves any user value unchanged. Agent frontmatter is byte-identical to before this ticket. The suite passes.
 
 ## Phase C — Docs, review and release (T07, T08, T09)
 
-- [ ] **T07 Docs, CHANGELOG 3.0.1, regenerate `.claude-plugin`** (Req 11)
+- [x] **T07 Docs, CHANGELOG 3.0.1, regenerate `.claude-plugin`** (Req 11; docs and CHANGELOG done by tech-writer, the `.claude-plugin/agents` regeneration is still the lead's)
   - Owner: tech-writer. Blocked by: T03, T04.
   - Files: `README.md` (lines 23, 229-231, 320-378, 471, 638); `docs/CLI_CAPABILITIES.md`; `docs/ARCHITECTURE.md`; `PRIVACY.md`; `.claude-plugin/README.md` (line 62); the generated `.claude-plugin/agents/` (regenerated by the build script); `CHANGELOG.md`.
   - Changes: remove the Obsidian, `local` and `agent-notes memory` text. Describe the two options. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.0.0] - 2026-12-12` (its entries shipped in 3.0.0, Open item 5). Add a new `## [Unreleased]` above it with this spec's changes. At release (T09) it becomes `## [3.0.1]`.
   - Acceptance: no current doc names Obsidian as a backend or `agent-notes memory` as a command. Older specs and `docs/superpowers` are unchanged. `CHANGELOG.md` has `## [3.0.0] - 2026-12-12` and a new `## [Unreleased]` above it with this spec's changes.
 
-- [ ] **T08 Review round and sandbox verification** (SC-001 to SC-006; Verification)
+- [ ] **T08 Review round and sandbox verification** (SC-001 to SC-006; Verification) — in progress
   - Owner: reviewer and lead. Blocked by: T02, T03, T04, T05, T06, T07.
   - Files: none changed by this ticket, except fixes sent back to the owning ticket.
   - Changes: the reviewer checks the diff against `spec.md`. The lead runs the Verification list in `spec.md`, the sandbox install with a fake `HOME`, and the grep. The lead checks both workflows on the branch.

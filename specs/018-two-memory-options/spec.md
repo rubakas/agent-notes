@@ -86,12 +86,13 @@ Checked 2026-12-12 on `develop` at `a01765f`. Line numbers in this section were 
 ### Requirement 2 — Stored values, migration and legacy cleanup (owner acceptance 2)
 
 - **2a. Stored value.** The built-in value is `builtin`. The state file stores `builtin` for built-in.
-- **2b. Old values load as built-in.** A saved backend of `local`, `obsidian`, `none`, `wiki` or an empty value loads as `builtin`. Loading does not fail. The next save stores `builtin`.
+- **2b. Old values load as built-in.** A stored `brain` or `builtin` keeps its path: a stored `builtin` path is a remembered brain folder, because only 3.0.1 writes `builtin`. Every other value (`local`, `obsidian`, `none`, `wiki`, an empty value or an unknown value) loads as `builtin` with an empty path. Loading does not fail. The next save stores `builtin`. Reason (lead, review round 1, 2026-12-12): otherwise an old Obsidian or local folder was offered and used as the brain folder (review finding, reproduced by the reviewer).
 - **2c. Legacy cleanup on the next install or regenerate.** The install or regenerate removes:
   - the SessionStart hook `agent-notes hook memory-bridge`;
   - the PreCompact hook `agent-notes hook precompact-memory-bridge`;
   - the allow entries `Bash(agent-notes memory *)` and `Bash(agent-notes hook memory-bridge)`;
-  - the Obsidian Read, Write and Edit path entries.
+  - the Read, Write and Edit path entries for the old default Obsidian root `~/Obsidian/agent-notes/projects/<one folder>/**` (the root itself and each one-level folder under it). Entries for a custom vault stay, because the old path is no longer kept in state (lead, review round 1, 2026-12-12).
+  - the brain folder entries, matched exactly as `<root>/**`, for the default brain folder and the stored brain folder. A root that is `/`, the home folder or a parent of the home folder is never used (lead, review round 1, 2026-12-12).
 - **2d. Old hook entries before the next install.** Until the next install, an old hook entry runs a hook name that no longer exists. `agent-notes hook <unknown>` prints `agent-notes hook: unknown hook` to stderr (`agent_notes/commands/hook/__init__.py:60-61`). The memory hook entries are also written through `Hooks.fail_open`, which appends `|| true` (`constants.py:40-43`, `memory/install.py:38-41`; commit `421720f`). A stale entry therefore cannot block a session. The hook names `memory-bridge` and `precompact-memory-bridge` are removed with the Obsidian backend.
 - **2e. Legacy strings.** The cleanup needs the old command strings. They stay as named legacy strings used only by the cleanup code. No other code uses them.
 - **2f. Notes on disk are never touched.** No code path deletes or moves an Obsidian, `local` or memory folder.
@@ -142,9 +143,10 @@ Checked 2026-12-12 on `develop` at `a01765f`. Line numbers in this section were 
   - Subagents (https://code.claude.com/docs/en/sub-agents#enable-persistent-memory): "Subagent memory is part of auto memory: if you turn auto memory off, with the `autoMemoryEnabled` setting or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, the `memory` field has no effect."
 - **8b. Setting on.** When Brain is chosen, agent-notes writes `"autoMemoryEnabled": false` into the same `settings.json` where it installs the brain hooks.
 - **8c. Agents unchanged.** Agents keep `memory: user`. With auto memory off it has no effect. On built-in it is Claude Code's own agent memory. No change to `agent_notes/data/agents/agents.yaml` or `agent_notes/data/templates/frontmatter/claude.py`.
-- **8d. Setting off.** Switching from Brain to built-in, and uninstalling while Brain is on, remove the `autoMemoryEnabled` key. Claude Code's default (on) applies again.
+- **8d. Setting off.** Switching from Brain to built-in, and uninstalling, remove the `autoMemoryEnabled` key from a settings file that still has the brain hooks (see 8g). Claude Code's default (on) applies again.
 - **8e. Untouched by built-in.** A built-in install that was not previously Brain never writes or removes the key. A user's own setting is left alone.
 - **8f. Accepted edge.** A user who set `autoMemoryEnabled` to `false` before choosing Brain gets the default back after switching away. This is accepted (lead, 2026-12-12).
+- **8g. "The brain was on" is per settings file.** For a settings file, "the brain was on" means the brain SessionStart hook, in either form (with or without the fail-open wrapper), is present in that file. The saved state is not used. The key is removed only from a settings file that has that hook. This applies to switching to built-in and to uninstall. It fixes a local-scope case where the user's own key was removed (lead, review round 1, 2026-12-12).
 
 ### Requirement 9 — Rendered text
 
@@ -152,6 +154,7 @@ Checked 2026-12-12 on `develop` at `a01765f`. Line numbers in this section were 
 - **9b. Brain text.** The brain text stays as spec 015 Requirement 10i built it.
 - **9c. Discoveries.** `agent_notes/data/agents/shared/discoveries.md` and its seven includes (coder, devops, integrations, refactorer, tech-writer, test-runner, test-writer) are removed. Rendering keeps them only for Obsidian (`agent_notes/services/rendering.py:459-462`), so no backend renders them after this change (lead, 2026-12-12).
 - **9d. Done Gate.** In `agent_notes/data/agents/shared/guardrails.md`, Done Gate items 3 and 4 (`:18-19`) and anti-pattern 7 (`:9`) are removed. The Done Gate count and numbering in the text are fixed to match.
+- **9e. No `## Memory` section for built-in.** Built-in renders no `## Memory` section in any agent. The heading `## Memory` and the line "Do not duplicate effort" live in the brain text (`agent_notes/memory/instructions.py`). The read-only agents keep their "surface it in your report so the lead can persist it" line. That line is a report instruction, not memory text (lead, review round 1, 2026-12-12).
 
 ### Requirement 10 — Skills, doctor and the `requires_memory` mechanism (owner list, checked)
 
@@ -206,7 +209,8 @@ These are the owner's six acceptance criteria, with the checks that prove each o
 
 - **Legacy cleanup needs the old strings.** Removing the constants without keeping the legacy strings would leave old hooks and allow entries in `settings.json`. Mitigation: Requirement 2e.
 - **Brain turns off Claude Code's auto memory.** `autoMemoryEnabled: false` stops Claude Code from reading or writing its auto memory directory (Requirement 8a). A user who relied on that memory loses it while Brain is chosen. Mitigation: the brain is the one memory for that install; the key is removed on switching away (8d).
-- **Users of Obsidian and `agent-notes memory` lose commands** (D4). Their notes stay on disk, but nothing reads them after 3.0.1. Mitigation: the changelog entry names the removal.
+- **Users of Obsidian and `agent-notes memory` lose commands** (D4). Their notes stay on disk, and agent-notes does not read them after 3.0.1. Mitigation: the changelog entry names the removal. The `local` notes are the exception: see the next risk.
+- **Built-in leaves `~/.claude/agent-memory/<agent>/` in place, and Claude Code may still read it.** That folder is where the old `local` backend wrote, and it is also where Claude Code's own `memory: user` agent memory lives. Under Built-in, Claude Code may still read the files there. agent-notes does not remove or move them. Mitigation: none in code; deleting old folders is the owner's decision (Out of Scope). The changelog entry says so (lead, review round 1, 2026-12-12).
 - **Hook entries call removed subcommands until reinstall.** Mitigation: `|| true` (Requirement 2d).
 - **Test breadth.** About 56 test files match the removal terms. A missed file fails the suite or hides a removed branch. Mitigation: each file is marked delete or update in T02 and T03.
 - **Changelog history.** The 3.0.0 entries that describe removed commands stay under the renamed 3.0.0 section, as released. Mitigation: Requirement 11c.
@@ -229,7 +233,7 @@ Each item is [TO VERIFY] or an owner decision. Each one must be resolved before 
 3. **`agent-notes memory` after removal (Requirement 7f).** Resolved 2026-12-12 (lead). Argparse's invalid-choice error, exit 2. No hook calls it. Stale `memory-bridge` hooks cannot block a session: `agent-notes hook <unknown>` prints to stderr and exits 0 (`agent_notes/commands/hook/__init__.py:60-61`), per Requirement 2d.
 4. **Discoveries include (Requirement 9c).** Resolved 2026-12-12 (lead). `discoveries.md` and its seven includes are removed. Rendering keeps them only for Obsidian (`services/rendering.py:459-462`).
 5. **Unreleased changelog (Requirement 11c).** Resolved 2026-12-12 (lead). Tag `v3.0.0` has the same `## [Unreleased]` section, so those entries shipped in 3.0.0. T07 renames that section to `## [3.0.0] - 2026-12-12` and adds a new `## [Unreleased]` above it with this spec's changes. At release it becomes `## [3.0.1]`.
-6. **Test file count.** Open. The survey count (about 45) differs from the grep count (56). T02 and T03 list each file, so the count is settled by those lists.
+6. **Test file count.** Resolved (lead, review round 1, 2026-12-12): 20 test files deleted, 36 updated for T02-T04 (+2 for T05/T06), 2 new. The survey count (about 45) and the grep count (56) are both superseded by this.
 
 ## Tickets
 
