@@ -51,6 +51,7 @@ agent_notes = [
 
 [tool.setuptools.packages.find]
 where = ["."]
+include = ["agent_notes*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
