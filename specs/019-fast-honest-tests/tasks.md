@@ -1,0 +1,227 @@
+# 019 — Fast and Honest Tests: Tasks
+
+This is the ticket index for `spec.md`. Requirement and Success Criteria numbers refer to `spec.md`.
+
+- Paths are relative to the agent-notes repo root, unless they start with `/private/tmp/` (scratch files, read-only input).
+- Each ticket that changes code ends green: `uv run pytest tests/ -q`, `uv run python -m agent_notes build`, `uv run python -m agent_notes validate`.
+- Tickets do not push, open a PR or create a branch. Pushing and the CI check (SC-008) need the owner's approval (T24).
+- A deleted or merged test is named in the ticket with the test that still covers the behaviour (spec L3).
+- Open items in `spec.md` must be resolved before the ticket that depends on them closes. Each ticket records its result in its report.
+- Owner roles: `coder`, `debugger`, `reviewer`, `tech-writer`, `lead`.
+
+## Phase A — Spec and lock race (T01, T02, T03)
+
+- [x] **T01 Spec** (spec: whole file)
+  - Owner: tech-writer. Blocked by: none.
+  - Files: `specs/019-fast-honest-tests/spec.md`, `specs/019-fast-honest-tests/tasks.md`.
+  - Changes: write the spec from the owner's brief and the 2026-12-12 audit, checked against the code at `b917c3e`.
+  - Acceptance: both files exist. Every code claim names a file and line that were read. Items not confirmed are listed under Open items.
+
+- [ ] **T02 Lock race root cause** (Req 2a; D2)
+  - Owner: debugger. Blocked by: T01.
+  - Files: none changed. Reads `agent_notes/data/skills/review/scripts/pr/run-checks.sh` (`:158`, `:172-188`, `:193-200`, `:210-230`), `agent_notes/data/skills/review/scripts/state.mjs` if it takes part, and `tests/node/review/runChecksLock.test.mjs:217-247`.
+  - Changes: find why two suites ran at once on CI run 48917589383. Write the cause with file and line in the ticket notes.
+  - Acceptance: the cause is named with file and line, and a reproduction is recorded (a loop that fails on the current code). No code is changed.
+
+- [ ] **T03 Lock race fix** (Req 2b, 2c; D2)
+  - Owner: coder. Blocked by: T02.
+  - Files: `agent_notes/data/skills/review/scripts/pr/run-checks.sh`; `agent_notes/data/skills/review/scripts/state.mjs` only if T02 names it. The stress test `tests/node/review/runChecksLock.test.mjs:217-247` is not changed.
+  - Changes: fix the cause. Keep the stale-holder check at `run-checks.sh:182-186`.
+  - Acceptance: `runChecksLock.test.mjs` passes 20 runs in a row locally. The Node suite passes. Mutation 5 in `spec.md` Verification (remove the stale-holder check) still fails the suite. The stress test diff is empty.
+
+## Phase B — Hermetic suite (T04, T05, T06)
+
+- [ ] **T04 Session build and build copies** (Req 1a, 1b, 1c; C-1, C-2)
+  - Owner: coder. Blocked by: T01.
+  - Files: `tests/conftest.py` (`pytest_configure` `:20-29`, `pytest_sessionstart` `:40-53`); `tests/functional/brain/test_switch_memory.py` (`Sandbox`, `:18-29`); `tests/functional/test_install_review_pty.py` (`:5` docstring and its build call).
+  - Changes: the session build runs with HOME and XDG_CONFIG_HOME set to a session scratch folder. A copy of `agent_notes/` (without `dist/`) is made once per session. `Sandbox` and the PTY test run from that copy.
+  - Acceptance: after `uv run pytest tests/ -q` with Brain configured in the real HOME, `agent_notes/dist` equals the output of a blank-HOME `agent-notes build` (sha of the tree). The two subprocess tests pass. Output of the run is shown in the ticket.
+
+- [ ] **T05 Stale fixtures and the machine-dependent catalog test** (Req 1d, 1e; C-5, C-9)
+  - Owner: coder. Blocked by: T01.
+  - Files: the 23 literal `"backend": "local"` fixtures in these files: `tests/functional/commands/test_config_command.py`, `test_doctor_command.py`, `test_doctor_fix_safety.py`, `test_info_command.py`, `test_install_flags_confirm.py`, `test_regenerate_command.py`, `test_uninstall_command.py`; `tests/unit/commands/test_build_fails_loudly.py`, `test_config_role_model_index.py`, `test_config_wizard_non_fatal.py`, `test_doctor_brain.py`, `test_install_state_fail_closed.py`, `test_regenerate_fresh_package.py`, `test_set_role.py`; `tests/unit/services/test_generate_agent_files_pins.py`. Also `tests/unit/services/test_installer_credential_guard.py` (8 lines, after reading `_install_session_hook`). `tests/unit/registries/test_catalog_class_tiers.py:21`.
+  - Changes: `"local"` becomes `"builtin"`. Line 21 passes `overrides_path=` a path that does not exist (`catalog_loader.py:249-251`).
+  - Acceptance: `grep -rn '"backend": "local"' tests/` finds nothing. The suite passes. The catalog test passes with a user override file present in the test's `USER_OVERRIDES_PATH`.
+
+- [ ] **T06 Node cleanup flake** (Req 1f; C-7)
+  - Owner: coder. Blocked by: T01 and the root-cause check in `spec.md` Open items 1.
+  - Files: `tests/node/review/captureHostile.test.mjs` (`:64` cleanup).
+  - Changes: add the retry option to the cleanup once Open item 1 names the source of ENOTEMPTY. If the source is something else, change that instead and record it.
+  - Acceptance: the 1100-file test (`:497-520`) passes 20 runs in a row.
+
+## Phase C — CI (T07, T08)
+
+- [ ] **T07 Node marker** (Req 3b)
+  - Owner: coder. Blocked by: T01.
+  - Files: `tests/integration/review/test_review_node.py` (add `pytestmark = pytest.mark.node`); `pyproject.toml` (`markers` list, `:59-62`).
+  - Changes: register the `node` marker. Mark the module.
+  - Acceptance: `uv run pytest tests/ -q -m node` runs the wrapper tests. `uv run pytest tests/ -q` still runs them. `uv run pytest tests/ -q -m "not node and not requires_network and not requires_clean_repo and not requires_build"` does not run them and does not run `requires_build` tests.
+
+- [ ] **T08 CI workflows** (Req 3a, 3c, 3d, 3e, 3f, 3g, 3h, 3j; D5; SC-001, SC-006)
+  - Owner: coder. Blocked by: T07.
+  - Files: `.github/workflows/validate.yml`; `.github/workflows/update-models.yml` (`:18-20`, `:22`, `:61-67`); `tests/unit/scripts/test_catalog_gate.py` (`:133-136`) only if the step order or versions change.
+  - Changes:
+    - `validate.yml`: `concurrency:` block (group by workflow and ref, cancel in progress). Checkout with `fetch-depth: 0`. setup-uv with `enable-cache: true`. Node 24 kept. zsh install removed from the `test` job. `-q` in place of `-v`. The `test` job runs `-m "not node and not requires_network and not requires_clean_repo and not requires_build"`. The build and validate steps stay.
+    - New `node-review` job (Python 3.13): checkout with `fetch-depth: 0`, setup-uv with cache, `uv sync`, Node 24, zsh install, `uv run pytest tests/ -q -m node`.
+    - `update-models.yml`: checkout with `fetch-depth: 0`. setup-uv with `enable-cache: true`. The test step is unchanged.
+  - Acceptance: both files parse (`python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))"` with the file path). `test_catalog_gate.py` passes. The CI run on the branch is green after the owner pushes (T24).
+
+## Phase D — Product changes (T09, T10)
+
+- [ ] **T09 YAML loader** (Req 4a; D3a)
+  - Owner: coder. Blocked by: T01.
+  - Files: `agent_notes/registries/_base.py` (`:5` import, `:11` `safe_load`); a new test file under `tests/unit/registries/`.
+  - Changes: `getattr(yaml, "CSafeLoader", yaml.SafeLoader)` in place of `yaml.safe_load`. The new test loads every YAML file under `agent_notes/data/` with both loaders and asserts the results are equal.
+  - Acceptance: the new test passes. The suite passes. `agent-notes build` output is unchanged (sha of `agent_notes/dist` before and after the change).
+
+- [ ] **T10 Exported `main` and grace knob** (Req 4b, 4c; D3b, D3c)
+  - Owner: coder. Blocked by: T03 (both edit `run-checks.sh` and the engine).
+  - Files: `agent_notes/data/skills/review/scripts/report.mjs` (`:903`); `agent_notes/data/skills/review/scripts/check.mjs` (`:529`); `agent_notes/data/skills/review/scripts/pr/run-checks.sh` (`:11`, `:71`, `:97`, `:139-151`); the generated engine (rebuilt with `engine/build.mjs`); a test that asserts the default grace is 5 (in `tests/node/review/`, the ticket picks the file).
+  - Changes: `export function main`. `RUN_CHECKS_KILL_GRACE_SECONDS` replaces both 5 s graces, default 5. Comments updated.
+  - Acceptance: `test_generated_engine_is_current` passes (`tests/integration/review/test_review_node.py:39-44`). The grace default test passes and fails if the default changes. The Node suite passes.
+
+## Phase E — Speed (T11 to T14)
+
+- [ ] **T11 World template** (Req 5a; spec area 4 F1)
+  - Owner: coder. Blocked by: T04.
+  - Files: `tests/functional/commands/cleanup_world.py` (`:17-32`); a new `tests/functional/commands/conftest.py`; the 13 files that use `World(`: `test_install_fresh_render.py`, `test_install_flags_idempotent.py`, `test_upgrade_replaces_old_review.py`, `test_synced_skills_protection.py`, `test_synced_protection_everywhere.py`, `test_copy_reinstall_renamed_reference_files.py`, `test_uninstall_safe.py`, `test_review_confirm_removals.py`, `test_install_honest_backups.py`, `test_install_flags_confirm.py`, `test_install_error_paths.py`, `test_install_cleanup_placement_order.py`, `test_build_prunes_dist.py` (all under `tests/functional/commands/`).
+  - Changes: one dist build per session into a template folder. Each `World` copies the template. The `world` fixture is shared through the new `conftest.py`. Assertions do not change.
+  - Acceptance: the suite passes. The functional commands time falls (recorded in T22).
+
+- [ ] **T12 Brain tests** (Req 5b, 5c, 5d; L5; SC-009)
+  - Owner: coder. Blocked by: T04 (both edit `tests/conftest.py`).
+  - Files: `tests/conftest.py` (`make_repo` `:88-97`, `brain_env` `:131-147`); `tests/unit/commands/test_brain_command.py` (`:186-196`, 30 notes); `tests/unit/brain/test_redact.py` (`:139`, 50_000 characters).
+  - Changes: `make_repo` copies a template repo built once per session. The output-cap test writes 30 notes. The redact linearity test uses 50_000 characters.
+  - Acceptance: the suite passes. The output-cap test fails when `OUTPUT_CAP` (`agent_notes/brain/recall.py:9`) is removed (checked in T22). The redact test fails on a planted quadratic pattern at the smaller size (checked in T22).
+
+- [ ] **T13 Node repo and env templates** (Req 5e, 5f, 5g; spec area 5 S1, S2, S4)
+  - Owner: coder. Blocked by: T10.
+  - Files: `tests/node/review/capture.test.mjs` (`twoCommitRepo`, `:97`, 47 call sites); `tests/node/review/prepare.test.mjs` (`makeEnv`, `:36`); `tests/node/review/batch.test.mjs` (`makeEnv`, `:21`); `tests/node/review/state.test.mjs`.
+  - Changes: one template per file, copied with `cpSync`. Tests that call `check.mjs` or `report.mjs` through `node` call `main` in-process. Each end-to-end CLI test keeps one spawn. The list of kept spawns goes in the ticket.
+  - Acceptance: the Node suite passes. A `set-url` is used only where Open item 8 confirms it does not change what is measured. Per-file times are recorded (T22).
+
+- [ ] **T14 Node lock test speed** (Req 5h, 5i, 5j; spec area 5 S6, S7, S8)
+  - Owner: coder. Blocked by: T03, T10.
+  - Files: `tests/node/review/runChecksLock.test.mjs` (`:256` `pauseFor(1200)`, `:257` grace 1 s, holder pauses at `:108`, `:126`, `:137`, `:310`, `:324`). The stress test at `:217-247` is not changed.
+  - Changes: the old-lock test sets the lock directory's mtime into the past with `utimesSync` (`:256`). The grace knob replaces the 5 s wait. Holder pauses are shortened only where at least 0.5 s margin remains (L5).
+  - Acceptance: the lock file passes 20 runs in a row. The diff touches no line in `:217-247`. Each change to a pause is recorded with its margin.
+
+## Phase F — Size (T15 to T17)
+
+- [ ] **T15 Unit deletions and rewrites** (Req 6a, 6d, 6e, 6f; C-4, D2, G3)
+  - Owner: coder. Blocked by: T01.
+  - Files and changes:
+    - `tests/unit/services/test_state_store.py` `:255-263`: rewrite without the sleep. The test fails if `updated_at` is not refreshed (`agent_notes/services/state_store.py:72-76`). Covering test: itself.
+    - `tests/unit/cost/test_opencode_backend_pricing.py` `:60-73`: delete. Covering test: `:75` `test_opencode_run_uses_normalized_model` (confirm it asserts the Opus rate first, Open item 5).
+    - `tests/unit/services/test_deletion_safety.py` `:397-402`: delete. Covering test: `tests/unit/services/test_install_ownership.py:247-251`.
+    - `tests/unit/commands/test_guard_credentials.py` `:622`, `:630`, `:642`: delete. Covering tests: `:338`, `:341`, `:377`. `:646` stays.
+    - `tests/unit/brain/test_redact.py` `:70-75`: delete. Covering test: `:133-142` (inputs at `:136`).
+  - Acceptance: each deletion has its covering test named in the ticket. The suite passes. Test count and line totals are recorded.
+
+- [ ] **T16 Cost pins, version pin and plugin guard** (Req 6b, 6c, 6g; C-4, C-6, L4)
+  - Owner: coder. Blocked by: T01 (and T11 for `test_plugins_cli.py` if it uses the template).
+  - Files and changes:
+    - `tests/unit/cost/test_cache_write_pricing.py` `:52-68`: delete the three literal rate pins. Covering test: named in the ticket (Open item 6). If none exists, keep the pins and say so.
+    - `tests/unit/cost/test_hook_constant.py` `:22-30`: delete. Covering test: the cost-report CLI test (name in Open item 5). `:14-20` stay.
+    - `tests/unit/scripts/test_review_eval.py` `:843-851`: delete (L4).
+    - `tests/integration/install/test_install_methods.py` `:38-39`: replace `== "2.3.0"` with a format check (`^\d+\.\d+\.\d+$`). Move `:23-35` out of the `requires_build` module.
+    - `tests/functional/commands/test_plugins_cli.py` `:256-289` (`TestHermeticityGuard`), and `_real_home_config` (`:51-53`) if unused. Covering test: the autouse guard at `tests/conftest.py:66-85`.
+  - Acceptance: each deletion is named with its covering test. The version format test passes. The two pyproject tests run without `-m requires_build`. The suite passes.
+
+- [ ] **T17 Unverified audit items, area 1 and area 2** (spec Open items 11 and 12)
+  - Owner: coder, then reviewer. Blocked by: T01.
+  - Files: the files named in spec Open items 11 and 12 (area 1 `tests/unit/services/`; area 2 `tests/unit/commands/`, `tests/unit/test_import_health.py`, `tests/unit/registries/test_cli_registry.py`, the memory tests named in Open item 12).
+  - Changes: the coder reads each cited line first and applies the change only if the claim holds. For each item the coder records applied (with the covering test) or dropped (with the reason). The reviewer checks the recorded results.
+  - Acceptance: each Open item 11 and 12 has a recorded result: applied (with covering test) or dropped (with reason). The suite passes.
+
+- [ ] **T18 Unverified audit items, area 3 and area 4** (spec Open items 13 and 14)
+  - Owner: coder, then reviewer. Blocked by: T01.
+  - Files: the files named in spec Open items 13 and 14 (`tests/unit/scripts/`, `tests/unit/cost/`, `tests/unit/registries/`, `tests/unit/plugins/`, `tests/unit/claude/`, `tests/functional/brain/`, `tests/functional/commands/`).
+  - Changes: as T17 (read first, record applied or dropped per item, reviewer checks). Price-related deletions follow D4. Keep the dated-glob rows, the legacy-rate rows and the unknown-id fallback tests.
+  - Acceptance: each Open item 13 and 14 has a recorded result. The suite passes. The catalog workflow test run (`update-models.yml`) is not made to fail by any deletion (checked with a local catalog change).
+
+- [ ] **T19 Unverified audit items, area 5** (spec Open items 15)
+  - Owner: coder, then reviewer. Blocked by: T13, T14.
+  - Files: `tests/node/review/captureHostile.test.mjs` (`:979-990` loop), `tests/node/review/capture.test.mjs`, the files named in Open item 15.
+  - Changes: as T17 (read first, record applied or dropped per item, reviewer checks). Do not change the lock, hostile-input or confinement tests unless the item is an exact duplicate (L1).
+  - Acceptance: each Open item 15 has a recorded result. The Node suite passes.
+
+## Phase G — Parallel runs (T20, T21)
+
+- [ ] **T20 Add pytest-xdist** (Req 7a, 7b; D1)
+  - Owner: coder. Blocked by: T04, T05, T16, T11 (the session build and the shared build copies must be done first).
+  - Files: `pyproject.toml` (`[project.optional-dependencies] dev` `:34-35`, `[dependency-groups] dev` `:37-38`); `uv.lock`; `tests/integration/install/test_install_methods.py` (the wheel build at `:15-18` builds into a temp folder, not `REPO_ROOT/dist`).
+  - Changes: add `pytest-xdist` to both dev lists. Regenerate `uv.lock`. Change the wheel build to a temp folder.
+  - Acceptance: `uv run pytest tests/ -n auto -q` passes. `uv run pytest tests/ -q` passes. No file under `dist/` or `agent_notes/dist/` changes during either run (sha check).
+
+- [ ] **T21 Parallel CI job** (Req 3i, 7c, 7d)
+  - Owner: coder. Blocked by: T20, T08.
+  - Files: `.github/workflows/validate.yml` (the `test` job's pytest command).
+  - Changes: add `-n auto` to the `test` job.
+  - Acceptance: the workflow parses. The parallel and serial local runs both pass (7d).
+
+## Phase H — Proof and docs (T22, T23, T24)
+
+- [ ] **T22 Measurements and mutation checks** (Verification; SC-001 to SC-007, SC-009)
+  - Owner: reviewer. Blocked by: T03, T04, T05, T06, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21.
+  - Files: none changed. Scratch output goes to `/private/tmp/claude-501/s/563006346515/scratchpad/`.
+  - Changes:
+    - Run the baseline in a `git worktree` at `b917c3e` and the final suite at the branch tip, on the same machine, with the commands of spec Open item 20 (serial and with `-n auto`). The Node suite uses `node --test <file>` per file with a scratch HOME.
+    - Node suite wall time and per-file times.
+    - CI job times from `gh run view`, after T24.
+    - Test count and total line count before and after (SC-005).
+    - Zero CI skips for review-eval tests (SC-006), checked on the CI log.
+    - Hermetic dist sha check (SC-007).
+    - Mutation checks from `spec.md` Verification, items 1 to 5. Each is made on a scratch branch and reverted. Each must fail the suite.
+  - Acceptance: a table of before and after numbers, with the command used for each. Each mutation shows a failing test name. Any missed target is reported with the measured number and reason.
+
+- [ ] **T23 Docs and changelog** (Req 8a, 8b, 8c)
+  - Owner: tech-writer. Blocked by: T21, T22.
+  - Files: `README.md` (`:515`, `:533`, `:581`); `CHANGELOG.md` (`## [Unreleased]`, `:5`).
+  - Changes: one line in the README test instructions for `-m node` and `-n auto`. A changelog entry under `## [Unreleased]` that names the hermetic build, the CI job split, the lock race fix, the YAML loader and the grace knob. `docs/superpowers` and older specs are not changed.
+  - Acceptance: the changelog entry exists. README lines name the commands that work. No file outside `README.md` and `CHANGELOG.md` changes in this ticket.
+
+- [ ] **T24 CI green twice** (SC-008)
+  - Owner: lead. Blocked by: T22, T23, and the owner's approval to push.
+  - Files: none changed by this ticket.
+  - Changes: after the owner approves, push the branch and wait for two green `validate.yml` runs in a row.
+  - Acceptance: two consecutive green runs on the branch. Job times recorded for T22.
+
+## Dependencies
+
+| Ticket | Blocked by |
+|---|---|
+| T01 | — |
+| T02 | T01 |
+| T03 | T02 |
+| T04 | T01 |
+| T05 | T01 |
+| T06 | T01, spec Open item 1 |
+| T07 | T01 |
+| T08 | T07 |
+| T09 | T01 |
+| T10 | T03 |
+| T11 | T04 |
+| T12 | T04 |
+| T13 | T10 |
+| T14 | T03, T10 |
+| T15 | T01 |
+| T16 | T01 (T11 for `test_plugins_cli.py` if it uses the template) |
+| T17 | T01 |
+| T18 | T01 |
+| T19 | T13, T14 |
+| T20 | T04, T05, T11, T16 |
+| T21 | T08, T20 |
+| T22 | T03 to T21 |
+| T23 | T21, T22 |
+| T24 | T22, T23, owner approval to push |
+
+**Order:**
+1. T01 (done).
+2. T02, T04, T05, T07, T09, T15 in any order after T01. T06 after spec Open item 1.
+3. T03 after T02. T08 after T07. T12 and T11 after T04.
+4. T10 after T03. T13 and T14 after T10.
+5. T16, T17, T18, T19 after their Open items are read.
+6. T20 after T04, T05, T11 and T16. T21 after T08 and T20.
+7. T22 after everything above. T23 after T21 and T22.
+8. T24 only after the owner approves the push.
