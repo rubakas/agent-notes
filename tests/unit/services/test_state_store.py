@@ -255,12 +255,15 @@ class TestSaveState:
     def test_save_updates_updated_at_for_global(self, monkeypatch, tmp_path):
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
         state = _make_state_with_global()
-        old_updated_at = state.global_install.updated_at
-        import time; time.sleep(1.1)
+        old_updated_at = "2000-01-01T00:00:00Z"
+        state.global_install.updated_at = old_updated_at
         save_state(state)
         loaded = load_state()
-        # updated_at should have been refreshed
-        assert loaded.global_install.updated_at >= old_updated_at
+        # updated_at should have been refreshed to the current time
+        assert loaded.global_install.updated_at != old_updated_at
+        from datetime import datetime, timezone
+        saved_at = datetime.strptime(loaded.global_install.updated_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        assert abs((datetime.now(timezone.utc) - saved_at).total_seconds()) < 60
 
     def test_save_does_not_leave_tmp_file_on_success(self, monkeypatch, tmp_path):
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))

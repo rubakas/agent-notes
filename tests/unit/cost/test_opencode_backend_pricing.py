@@ -57,21 +57,6 @@ def _make_opencode_db(tmp_path: Path, model: str, inp: int = 1_000_000, outp: in
 # ── tests ─────────────────────────────────────────────────────────────────────
 
 class TestOpencodeBackendNormalizesModel:
-    def test_opus_dash_form_uses_opus_rate_not_legacy(self, tmp_path):
-        """claude-opus-4-8 (dash form) must resolve to the $5/M Opus rate, not $15/M legacy."""
-        opus_price = _pricing.get_price("claude-opus-4-8")
-        legacy_price = _pricing.get_price("claude-opus-4-1")
-
-        # Sanity: confirm we have distinct pricing tiers to differentiate
-        assert opus_price["in"] < legacy_price["in"], (
-            "Test precondition failed: expected Opus 4.8 cheaper than legacy Opus"
-        )
-
-        actual_price = _pricing.get_price("claude-opus-4-8")
-        assert actual_price["in"] == opus_price["in"], (
-            f"'claude-opus-4-8' priced at {actual_price['in']} instead of {opus_price['in']}"
-        )
-
     def test_opencode_run_uses_normalized_model(self, tmp_path, capsys):
         """Integration: _opencode_backend.run() prices opus-4-8 at the Opus rate end-to-end."""
         from agent_notes.cost import _opencode_backend

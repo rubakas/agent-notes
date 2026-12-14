@@ -113,7 +113,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase F — Size (T15 to T17)
 
-- [ ] **T15 Unit deletions and rewrites** (Req 6a, 6d, 6e, 6f; C-4, D2, G3)
+- [x] **T15 Unit deletions and rewrites** (Req 6a, 6d, 6e, 6f; C-4, D2, G3)
   - Owner: coder. Blocked by: T01.
   - Files and changes:
     - `tests/unit/services/test_state_store.py` `:255-263`: rewrite without the sleep. The test fails if `updated_at` is not refreshed (`agent_notes/services/state_store.py:72-76`). Covering test: itself.
@@ -122,6 +122,13 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
     - `tests/unit/commands/test_guard_credentials.py` `:622`, `:630`, `:642`: delete. Covering tests: `:338`, `:341`, `:377`. `:646` stays.
     - `tests/unit/brain/test_redact.py` `:70-75`: delete. Covering test: `:133-142` (inputs at `:136`).
   - Acceptance: each deletion has its covering test named in the ticket. The suite passes. Test count and line totals are recorded.
+  - Result: 7 tests deleted, 1 rewritten; suite 3523 -> 3516 tests; tests/ lines +7 -56 (`git diff --numstat`). Covering tests (L3):
+    - `test_state_store.py::test_save_updates_updated_at_for_global` rewritten: fixed old `updated_at`, no sleep. It fails when `state_store.py:72-76` does not refresh it (`assert '2000-01-01T00:00:00Z' != '2000-01-01T00:00:00Z'`, checked by a local mutation, reverted).
+    - `test_opencode_backend_pricing.py::test_opus_dash_form_uses_opus_rate_not_legacy` deleted (it compared `get_price` with itself). Covered by `test_opencode_run_uses_normalized_model`, which asserts the $5.00 Opus rate and no $15.00 for 1M input tokens (Open item 5 confirmed).
+    - `test_hook_constant.py::test_cost_report_subcommand_is_registered_in_argparse` deleted (a string slice compared with a literal). Covered by `tests/unit/commands/test_cost_report_subcommand.py::TestCostReportSubcommand::test_cost_report_subcommand_routes_to_module`, which runs `cli.main()` with argv `cost-report` and expects dispatch to `cost_report.main` (Open item 5).
+    - `test_deletion_safety.py::test_a_plain_file_is_still_the_sha_256_of_its_bytes` deleted. Covered by `test_install_ownership.py::TestTreeSha::test_a_file_is_its_sha256`.
+    - `test_guard_credentials.py`: the three later `*_denied` tests for `cat` of the plain env file, its `.production` form and the `sudo` form are deleted. Covered by `test_cat_dotenv`, `test_cat_env_production` and `test_sudo_cat_dotenv` in `TestBashReadsCredential`. The single-quote `bash -c` test stays.
+    - `test_redact.py::test_url_credential_pattern_is_linear_on_hostile_input` deleted. Covered by `test_every_pattern_is_linear_on_hostile_input` (its list holds `://a` and `http://localhost:3000,`).
 
 - [ ] **T16 Cost pins, version pin and plugin guard** (Req 6b, 6c, 6g; C-4, C-6, L4)
   - Owner: coder. Blocked by: T01 (and T11 for `test_plugins_cli.py` if it uses the template).

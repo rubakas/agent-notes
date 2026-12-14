@@ -617,17 +617,9 @@ class TestBashReadsCredential:
         assert not _bash_reads_credential("jq -r '.key' data.json")
 
     # --- Commands that MUST still be denied (belt-and-suspenders) ---
-    def test_cat_dot_env_denied(self):
-        # Plain cat of .env — must remain denied
-        assert _bash_reads_credential("cat .env")
-
     def test_cat_dot_env_quoted_denied(self):
         # Quoted .env — must remain denied
         assert _bash_reads_credential('cat ".env"')
-
-    def test_cat_dot_env_production_denied(self):
-        # Env file with environment suffix — must remain denied
-        assert _bash_reads_credential("cat .env.production")
 
     def test_cat_id_rsa_key_denied(self):
         # Real key file with non-empty stem — must remain denied
@@ -636,10 +628,6 @@ class TestBashReadsCredential:
     def test_cat_server_pem_denied(self):
         # Real PEM certificate with non-empty stem — must remain denied
         assert _bash_reads_credential("cat server.pem")
-
-    def test_sudo_cat_dot_env_denied(self):
-        # sudo prefix must not bypass the guard for .env
-        assert _bash_reads_credential("sudo cat .env")
 
     def test_bash_c_cat_dot_env_denied(self):
         # subshell -c form must not bypass the guard for .env

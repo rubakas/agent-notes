@@ -394,13 +394,6 @@ class TestTreeShaCoversEveryEntry:
 
         assert self._finishes(tmp_path / "pipe") != tree_sha(tmp_path / "empty")
 
-    def test_a_plain_file_is_still_the_sha_256_of_its_bytes(self, tmp_path):
-        import hashlib
-        f = tmp_path / "f.md"
-        f.write_bytes(b"hello")
-
-        assert tree_sha(f) == hashlib.sha256(b"hello").hexdigest()
-
 
 class TestBackups:
     def test_a_directory_backup_keeps_symlinks_as_symlinks(self, env, tmp_path):

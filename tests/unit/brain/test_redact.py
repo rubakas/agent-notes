@@ -67,14 +67,6 @@ def test_assignments_mid_line_are_redacted():
     assert "FOO_KEY=[REDACTED:env-assignment]" in text
 
 
-def test_url_credential_pattern_is_linear_on_hostile_input():
-    import time
-    for hostile in ("://a" * 100_000, "http://localhost:3000," * 20_000):
-        start = time.monotonic()
-        redact(hostile)
-        assert time.monotonic() - start < 1.0
-
-
 def test_url_credentials_are_still_redacted():
     text, count = redact("clone https://user:fake-pw@host.example/x.git now")
     assert "fake-pw" not in text and count == 1
