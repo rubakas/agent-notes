@@ -60,7 +60,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: `uv run pytest tests/ -q -m node` runs the wrapper tests. `uv run pytest tests/ -q` still runs them. `uv run pytest tests/ -q -m "not node and not requires_network and not requires_clean_repo and not requires_build"` does not run them and does not run `requires_build` tests.
   - Result: `node` marker registered and set as `pytestmark` in the wrapper. `-m node` runs 3 passed, 1 skipped; the full-marker `-m` string collects 3504/3522 and none of the wrapper or `test_install_methods` tests; a plain collect still includes the wrapper (3 tests).
 
-- [ ] **T08 CI workflows** (Req 3a, 3c, 3d, 3e, 3f, 3g, 3h, 3j; D5; SC-001, SC-006)
+- [x] **T08 CI workflows** (Req 3a, 3c, 3d, 3e, 3f, 3g, 3h, 3j; D5; SC-001, SC-006)
   - Owner: coder. Blocked by: T07.
   - Files: `.github/workflows/validate.yml`; `.github/workflows/update-models.yml` (`:18-20`, `:22`, `:61-67`); `tests/unit/scripts/test_catalog_gate.py` (`:133-136`) only if the step order or versions change.
   - Changes:
@@ -68,6 +68,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
     - New `node-review` job (Python 3.13): checkout with `fetch-depth: 0`, setup-uv with cache, `uv sync`, Node 24, zsh install, `uv run pytest tests/ -q -m node`.
     - `update-models.yml`: checkout with `fetch-depth: 0`. setup-uv with `enable-cache: true`. The test step is unchanged.
   - Acceptance: both files parse (`python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))"` with the file path). `test_catalog_gate.py` passes. The CI run on the branch is green after the owner pushes (T24).
+  - Result: `validate.yml` has the concurrency block, `fetch-depth: 0`, `enable-cache: true`, `-q` with the full `-m` string, no zsh in `test`, and a new `node-review` job. `update-models.yml` has `fetch-depth: 0` and `enable-cache: true`; step order and versions are unchanged, so `test_catalog_gate.py` is unchanged and passes (12). Local runs of the two job commands: Python `3504 passed, 1 skipped, 18 deselected`; Node `3 passed, 1 skipped, 3519 deselected`. CI itself is unchecked until T24.
 
 ## Phase D — Product changes (T09, T10)
 
