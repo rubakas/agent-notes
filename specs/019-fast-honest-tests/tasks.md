@@ -53,11 +53,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase C — CI (T07, T08)
 
-- [ ] **T07 Node marker** (Req 3b)
+- [x] **T07 Node marker** (Req 3b)
   - Owner: coder. Blocked by: T01.
   - Files: `tests/integration/review/test_review_node.py` (add `pytestmark = pytest.mark.node`); `pyproject.toml` (`markers` list, `:59-62`).
   - Changes: register the `node` marker. Mark the module.
   - Acceptance: `uv run pytest tests/ -q -m node` runs the wrapper tests. `uv run pytest tests/ -q` still runs them. `uv run pytest tests/ -q -m "not node and not requires_network and not requires_clean_repo and not requires_build"` does not run them and does not run `requires_build` tests.
+  - Result: `node` marker registered and set as `pytestmark` in the wrapper. `-m node` runs 3 passed, 1 skipped; the full-marker `-m` string collects 3504/3522 and none of the wrapper or `test_install_methods` tests; a plain collect still includes the wrapper (3 tests).
 
 - [ ] **T08 CI workflows** (Req 3a, 3c, 3d, 3e, 3f, 3g, 3h, 3j; D5; SC-001, SC-006)
   - Owner: coder. Blocked by: T07.
