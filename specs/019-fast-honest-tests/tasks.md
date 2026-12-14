@@ -17,17 +17,19 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: write the spec from the owner's brief and the 2026-12-12 audit, checked against the code at `b917c3e`.
   - Acceptance: both files exist. Every code claim names a file and line that were read. Items not confirmed are listed under Open items.
 
-- [ ] **T02 Lock race root cause** (Req 2a; D2)
+- [x] **T02 Lock race root cause** (Req 2a; D2)
   - Owner: debugger. Blocked by: T01.
   - Files: none changed. Reads `agent_notes/data/skills/review/scripts/pr/run-checks.sh` (`:158`, `:172-188`, `:193-200`, `:210-230`), `agent_notes/data/skills/review/scripts/state.mjs` if it takes part, and `tests/node/review/runChecksLock.test.mjs:217-247`.
   - Changes: find why two suites ran at once on CI run 48917589383. Write the cause with file and line in the ticket notes.
   - Acceptance: the cause is named with file and line, and a reproduction is recorded (a loop that fails on the current code). No code is changed.
+  - Result: root cause (debugger, 2026-12-15): in `run-checks.sh`, `take_lock`'s `mkdir "$lock"` ran outside the `.takeover` mutex, which only excluded other reapers. `reap_stale` re-judged under the mutex and then ran `rm -rf "$lock"` on whatever was at the path by then. Interleaving: the holder releases (`rm -rf`) while reaper P1 holds the mutex; P1's re-judge reads the dying holder (`kill -0` ok, `ps -o lstart=` empty so the start differs, pgid dead) and finds it stale; P2 mkdirs a fresh lock and writes its files; P1's `rm -rf` deletes P2's fresh lock; P1 mkdirs, so two suites run. Repro: 6 copies of the six-starter test at once plus 14 busy loops (`scratchpad/t02/stress.sh`): the original failed in 6 of 12 copies (1 with the CI message, 5 with a missing `pid.tmp`). Also the comment above `reap_stale` was misleading.
 
-- [ ] **T03 Lock race fix** (Req 2b, 2c; D2)
+- [x] **T03 Lock race fix** (Req 2b, 2c; D2)
   - Owner: coder. Blocked by: T02.
   - Files: `agent_notes/data/skills/review/scripts/pr/run-checks.sh`; `agent_notes/data/skills/review/scripts/state.mjs` only if T02 names it. The stress test `tests/node/review/runChecksLock.test.mjs:217-247` is not changed.
   - Changes: fix the cause. Keep the stale-holder check at `run-checks.sh:182-186`.
   - Acceptance: `runChecksLock.test.mjs` passes 20 runs in a row locally. The Node suite passes. Mutation 5 in `spec.md` Verification (remove the stale-holder check) still fails the suite. The stress test diff is empty.
+  - Result: creating the lock (mkdir plus the pr/lstart/started/pid files) and judging and removing a stale one now run under the same `.takeover` mutex (`reap_stale` became `take_mutex`/`drop_mutex`). A starter that cannot get the mutex sleeps 0.02 s and retries without counting toward `waited`, printing "waiting" or exiting 4. A live pid whose start time cannot be read is not stale. The 30 s mutex breaker, stale-holder check, no-pid grace, exit codes and `RUN_CHECKS_WAIT_SECONDS` are unchanged; comments updated. Stress (6 copies + 14 busy loops): fixed 0 failed in 3 batches (18 copies), pre-fix 3 of 12 copies failed in 2 batches. `runChecksLock.test.mjs` 20 of 20 passes in a row (machine loaded, load average about 20). Mutation 5 (delete the live-holder check) fails `six starters on a lock whose holder is dead, twenty rounds`. The test file is unchanged.
 
 ## Phase B — Hermetic suite (T04, T05, T06)
 

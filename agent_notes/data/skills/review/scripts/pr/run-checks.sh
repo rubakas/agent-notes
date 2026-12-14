@@ -19,9 +19,10 @@
 # and polls until the lock is free. The lock names the script (pid and start time) and the group of the command that is
 # running (pgid); it is held while the script is alive or any process of that group is, so a suite that outlives a killed
 # script still holds it. It is stale, and taken over, only when both are gone; a lock directory with no pid file (its
-# creator died before writing it) is stale once it is older than RUN_CHECKS_GRACE_SECONDS (default 10). A takeover is
-# serialised by a second directory, "<lock>.takeover": whoever holds it re-reads the holder and removes the lock only if
-# that holder is dead right then, so a lock that was replaced in the meantime is never removed. After
+# creator died before writing it) is stale once it is older than RUN_CHECKS_GRACE_SECONDS (default 10). Creating the lock and
+# taking over a stale one are serialised by a second directory, "<lock>.takeover": whoever holds it creates the lock, or
+# judges the holder and removes the lock only if that holder is dead right then, so a lock that was replaced in the
+# meantime is never removed. A caller that cannot get that directory retries after 0.02 s; it does not count as waiting. After
 # RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the script gives up: it prints "checks not run: another run held the
 # lock", writes <logdir>/checks-not-run.txt and exits 4.
 # The config key "parallel_checks": true turns the lock off, for repositories whose suites are isolated.
@@ -181,27 +182,25 @@ lock_is_stale() {
   slurp pgid "$lock/pgid"
   if kill -0 "$pid" 2>/dev/null; then
     now_start=$(start_of "$pid")
-    [[ -z $lstart || $now_start == $lstart ]] && return 1
+    # A live pid whose start time cannot be read is a holder that is exiting: not stale.
+    [[ -z $lstart || -z $now_start || $now_start == $lstart ]] && return 1
   fi
   [[ -n $pgid ]] && kill -0 -- -$pgid 2>/dev/null && return 1
   return 0
 }
 
-# Remove a stale lock, one caller at a time. The mutex is a directory; one that its owner died holding is removed once it
-# is older than thirty seconds. Under it the holder is judged again, so a lock another caller put in place after the first
-# judgement is never removed.
-reap_stale() {
+# Take the mutex, a directory, without blocking: 0 when this caller holds it. One whose owner died holding it is removed
+# once it is older than thirty seconds. Creating the lock and judging and removing a stale one all happen under it, so
+# no caller can put a fresh lock in place between another's judgement and its removal.
+take_mutex() {
   local mtime=
   if [[ -d $lock.takeover ]]; then
     mtime=$(zstat +mtime -- "$lock.takeover" 2>/dev/null) && (( $(date +%s) - mtime > 30 )) && rmdir "$lock.takeover" 2>/dev/null
   fi
   mkdir "$lock.takeover" 2>/dev/null || return 1
   mutex=$lock.takeover
-  lock_is_stale && rm -rf "$lock"
-  rmdir "$mutex" 2>/dev/null
-  mutex=
-  return 0
 }
+drop_mutex() { rmdir "$mutex" 2>/dev/null; mutex=; }
 
 take_lock() {
   [[ $(config_value parallel_checks) == true ]] && return 0
@@ -211,17 +210,27 @@ take_lock() {
   local wait_limit=${RUN_CHECKS_WAIT_SECONDS:-1800} poll=${RUN_CHECKS_POLL_SECONDS:-5}
   local waited=0 told=0 holder= whose=
   while true; do
-    if mkdir "$lock" 2>/dev/null; then
-      have_lock=1
-      print "PR #${worktree:t}" > "$lock/pr"
-      start_of $$ > "$lock/lstart"
-      date +%s > "$lock/started"
-      # The pid file comes last and appears whole: its presence says the lock names this script.
-      print $$ > "$lock/pid.tmp" && mv "$lock/pid.tmp" "$lock/pid"
-      return 0
-    fi
-    if lock_is_stale; then
-      reap_stale
+    # Creating the lock and removing a stale one both happen under the mutex, so the judgement "stale" and the removal
+    # can never straddle another caller's mkdir.
+    if take_mutex; then
+      if mkdir "$lock" 2>/dev/null; then
+        have_lock=1
+        print "PR #${worktree:t}" > "$lock/pr"
+        start_of $$ > "$lock/lstart"
+        date +%s > "$lock/started"
+        # The pid file comes last and appears whole: its presence says the lock names this script.
+        print $$ > "$lock/pid.tmp" && mv "$lock/pid.tmp" "$lock/pid"
+        drop_mutex
+        return 0
+      fi
+      if lock_is_stale; then
+        rm -rf "$lock"
+        drop_mutex
+        continue
+      fi
+      drop_mutex
+    else
+      sleep 0.02
       continue
     fi
     slurp holder "$lock/pid"
