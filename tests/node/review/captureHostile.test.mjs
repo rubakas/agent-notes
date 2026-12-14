@@ -98,6 +98,10 @@ function makeRepo() {
   const repo = scratch("repo");
   git(repo, ["init", "-q", "-b", "main"]);
   git(repo, ["config", "commit.gpgsign", "false"]);
+  // No background maintenance: the 1100-file fixture holds enough loose objects for `git commit` to start a detached
+  // `git gc --auto`, which rewrites .git while the test runs and while its directory is being removed.
+  git(repo, ["config", "gc.auto", "0"]);
+  git(repo, ["config", "maintenance.auto", "false"]);
   return repo;
 }
 

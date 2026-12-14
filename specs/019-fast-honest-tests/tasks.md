@@ -47,11 +47,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: `grep -rn '"backend": "local"' tests/` finds nothing. The suite passes. The catalog test passes with a user override file present in the test's `USER_OVERRIDES_PATH`.
   - Result: 21 literal `"backend": "local"` plus 2 `MemoryConfig(backend="local")` (23) became `builtin`. The 8 `memory_backend="local"` in the installer guard test were only a stand-in for "not brain" (`_install_session_hook` falls back to saved state on an empty value, and passes the value to `install_memory_hooks`), so they became `builtin` too. `test_catalog_class_tiers.py` passes `_NO_USER_OVERRIDES`. Proof (local check, not committed): with HOME holding a `models.yaml` that sets a haiku price_in to 1000, the file passes with the fix and fails 14 tests without it.
 
-- [ ] **T06 Node cleanup flake** (Req 1f; C-7)
+- [x] **T06 Node cleanup flake** (Req 1f; C-7)
   - Owner: coder. Blocked by: T01 and the root-cause check in `spec.md` Open items 1.
   - Files: `tests/node/review/captureHostile.test.mjs` (`:64` cleanup).
   - Changes: add the retry option to the cleanup once Open item 1 names the source of ENOTEMPTY. If the source is something else, change that instead and record it.
   - Acceptance: the 1100-file test (`:497-520`) passes 20 runs in a row.
+  - Result: Open item 1 resolved. The failure is not an `rmSync` race on its own. Running the 1100-file test alone, unloaded, gave `ENOTEMPTY` at the cleanup (`:64`) in 10 of 10 runs, and 0 of 22 runs after the fix; the debugger's `git add -A ... unable to create temporary file: Invalid argument` (2 of 20 under load) has the same family of cause and did not recur. Cause (inferred from the 10 of 10 to 0 of 22 change, the gc process itself was not observed): the fixture holds enough loose objects for `git commit` to start a detached `git gc --auto`, which rewrites `.git` while the test runs and while its directory is removed. Fix at the cause: `makeRepo` sets `gc.auto=0` and `maintenance.auto=false`. No retry and no `maxRetries` were added. After the fix: 10 unloaded and 12 under 14 busy loops, 22 of 22 passed.
 
 ## Phase C — CI (T07, T08)
 
