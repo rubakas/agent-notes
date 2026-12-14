@@ -87,7 +87,7 @@ def test_unavailable_fts5_is_one_issue(healthy, monkeypatch):
 
 def test_other_backends_get_no_brain_checks(healthy):
     state_file = Path(healthy.env["XDG_CONFIG_HOME"]) / "agent-notes" / "state.json"
-    state_file.write_text(json.dumps({"memory": {"backend": "local", "path": ""}}))
+    state_file.write_text(json.dumps({"memory": {"backend": "builtin", "path": ""}}))
     healthy.root.rename(healthy.root.parent / "moved")
     assert brain_issues(run_check()) == []
 

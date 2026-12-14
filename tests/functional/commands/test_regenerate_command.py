@@ -20,7 +20,7 @@ def _write_minimal_state(sf: Path, cli: str = "claude") -> None:
             "clis": {cli: {"role_models": {}, "installed": {}}},
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text(json.dumps(data))
@@ -102,7 +102,7 @@ class TestRegeneratePreservesPins:
                 }},
             },
             "local": {},
-            "memory": {"backend": "local", "path": ""},
+            "memory": {"backend": "builtin", "path": ""},
         }
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps(data))

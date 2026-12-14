@@ -221,7 +221,7 @@ class TestBareInstallWithoutATerminal:
         world.state_file.parent.mkdir(parents=True)
         world.state_file.write_text(
             '{"source_path": "", "source_commit": "", "global": {"mode": "symlink", '
-            '"clis": {"claude": {"installed": {}}}}, "local": {}, "memory": {"backend": "local"}}')
+            '"clis": {"claude": {"installed": {}}}}, "local": {}, "memory": {"backend": "builtin"}}')
 
     def test_refuses_on_an_existing_install(self, world, stubs, monkeypatch, capsys):
         self._global_install_exists(world)

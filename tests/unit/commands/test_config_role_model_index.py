@@ -27,7 +27,7 @@ def _state_dict(clis=("claude",)):
             },
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }
 
 

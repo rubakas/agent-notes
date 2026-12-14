@@ -49,7 +49,7 @@ def _existing_global_install(tmp_path, monkeypatch):
             "clis": {"claude": {"role_models": {}, "installed": {}}},
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }))
 
 

@@ -38,11 +38,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: after `uv run pytest tests/ -q` with Brain configured in the real HOME, `agent_notes/dist` equals the output of a blank-HOME `agent-notes build` (sha of the tree). The two subprocess tests pass. Output of the run is shown in the ticket.
   - Result: session build runs in a scratch HOME/XDG dirs, skipped in xdist workers; new session fixture `package_copy_root` (copy of `agent_notes/` without dist) feeds `Sandbox` and the PTY test via PYTHONPATH. Dist tree sha after a full run with the real HOME (Brain set) equals the blank-HOME build (5767159...); `## Memory` count in `dist/claude/agents/coder.md` is 0 (was 1).
 
-- [ ] **T05 Stale fixtures and the machine-dependent catalog test** (Req 1d, 1e; C-5, C-9)
+- [x] **T05 Stale fixtures and the machine-dependent catalog test** (Req 1d, 1e; C-5, C-9)
   - Owner: coder. Blocked by: T01.
   - Files: the 23 literal `"backend": "local"` fixtures in these files: `tests/functional/commands/test_config_command.py`, `test_doctor_command.py`, `test_doctor_fix_safety.py`, `test_info_command.py`, `test_install_flags_confirm.py`, `test_regenerate_command.py`, `test_uninstall_command.py`; `tests/unit/commands/test_build_fails_loudly.py`, `test_config_role_model_index.py`, `test_config_wizard_non_fatal.py`, `test_doctor_brain.py`, `test_install_state_fail_closed.py`, `test_regenerate_fresh_package.py`, `test_set_role.py`; `tests/unit/services/test_generate_agent_files_pins.py`. Also `tests/unit/services/test_installer_credential_guard.py` (8 lines, after reading `_install_session_hook`). `tests/unit/registries/test_catalog_class_tiers.py:21`.
   - Changes: `"local"` becomes `"builtin"`. Line 21 passes `overrides_path=` a path that does not exist (`catalog_loader.py:249-251`).
   - Acceptance: `grep -rn '"backend": "local"' tests/` finds nothing. The suite passes. The catalog test passes with a user override file present in the test's `USER_OVERRIDES_PATH`.
+  - Result: 21 literal `"backend": "local"` plus 2 `MemoryConfig(backend="local")` (23) became `builtin`. The 8 `memory_backend="local"` in the installer guard test were only a stand-in for "not brain" (`_install_session_hook` falls back to saved state on an empty value, and passes the value to `install_memory_hooks`), so they became `builtin` too. `test_catalog_class_tiers.py` passes `_NO_USER_OVERRIDES`. Proof (local check, not committed): with HOME holding a `models.yaml` that sets a haiku price_in to 1000, the file passes with the fix and fails 14 tests without it.
 
 - [ ] **T06 Node cleanup flake** (Req 1f; C-7)
   - Owner: coder. Blocked by: T01 and the root-cause check in `spec.md` Open items 1.

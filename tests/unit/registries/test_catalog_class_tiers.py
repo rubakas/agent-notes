@@ -9,6 +9,8 @@ catalog's own small-tier (haiku) prices, not a hand-picked number.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from agent_notes.registries.catalog_loader import CATALOG_DIR, load_catalog
@@ -16,9 +18,12 @@ from agent_notes.registries.catalog_loader import CATALOG_DIR, load_catalog
 
 PREMIUM_CLASSES = ("opus", "fable")
 
+# A path that cannot exist, so the developer's own models.yaml is never merged in.
+_NO_USER_OVERRIDES = Path(__file__).parent / "no-such-user-overrides.yaml"
+
 
 def _seed_models():
-    return load_catalog(CATALOG_DIR)
+    return load_catalog(CATALOG_DIR, overrides_path=_NO_USER_OVERRIDES)
 
 
 # A premium model must cost strictly more than every small-tier model. Derived
