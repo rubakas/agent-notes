@@ -12,7 +12,6 @@ from agent_notes.commands.wizard.review import InstallChoices
 from agent_notes.domain.state import MemoryConfig
 from agent_notes.services.state_store import load_state
 from agent_notes.services.tui.session import LineSession
-from tests.functional.commands.cleanup_world import World
 from tests.unit.tui.fakes import FakeLineInput
 
 from agent_notes.commands._install_helpers import recommended_pins
@@ -20,11 +19,6 @@ from agent_notes.commands._install_helpers import recommended_pins
 PINNED = "claude-haiku-4-5"
 RECOMMENDED = recommended_pins()[0]["claude"]["worker"]
 assert RECOMMENDED != PINNED
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _coder(world) -> str:

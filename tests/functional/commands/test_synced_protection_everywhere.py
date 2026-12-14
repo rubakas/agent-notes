@@ -20,11 +20,6 @@ from agent_notes.services.install_ownership import reserved_under_root, tree_sha
 from tests.functional.commands.cleanup_world import World
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
-
-
 def _snapshot(root: Path) -> dict:
     """path -> ("file", sha) | ("dir",) | ("link", target) for everything under *root*."""
     out = {}

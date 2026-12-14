@@ -5,31 +5,55 @@ that sandbox, so "A then B in one HOME" and "B alone in another" run against the
 dist and their trees can be compared (the oracle of spec 007 SC-001)."""
 import hashlib
 import os
+import shutil
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 import agent_notes.config as config
 import agent_notes.commands.build as build_module
 from agent_notes.commands.wizard.execute import _execute_install
 
 
+def _point_config_at(mp, pkg: Path) -> Path:
+    dist = pkg / "dist"
+    mp.setattr(config, "PKG_DIR", pkg)
+    mp.setattr(config, "DIST_DIR", dist)
+    mp.setattr(build_module, "DIST_DIR", dist)
+    mp.setattr(config, "DIST_RULES_DIR", dist / "rules")
+    mp.setattr(config, "DIST_SKILLS_DIR", dist / "skills")
+    mp.setattr(config, "DIST_CLAUDE_DIR", dist / "claude")
+    mp.setattr(config, "DIST_OPENCODE_DIR", dist / "opencode")
+    mp.setattr(config, "DIST_GITHUB_DIR", dist / "copilot")
+    return dist
+
+
+def build_dist_template(base: Path) -> Path:
+    """Render the dist once, in a blank HOME, for every World of the session to copy."""
+    pkg = base / "pkg"
+    pkg.mkdir(parents=True)
+    with pytest.MonkeyPatch.context() as mp:
+        dist = _point_config_at(mp, pkg)
+        mp.setenv("HOME", str(base / "home"))
+        mp.setenv("XDG_CONFIG_HOME", str(base / "xdg"))
+        mp.setattr(config, "AGENTS_HOME", base / "agents_home")
+        build_module.build()
+    return dist
+
+
 class World:
-    def __init__(self, tmp_path: Path, monkeypatch):
+    def __init__(self, tmp_path: Path, monkeypatch, dist_template: Path = None):
+        """A copy of `dist_template` is the world's dist; without one the dist stays empty
+        (for tests that never read it)."""
         self.root = tmp_path / "claude-501"
         self.mp = monkeypatch
         pkg = self.root / "pkg"
         pkg.mkdir(parents=True)
-        self.dist = pkg / "dist"
-        monkeypatch.setattr(config, "PKG_DIR", pkg)
-        monkeypatch.setattr(config, "DIST_DIR", self.dist)
-        monkeypatch.setattr(build_module, "DIST_DIR", self.dist)
-        monkeypatch.setattr(config, "DIST_RULES_DIR", self.dist / "rules")
-        monkeypatch.setattr(config, "DIST_SKILLS_DIR", self.dist / "skills")
-        monkeypatch.setattr(config, "DIST_CLAUDE_DIR", self.dist / "claude")
-        monkeypatch.setattr(config, "DIST_OPENCODE_DIR", self.dist / "opencode")
-        monkeypatch.setattr(config, "DIST_GITHUB_DIR", self.dist / "copilot")
+        self.dist = _point_config_at(monkeypatch, pkg)
         self.use("main")
-        build_module.build()
+        if dist_template is not None:
+            shutil.copytree(dist_template, self.dist, symlinks=True)
 
     def paths(self, name: str) -> dict:
         base = self.root / name
