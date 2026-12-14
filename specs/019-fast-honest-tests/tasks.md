@@ -31,11 +31,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase B — Hermetic suite (T04, T05, T06)
 
-- [ ] **T04 Session build and build copies** (Req 1a, 1b, 1c; C-1, C-2)
+- [x] **T04 Session build and build copies** (Req 1a, 1b, 1c; C-1, C-2)
   - Owner: coder. Blocked by: T01.
   - Files: `tests/conftest.py` (`pytest_configure` `:20-29`, `pytest_sessionstart` `:40-53`); `tests/functional/brain/test_switch_memory.py` (`Sandbox`, `:18-29`); `tests/functional/test_install_review_pty.py` (`:5` docstring and its build call).
   - Changes: the session build runs with HOME and XDG_CONFIG_HOME set to a session scratch folder. A copy of `agent_notes/` (without `dist/`) is made once per session. `Sandbox` and the PTY test run from that copy.
   - Acceptance: after `uv run pytest tests/ -q` with Brain configured in the real HOME, `agent_notes/dist` equals the output of a blank-HOME `agent-notes build` (sha of the tree). The two subprocess tests pass. Output of the run is shown in the ticket.
+  - Result: session build runs in a scratch HOME/XDG dirs, skipped in xdist workers; new session fixture `package_copy_root` (copy of `agent_notes/` without dist) feeds `Sandbox` and the PTY test via PYTHONPATH. Dist tree sha after a full run with the real HOME (Brain set) equals the blank-HOME build (5767159...); `## Memory` count in `dist/claude/agents/coder.md` is 0 (was 1).
 
 - [ ] **T05 Stale fixtures and the machine-dependent catalog test** (Req 1d, 1e; C-5, C-9)
   - Owner: coder. Blocked by: T01.

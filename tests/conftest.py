@@ -38,13 +38,28 @@ def pytest_unconfigure(config):
 
 
 def pytest_sessionstart(session):
-    """Build dist before collection so module-level discovery in test files works."""
-    result = subprocess.run(
-        [sys.executable, "-m", "agent_notes", "build"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
+    """Build dist before collection so module-level discovery in test files works.
+
+    The build runs in a scratch HOME so the dist never depends on the developer's
+    memory choice, and only in the controller process when pytest-xdist is used.
+    """
+    if hasattr(session.config, "workerinput"):
+        return
+    scratch = Path(tempfile.mkdtemp(prefix="agent-notes-test-build-"))
+    try:
+        env = dict(os.environ, HOME=str(scratch), XDG_CONFIG_HOME=str(scratch / "xdg"),
+                   XDG_DATA_HOME=str(scratch / "data"))
+        for name in ("CLAUDE_CONFIG_DIR", "AGENTS_HOME"):
+            env.pop(name, None)
+        result = subprocess.run(
+            [sys.executable, "-m", "agent_notes", "build"],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     if result.returncode != 0:
         pytest.exit(
             f"agent-notes build failed during test session setup:\n"
@@ -61,6 +76,18 @@ def built_dist():
     consume it pay only the one-time build cost.
     """
     yield DIST_DIR
+
+
+@pytest.fixture(scope="session")
+def package_copy_root(tmp_path_factory):
+    """Parent folder of a copy of agent_notes/ (without dist/), for subprocess tests that build.
+
+    Put it on PYTHONPATH so `python -m agent_notes build` writes into the copy's dist,
+    never into the repo's agent_notes/dist."""
+    root = tmp_path_factory.mktemp("package_copy")
+    shutil.copytree(REPO_ROOT / "agent_notes", root / "agent_notes",
+                    ignore=shutil.ignore_patterns("dist", "__pycache__"))
+    return root
 
 
 @pytest.fixture(autouse=True)
