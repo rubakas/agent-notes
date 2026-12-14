@@ -72,11 +72,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase D — Product changes (T09, T10)
 
-- [ ] **T09 YAML loader** (Req 4a; D3a)
+- [x] **T09 YAML loader** (Req 4a; D3a)
   - Owner: coder. Blocked by: T01.
   - Files: `agent_notes/registries/_base.py` (`:5` import, `:11` `safe_load`); a new test file under `tests/unit/registries/`.
   - Changes: `getattr(yaml, "CSafeLoader", yaml.SafeLoader)` in place of `yaml.safe_load`. The new test loads every YAML file under `agent_notes/data/` with both loaders and asserts the results are equal.
   - Acceptance: the new test passes. The suite passes. `agent-notes build` output is unchanged (sha of `agent_notes/dist` before and after the change).
+  - Result: `_base.load_yaml_file` uses `getattr(yaml, "CSafeLoader", yaml.SafeLoader)`; new `tests/unit/registries/test_yaml_loader_equivalence.py` (15 data files plus a non-empty check). libyaml is present here (`yaml.__with_libyaml__` True). Blank-HOME `build` median 0.21 s before, 0.17 s after (3 runs each). Dist sha unchanged (5767159...).
 
 - [ ] **T10 Exported `main` and grace knob** (Req 4b, 4c; D3b, D3c)
   - Owner: coder. Blocked by: T03 (both edit `run-checks.sh` and the engine).

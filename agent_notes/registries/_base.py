@@ -8,7 +8,7 @@ import yaml
 def load_yaml_file(path: Path) -> dict[str, Any]:
     """Load a single YAML file, wrapping errors with the filename."""
     try:
-        return yaml.safe_load(path.read_text()) or {}
+        return yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except yaml.YAMLError as e:
         raise ValueError(f"Invalid YAML in {path}: {e}")
     except Exception as e:
