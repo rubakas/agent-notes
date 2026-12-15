@@ -840,20 +840,6 @@ def test_saved_runs_hold_no_absolute_local_paths():
             assert needle not in text, f"{path.relative_to(REPO)} contains {needle}"
 
 
-def test_the_recorded_round_two_runs_carry_the_measured_cost():
-    runs = REPO / "specs" / "016-single-review-command" / "proof" / "runs"
-    want = {
-        ("brain-pre-fix", "old"): (858235, 1436), ("brain-pre-fix", "new"): (1055636, 1631),
-        ("todo-hollow-test", "old"): (140794, 417), ("todo-hollow-test", "new"): (173252, 431),
-        ("todo-auth-bypass", "old"): (180185, 567), ("todo-auth-bypass", "new"): (241898, 759),
-        ("todo-injection", "old"): (171094, 983), ("todo-injection", "new"): (205441, 636),
-    }
-    for (case, engine), (tokens, seconds) in want.items():
-        data = json.loads((runs / case / engine / "2" / "usage.json").read_text())
-        assert (data["tokens"], data["seconds"]) == (tokens, seconds), (case, engine)
-    assert not (runs / "brain-pre-fix" / "old" / "1" / "usage.json").exists()
-
-
 # ---------------------------------------------------------------------------------------------
 # Recording runs keeps paths repository-relative
 

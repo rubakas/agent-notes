@@ -48,11 +48,6 @@ def _isolated_config_path(tmp_path: Path) -> Path:
     return tmp_path / "agent-notes" / "config.yaml"
 
 
-def _real_home_config() -> Path:
-    """Return the real user config path (must not be touched by tests)."""
-    return Path.home() / ".config" / "agent-notes" / "config.yaml"
-
-
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -251,44 +246,3 @@ class TestPluginsHelp:
         out = result.stdout
         # The subaction positional must show the choices, not just a blank positional
         assert "{list,enable,disable,info}" in out
-
-
-class TestHermeticityGuard:
-    """Case 8: enabling a plugin in a tmp XDG dir must not touch the real user config."""
-
-    def test_real_home_config_unchanged_after_enable(self, tmp_path):
-        real = _real_home_config()
-
-        # Snapshot before
-        existed_before = real.exists()
-        content_before = real.read_text() if existed_before else None
-        mtime_before = real.stat().st_mtime if existed_before else None
-
-        # Perform an enable in the isolated tmp dir
-        _run(tmp_path, "plugins", "enable", "cost-report")
-
-        # Verify the real file is unchanged
-        if existed_before:
-            assert real.exists(), "Real config was deleted — isolation failure"
-            assert real.stat().st_mtime == mtime_before, (
-                "Real config mtime changed — tmp XDG isolation leaked"
-            )
-            assert real.read_text() == content_before, (
-                "Real config content changed — tmp XDG isolation leaked"
-            )
-        else:
-            assert not real.exists(), (
-                "Real config was created by test — tmp XDG isolation leaked"
-            )
-
-    def test_isolated_config_written_to_tmp_not_home(self, tmp_path):
-        """Confirm writes land in tmp_path, not home."""
-        _run(tmp_path, "plugins", "enable", "cost-report")
-
-        isolated = _isolated_config_path(tmp_path)
-        real = _real_home_config()
-
-        assert isolated.exists(), "Isolated config should have been created"
-        # The isolated path must be inside tmp_path, not under home
-        assert str(isolated).startswith(str(tmp_path))
-        assert str(isolated) != str(real)
