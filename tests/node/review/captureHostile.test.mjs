@@ -17,6 +17,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -106,16 +107,23 @@ function makeRepo() {
 }
 
 /** A baseline commit, then a change that adds, edits and deletes a file. */
+let plainTemplate;
+
 function plainRepo() {
-  const repo = makeRepo();
-  write(repo, "kept.txt", "one\n");
-  write(repo, "doomed.txt", "goes away\n");
-  const baseline = commit(repo, "baseline commit");
-  write(repo, "kept.txt", "one\ntwo\n");
-  write(repo, "added.txt", "brand new\n");
-  rmSync(join(repo, "doomed.txt"));
-  commit(repo, "the change under review");
-  return { repo, baseline };
+  if (plainTemplate === undefined) {
+    const repo = makeRepo();
+    write(repo, "kept.txt", "one\n");
+    write(repo, "doomed.txt", "goes away\n");
+    const baseline = commit(repo, "baseline commit");
+    write(repo, "kept.txt", "one\ntwo\n");
+    write(repo, "added.txt", "brand new\n");
+    rmSync(join(repo, "doomed.txt"));
+    commit(repo, "the change under review");
+    plainTemplate = { repo, baseline };
+  }
+  const repo = scratch("repo");
+  cpSync(plainTemplate.repo, repo, { recursive: true, preserveTimestamps: true });
+  return { repo, baseline: plainTemplate.baseline };
 }
 
 /** Adds blobs under exact names without touching the filesystem (so case variants coexist). */

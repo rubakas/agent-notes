@@ -167,11 +167,16 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: as T17 (read first, record applied or dropped per item, reviewer checks). Price-related deletions follow D4. Keep the dated-glob rows, the legacy-rate rows and the unknown-id fallback tests.
   - Acceptance: each Open item 13 and 14 has a recorded result. The suite passes. The catalog workflow test run (`update-models.yml`) is not made to fail by any deletion (checked with a local catalog change).
 
-- [ ] **T19 Unverified audit items, area 5** (spec Open items 15)
+- [x] **T19 Unverified audit items, area 5** (spec Open items 15)
   - Owner: coder, then reviewer. Blocked by: T13, T14.
   - Files: `tests/node/review/captureHostile.test.mjs` (`:979-990` loop), `tests/node/review/capture.test.mjs`, the files named in Open item 15.
   - Changes: as T17 (read first, record applied or dropped per item, reviewer checks). Do not change the lock, hostile-input or confinement tests unless the item is an exact duplicate (L1).
   - Acceptance: each Open item 15 has a recorded result. The Node suite passes.
+  - Result (Open item 15):
+    - S3 tier 1, applied: `finish.test.mjs` builds the repository the fixture cites once and copies it; `capture.mjs` still runs for every `capturedRun()` (tier 2, the cached capture, stays out, L6). File time 13.5 s -> 10.8 s.
+    - S5, applied: `captureHostile.test.mjs` `plainRepo()` builds its two-commit repository once and copies it (16 call sites). The hostile fixtures that build their own repositories are unchanged. File time 11.7 s -> 9.2 s.
+    - D1, dropped: the five `capture.test.mjs` credential tests are not exact duplicates of the hostile table (L1). They assert the leak per output file (`diff.patch`, `material.md`, `changed-files.txt`, `history.txt`, `commits.txt`), the exact withheld lists and the empty-diff refusal reason through the CLI, which the table's views do not check one for one.
+    - D2, dropped: the secrets loop at `captureHostile.test.mjs:979-990` only checks that fixture secrets are absent from every driver's view. The four `capture.test.mjs` credential tests also pin the withheld paths, the policy heading and the retained non-credential content, so none is made redundant by it.
 
 ## Phase G — Parallel runs (T20, T21)
 
