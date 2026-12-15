@@ -101,7 +101,7 @@ def install_memory_allow_entries(
 ) -> None:
     """Install the allow entries of the chosen backend and drop the legacy ones.
 
-    Brain adds Bash(agent-notes brain *) and Read(<brain>/**). Built-in adds nothing.
+    Brain adds Bash(agent-notes brain *) and Read(//<brain>/**). Built-in adds nothing.
     Always removed first: the legacy Bash(agent-notes memory *) and
     Bash(agent-notes hook memory-bridge) entries, the Read/Write/Edit entries of the default and
     the stored brain folder (the brain's own entries when it is switched off), and those of the old
@@ -124,7 +124,8 @@ def install_memory_allow_entries(
         # only; a Write entry would let an agent hand-write a note that claims any scope or source.
         root = _brain_root_or_none(memory_path)
         if root:
-            install_allow_entry(settings_path, f"Read({root}/**)")
+            remove_allow_entry(settings_path, legacy_brain_read_entry(root))
+            install_allow_entry(settings_path, brain_read_entry(root))
 
 
 def _exact_roots(current_state, keep) -> set[str]:
@@ -150,13 +151,15 @@ def _old_obsidian_root() -> str:
 
 
 def _is_folder_entry(entry, exact: set[str], obsidian: str) -> bool:
-    """Read/Write/Edit(<root>/**) for a root in *exact*, or Read/Write/Edit(<obsidian>/**) and
-    (<obsidian>/<one folder>/**) for the old Obsidian default folder."""
+    """Read/Write/Edit(<root>/**) for a root in *exact* (Read(//<root>/**) matches too), or
+    Read/Write/Edit(<obsidian>/**) and (<obsidian>/<one folder>/**) for the old Obsidian default folder."""
     if not isinstance(entry, str) or not entry.endswith("/**)"):
         return False
     for tool in ("Read", "Write", "Edit"):
         if entry.startswith(tool + "("):
             folder = entry[len(tool) + 1:-4]
+            if folder.startswith("//"):
+                folder = folder[1:]
             if folder in exact or folder == obsidian:
                 return True
             rest = folder[len(obsidian) + 1:] if folder.startswith(obsidian + "/") else ""
@@ -176,6 +179,25 @@ def _brain_root_or_none(memory_path: str):
 def brain_write_patterns(settings_path: Path, memory_path: str) -> list[str]:
     root = _brain_root_or_none(memory_path)
     return [f"{tool}({root}/**)" for tool in ("Write", "Edit")] if root else []
+
+
+def brain_read_entry(root) -> str:
+    """Claude Code reads `//path` as absolute and `/path` as relative to the settings file."""
+    return f"Read(/{root}/**)"
+
+
+def legacy_brain_read_entry(root) -> str:
+    return f"Read({root}/**)"
+
+
+def stale_brain_read_entries(settings_path: Path, memory_path: str) -> list[str]:
+    from ..services.settings_writer import has_allow_entry
+
+    root = _brain_root_or_none(memory_path)
+    if not root:
+        return []
+    entry = legacy_brain_read_entry(root)
+    return [entry] if has_allow_entry(settings_path, entry) else []
 
 
 def remove_brain_write_entries(settings_path: Path, memory_path: str) -> None:

@@ -146,7 +146,7 @@ def _check_brain(state, settings_path, issues: list, fix_actions: list) -> None:
     """Brain backend only: its hooks, its permissions, its folder, and the health of its index."""
     from ..brain.settings import BrainPathError, configured_brain_path
     from ..constants import Hooks
-    from ..memory.install import brain_write_patterns
+    from ..memory.install import brain_write_patterns, stale_brain_read_entries
     from ..services.settings_writer import has_allow_entry, has_hook, hook_timeout
 
     wanted = (("SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START), Hooks.BRAIN_FAST_TIMEOUT),
@@ -177,6 +177,14 @@ def _check_brain(state, settings_path, issues: list, fix_actions: list) -> None:
                 "missing_hook", str(settings_path),
                 f"permissions the brain no longer uses are still allowed ({', '.join(stale)}) — "
                 "run: agent-notes install to remove them",
+            ))
+            fix_actions.append(reinstall)
+        legacy_read = stale_brain_read_entries(settings_path, state.memory.path)
+        if legacy_read:
+            issues.append(Issue(
+                "missing_hook", str(settings_path),
+                "the brain Read permission uses a path form Claude Code does not read as absolute "
+                f"({', '.join(legacy_read)}) — run: agent-notes install to rewrite it",
             ))
             fix_actions.append(reinstall)
 

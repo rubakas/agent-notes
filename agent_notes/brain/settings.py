@@ -43,7 +43,7 @@ def validate_brain_path(raw: str) -> Path:
     A relative path would resolve against each hook's own cwd. The home directory, `/` and
     anything above the home directory would put the whole disk under the brain's allow entries,
     and the agent's own settings and credential folders must never be a brain. Glob characters
-    would widen the `Read(<brain>/**)` entry.
+    would widen the `Read(//<brain>/**)` entry.
     """
     text = (raw or "").strip()
     if not text:

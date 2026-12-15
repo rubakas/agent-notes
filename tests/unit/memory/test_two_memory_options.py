@@ -105,12 +105,13 @@ def test_the_default_brain_entry_goes_when_the_saved_state_is_builtin_with_no_pa
 def test_the_remembered_brain_entry_goes_when_the_saved_state_is_builtin_with_a_path(settings, tmp_path):
     brain = tmp_path / "brain"
     mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
-    assert f"Read({brain.resolve()}/**)" in allow(settings)
+    assert f"Read(/{brain.resolve()}/**)" in allow(settings)
     state = State(memory=MemoryConfig(backend="builtin", path=str(brain)))
 
     mem_install.install_memory_allow_entries(settings, "builtin", "", state)
 
     assert f"Read({brain.resolve()}/**)" not in allow(settings)
+    assert f"Read(/{brain.resolve()}/**)" not in allow(settings)
 
 
 def test_the_home_folder_and_its_parents_are_never_a_root(settings, tmp_path, monkeypatch):
@@ -129,7 +130,7 @@ def test_the_home_folder_and_its_parents_are_never_a_root(settings, tmp_path, mo
 def test_leaving_brain_drops_its_cli_and_read_entries(settings, tmp_path):
     brain = tmp_path / "brain"
     mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
-    assert allow(settings) == ["Bash(agent-notes brain *)", f"Read({brain.resolve()}/**)"]
+    assert allow(settings) == ["Bash(agent-notes brain *)", f"Read(/{brain.resolve()}/**)"]
     state = State(memory=MemoryConfig(backend="brain", path=str(brain)))
 
     mem_install.install_memory_allow_entries(settings, "builtin", str(brain), state)
@@ -157,3 +158,43 @@ def test_the_memory_command_is_gone(monkeypatch, capsys):
         cli._main()
     assert exc.value.code == 2
     assert "invalid choice" in capsys.readouterr().err
+
+
+def test_install_replaces_the_single_slash_brain_entry_an_earlier_version_wrote(settings, tmp_path):
+    brain = tmp_path / "brain"
+    root = brain.resolve()
+    seed(settings, [f"Read({root}/**)", "Bash(my-tool)"])
+
+    mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
+
+    assert f"Read(/{root}/**)" in allow(settings)
+    assert f"Read({root}/**)" not in allow(settings)
+    assert "Bash(my-tool)" in allow(settings)
+
+
+def test_switching_to_builtin_leaves_no_read_entry_for_the_brain_in_either_form(settings, tmp_path):
+    brain = tmp_path / "brain"
+    root = brain.resolve()
+    mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
+    seed(settings, allow(settings) + [f"Read({root}/**)"])
+    state = State(memory=MemoryConfig(backend="brain", path=str(brain)))
+
+    mem_install.install_memory_allow_entries(settings, "builtin", str(brain), state)
+
+    assert not [e for e in allow(settings) if e.startswith("Read(")]
+
+
+def test_the_double_slash_form_matches_the_same_roots_as_the_single_slash_form():
+    exact = {"/a/brain"}
+    assert mem_install._is_folder_entry("Read(/a/brain/**)", exact, "/obs")
+    assert mem_install._is_folder_entry("Read(//a/brain/**)", exact, "/obs")
+    assert not mem_install._is_folder_entry("Read(//some/other/place/**)", exact, "/obs")
+
+
+def test_stale_brain_read_entries_lists_only_the_single_slash_form(settings, tmp_path):
+    brain = tmp_path / "brain"
+    root = brain.resolve()
+    seed(settings, [f"Read(/{root}/**)"])
+    assert mem_install.stale_brain_read_entries(settings, str(brain)) == []
+    seed(settings, [f"Read({root}/**)"])
+    assert mem_install.stale_brain_read_entries(settings, str(brain)) == [f"Read({root}/**)"]
