@@ -90,6 +90,13 @@ def package_copy_root(tmp_path_factory):
     return root
 
 
+@pytest.fixture(scope="session")
+def dist_template(tmp_path_factory):
+    """A dist rendered once, in a blank HOME, that tests copy instead of building their own."""
+    from tests.functional.commands.cleanup_world import build_dist_template
+    return build_dist_template(tmp_path_factory.mktemp("dist_template"))
+
+
 @pytest.fixture(autouse=True)
 def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     """Install, cleanup and uninstall sweep ~/.agents/skills and the CLI homes of the developer's
@@ -112,14 +119,31 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(config, "GITHUB_HOME", home / ".github")
 
 
+@pytest.fixture(scope="session")
+def _repo_template(tmp_path_factory):
+    """One `git init` (and one `git remote add`) per distinct remote for the whole session."""
+    root = tmp_path_factory.mktemp("repo_templates")
+    env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "xdg"))
+    made: dict = {}
+
+    def template(remote):
+        if remote not in made:
+            path = root / f"repo-{len(made)}"
+            subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
+            if remote:
+                subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote],
+                               check=True, env=env)
+            made[remote] = path
+        return made[remote]
+
+    return template
+
+
 @pytest.fixture
-def make_repo():
-    """Create a git repository, with an origin remote when one is given."""
+def make_repo(_repo_template):
+    """Create a git repository, with an origin remote when one is given (a copy of a session template)."""
     def _make(path, remote=None):
-        path.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(path)], check=True)
-        if remote:
-            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+        shutil.copytree(_repo_template(remote), path)
         return path
     return _make
 

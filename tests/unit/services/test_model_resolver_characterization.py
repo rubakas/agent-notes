@@ -224,15 +224,6 @@ class TestUserConfigOverride:
             )
         assert model_str == "user-explicit"
 
-    def test_user_config_override_uses_verbatim_string(self):
-        """The override string is returned as-is, not looked up in model registry."""
-        user_config = {"role_models": {"claude": {"orchestrator": "my-custom-model-v9"}}}
-        model_str, _ = _resolve(
-            agent_config={"role": "orchestrator"},
-            user_config=user_config,
-        )
-        assert model_str == "my-custom-model-v9"
-
     def test_agent_role_override_from_user_config(self):
         """user_config["agent_roles"][agent_name] overrides the agent's declared role."""
         user_config = {

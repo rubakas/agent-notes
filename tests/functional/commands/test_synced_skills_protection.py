@@ -9,12 +9,6 @@ import pytest
 from agent_notes.commands.build import copy_skills
 from agent_notes.commands.doctor import diagnose
 from agent_notes.commands.install import install, uninstall
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _tree(root: Path) -> dict:

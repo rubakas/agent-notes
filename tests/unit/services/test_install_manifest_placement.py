@@ -7,35 +7,18 @@ from unittest.mock import patch
 import pytest
 
 import agent_notes.config as config
-import agent_notes.commands.build as build_module
 from agent_notes.commands.install import install
 from agent_notes.commands.wizard.execute import _execute_install
 from agent_notes.services.install_ownership import is_ours, tree_sha
 from agent_notes.services.state_store import load_state, state_file
+from tests.functional.commands.cleanup_world import World
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
-    """A tmp HOME and project, and a dist rendered from the real sources into tmp."""
-    root = tmp_path / "claude-501"
-    home, pkg, xdg, project = root / "home", root / "pkg", root / "xdg", root / "project"
-    for d in (home, pkg, project):
-        d.mkdir(parents=True)
-    dist = pkg / "dist"
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    monkeypatch.setattr(config, "PKG_DIR", pkg)
-    monkeypatch.setattr(config, "DIST_DIR", dist)
-    monkeypatch.setattr(build_module, "DIST_DIR", dist)
-    monkeypatch.setattr(config, "DIST_RULES_DIR", dist / "rules")
-    monkeypatch.setattr(config, "DIST_SKILLS_DIR", dist / "skills")
-    monkeypatch.setattr(config, "DIST_CLAUDE_DIR", dist / "claude")
-    monkeypatch.setattr(config, "DIST_OPENCODE_DIR", dist / "opencode")
-    monkeypatch.setattr(config, "DIST_GITHUB_DIR", dist / "copilot")
-    monkeypatch.setattr(config, "AGENTS_HOME", root / "agents_home")
-    monkeypatch.chdir(project)
-    build_module.build()
-    return home, project, dist
+def world(tmp_path, monkeypatch, dist_template):
+    """A tmp HOME and project, and a copy of the dist rendered from the real sources."""
+    sandbox = World(tmp_path, monkeypatch, dist_template)
+    return sandbox.home, sandbox.project, sandbox.dist
 
 
 def _skills(dist: Path) -> list[str]:

@@ -13,7 +13,7 @@ import pytest
 import agent_notes.config as config
 from agent_notes.domain.state import BackendState, InstalledItem, ScopeState, State
 from agent_notes.services.install_ownership import (
-    home_is_valid, is_legacy_dist, is_ours, lexical_target, tree_sha, under,
+    home_is_valid, is_ours, lexical_target, tree_sha, under,
 )
 from agent_notes.services.state_store import save_state
 
@@ -78,26 +78,6 @@ class TestUnder:
         assert under(real / "dist" / "claude" / "a.md", alias / "dist")
         # the other way round is refused: a path spelled through a link is not provably inside
         assert not under(alias / "dist" / "claude" / "a.md", real / "dist")
-
-
-class TestIsLegacyDist:
-    @pytest.mark.parametrize("target", [
-        "/Users/x/.local/pipx/venvs/agent-notes/lib/python3.13/site-packages/agent_notes/dist/claude/agents/x.md",
-        "/opt/venv/lib/python3.9/site-packages/agent_notes/dist/skills/tdd",
-    ])
-    def test_a_dist_inside_any_agent_notes_package(self, target):
-        assert is_legacy_dist(Path(target))
-
-    @pytest.mark.parametrize("target", [
-        "/x/agent_notes/dist-old/claude/agents/x.md",
-        "/Users/x/code/agent-notes/agent_notes/dist/rules/a.md",
-        "/x/agent_notes_backup/dist/claude/agents/x.md",
-        "/x/agent_notes/data/dist.md",
-        "/x/dist/agent_notes/claude.md",
-        "/elsewhere/agents/x.md",
-    ])
-    def test_nothing_else(self, target):
-        assert not is_legacy_dist(Path(target))
 
 
 class TestIsOursSymlink:

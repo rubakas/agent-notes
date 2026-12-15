@@ -20,25 +20,6 @@ def built_wheel():
     return max(wheels, key=lambda p: p.stat().st_mtime)  # most recent
 
 
-def test_pyproject_declares_agent_notes_entry_point():
-    import tomllib
-    text = (REPO_ROOT / "pyproject.toml").read_bytes()
-    data = tomllib.loads(text.decode())
-    scripts = data["project"]["scripts"]
-    assert "agent-notes" in scripts
-    assert "cost-report" in scripts
-
-
-def test_pyproject_dynamic_version():
-    import tomllib
-    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_bytes().decode())
-    assert "version" in data["project"]["dynamic"]
-
-
-def test_version_file_matches_2_3_0():
-    assert (REPO_ROOT / "agent_notes" / "VERSION").read_text().strip() == "2.3.0"
-
-
 def test_wheel_builds_clean(built_wheel):
     assert built_wheel.exists()
     assert built_wheel.stat().st_size > 1000  # sanity

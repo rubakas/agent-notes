@@ -7,15 +7,6 @@ directory (fs.handle_existing), not because of the spec 007a cleanup. The 007a c
 class covers that on its own."""
 import shutil
 
-import pytest
-
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
-
 
 def _plant_skill_v1(world) -> None:
     skill = world.dist / "skills" / "sample-skill"

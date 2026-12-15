@@ -12,12 +12,7 @@ import pytest
 
 from agent_notes.commands.install import install
 from agent_notes.services.state_store import load_state
-from tests.functional.commands.cleanup_world import World, dangling
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
+from tests.functional.commands.cleanup_world import dangling
 
 
 def _a_then_b_equals_b_alone(world, install_a, install_b):

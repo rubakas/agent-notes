@@ -101,15 +101,10 @@ def test_alias_provider_matches_family():
 
 
 def test_every_model_has_valid_family_and_class():
-    """Every model's family and model_class must be from the known-valid sets.
-
-    These sets mirror the values that the rules.yaml families/classes sections
-    can produce. An unrecognised value means a rule was added without updating
-    this guard, which warrants an explicit review.
-    """
-    # Derived from catalog/rules.yaml families and classes sections.
-    valid_families = {"claude", "gpt"}
-    valid_classes = {"fable", "opus", "sonnet", "haiku"}
+    """Every model's family and model_class must be one that rules.yaml can produce."""
+    rules = _load_yaml(CATALOG_DIR / "rules.yaml")
+    valid_families = {rule["family"] for rule in rules["families"]}
+    valid_classes = {rule["class"] for rule in rules["classes"]}
 
     registry = load_model_registry()
     violations: list[str] = []

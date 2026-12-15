@@ -4,12 +4,6 @@ import pytest
 import agent_notes.config as config
 from agent_notes.commands.build import build
 from agent_notes.commands.install import install
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _plant(world):
