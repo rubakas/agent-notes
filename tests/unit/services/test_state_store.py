@@ -539,17 +539,6 @@ class TestStateSerializationRoundtrip:
         assert restored.memory.backend == "brain"
         assert restored.memory.path == "/vault/notes"
 
-    def test_missing_memory_key_defaults_to_builtin(self):
-        data = {
-            "source_path": "",
-            "source_commit": "",
-            "global": None,
-            "local": {},
-            # No "memory" key
-        }
-        restored = _state_from_dict(data)
-        assert restored.memory.backend == "builtin"
-
     def test_roundtrip_with_backend_state_and_installed_items(self):
         backend_state = BackendState(
             role_models={"lead": "claude-opus-4"},

@@ -90,6 +90,13 @@ def package_copy_root(tmp_path_factory):
     return root
 
 
+@pytest.fixture(scope="session")
+def dist_template(tmp_path_factory):
+    """A dist rendered once, in a blank HOME, that tests copy instead of building their own."""
+    from tests.functional.commands.cleanup_world import build_dist_template
+    return build_dist_template(tmp_path_factory.mktemp("dist_template"))
+
+
 @pytest.fixture(autouse=True)
 def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     """Install, cleanup and uninstall sweep ~/.agents/skills and the CLI homes of the developer's
