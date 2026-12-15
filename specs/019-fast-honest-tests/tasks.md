@@ -192,11 +192,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: `uv run pytest tests/ -n auto -q` passes. `uv run pytest tests/ -q` passes. No file under `dist/` or `agent_notes/dist/` changes during either run (sha check).
   - Result: `pytest-xdist>=3.5` added to both dev lists, `uv.lock` regenerated (adds `execnet` 2.1.2 and `pytest-xdist` 3.9.0). `built_wheel` builds into a temp folder (`--outdir`); `-m requires_build` runs pass (4) and leave the repo `dist/` unchanged. The session build is guarded by `workerinput`, so it runs once in the controller. After a `-n auto` run no file outside `agent_notes/dist` changed, and the dist sha equals the blank-HOME build (788f7a70...). Serial runs 3052 passed twice (113 s, 117 s); `-n auto` 3052 passed (37.7 s and 41.8 s). No fixed shared path was found in tests.
 
-- [ ] **T21 Parallel CI job** (Req 3i, 7c, 7d)
+- [x] **T21 Parallel CI job** (Req 3i, 7c, 7d)
   - Owner: coder. Blocked by: T20, T08.
   - Files: `.github/workflows/validate.yml` (the `test` job's pytest command).
   - Changes: add `-n auto` to the `test` job.
   - Acceptance: the workflow parses. The parallel and serial local runs both pass (7d).
+  - Result: the `test` job in `validate.yml` runs `uv run pytest tests/ -q -n auto -m "not node and not requires_network and not requires_clean_repo and not requires_build"`; `node-review` stays serial (`-m node`). The file parses; the exact Python job command ran locally: 3049 passed, 1 skipped in 28.3 s. `test_catalog_gate.py` 12 passed.
 
 ## Phase H — Proof and docs (T22, T23, T24)
 
