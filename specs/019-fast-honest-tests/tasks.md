@@ -228,6 +228,18 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: after the owner approves, push the branch and wait for two green `validate.yml` runs in a row.
   - Acceptance: two consecutive green runs on the branch. Job times recorded for T22.
 
+## Review round 1
+
+Fixed after the review of the first full build:
+
+- R1 to R3 (lock rework): the takeover mutex is now an fcntl lock on `<lock>.takeover` (`zsystem flock`), taken with a timeout equal to the remaining wait budget. The 30 s age breaker and the directory mutex are gone. An unusable lock directory (missing or not writable) exits 2 at once with a message naming it (documented in the script header). A mutex held for the whole budget gives the usual "another run held the lock" message and exit 4. The kernel drops the lock when its holder dies, and the script releases it before the suite runs (the descriptor is also close-on-exec). `zsystem flock` checked on zsh 5.9 (arm64 macOS) and zsh 5.9 (aarch64 Ubuntu 24.04 from `apt`, in Docker; ubuntu-latest CI also ships 5.9): same return codes (0 held, 1 cannot open, 2 timed out), integer timeouts only, the file must already exist, so the script creates it first. New tests in `runChecksLock.test.mjs` (unusable TMPDIR, live takeover holder with `RUN_CHECKS_WAIT_SECONDS=2`, SIGKILLed takeover holder); `:217-247` untouched. Stress (6 copies, 14 busy loops): 3 batches 0 of 18 failed; the pre-fix copy failed 3 of 6. 20 of 20 runs of the file. Mutation 5 still fails `six starters on a lock whose holder is dead`.
+- R4: `normalise_kill_grace` (one to four digits, decimal, 1 to 3600, else 5) is used by the shell and the perl wrapper; cases in `runChecksKillGrace.test.mjs`.
+- R5: `cancel-in-progress` is true only for pull requests.
+- R6: `pytest_sessionstart` is `tryfirst`, so the controller's build ends before xdist starts workers (`-n auto`: 3052 passed, dist sha equals the blank-HOME build).
+- R7: `test_pricing_seed_divergence.py` asserts a pricing row exists for every billed id; removing the Claude Haiku 4.5 row from `pricing.yaml` fails `test_pricing_yaml_matches_seed[anthropic/claude-haiku-4-5]`.
+
+Not changed: the CSafeLoader tab-after-colon difference (the T09 equality test fails on any data file where the loaders disagree); `uv.lock` revision 3 to 5 (CI uses a current uv); the `requires_build` wheel test still writes `build/` and `egg-info` (git-ignored, deselected by default); coverage-review minor items m1 (real-process framing only for session-start), m2 (redact load 50k, the planted pattern is still caught), m5 (classes from `rules.yaml` by design, D4) and nits. Reviewer claims M1 and m3 were checked and are wrong: `tree_sha` is pinned at `test_install_ownership.py:227-231`, and the cache rates are covered by `test_cache_rate_follows_convention` over every row.
+
 ## Dependencies
 
 | Ticket | Blocked by |
