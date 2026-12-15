@@ -82,11 +82,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: the new test passes. The suite passes. `agent-notes build` output is unchanged (sha of `agent_notes/dist` before and after the change).
   - Result: `_base.load_yaml_file` uses `getattr(yaml, "CSafeLoader", yaml.SafeLoader)`; new `tests/unit/registries/test_yaml_loader_equivalence.py` (15 data files plus a non-empty check). libyaml is present here (`yaml.__with_libyaml__` True). Blank-HOME `build` median 0.21 s before, 0.17 s after (3 runs each). Dist sha unchanged (5767159...).
 
-- [ ] **T10 Exported `main` and grace knob** (Req 4b, 4c; D3b, D3c)
+- [x] **T10 Exported `main` and grace knob** (Req 4b, 4c; D3b, D3c)
   - Owner: coder. Blocked by: T03 (both edit `run-checks.sh` and the engine).
   - Files: `agent_notes/data/skills/review/scripts/report.mjs` (`:903`); `agent_notes/data/skills/review/scripts/check.mjs` (`:529`); `agent_notes/data/skills/review/scripts/pr/run-checks.sh` (`:11`, `:71`, `:97`, `:139-151`); the generated engine (rebuilt with `engine/build.mjs`); a test that asserts the default grace is 5 (in `tests/node/review/`, the ticket picks the file).
   - Changes: `export function main`. `RUN_CHECKS_KILL_GRACE_SECONDS` replaces both 5 s graces, default 5. Comments updated.
   - Acceptance: `test_generated_engine_is_current` passes (`tests/integration/review/test_review_node.py:39-44`). The grace default test passes and fails if the default changes. The Node suite passes.
+  - Result: `export function main` in `report.mjs` and `check.mjs` (entry guards unchanged). `RUN_CHECKS_KILL_GRACE_SECONDS` (whole number, at least 1, default 5, invalid falls back to 5) is read once by `run-checks.sh`, exported, and used by the `kill_group` loop (`kill_grace * 10` steps of 0.1 s) and the perl wrapper's `alarm($kill_grace)`. Default test: new `tests/node/review/runChecksKillGrace.test.mjs` (2 tests, source assertions on both defaults; changing the default to 6 makes one fail). The generated engine does not include these scripts, so `engine/build.mjs --check` reports it up to date and `review.js` is unchanged. A behavioural check of the knob at 1 s comes with T14.
 
 ## Phase E — Speed (T11 to T14)
 

@@ -12,7 +12,8 @@
 #
 # Every command runs in a process group of its own (the perl wrapper below), in the background, and this script waits for it: a TERM
 # or INT sent to this script kills the group at once and releases the lock, and the config's "checksTimeoutSeconds"
-# (default 3600) is a limit on each command, enforced by the wrapper, which keeps enforcing it if this script is killed.
+# (default 3600) is a limit on each command, enforced by the wrapper, which keeps enforcing it if this script is killed. After TERM the
+# group gets RUN_CHECKS_KILL_GRACE_SECONDS (a whole number, default 5) to exit before it is killed, here and in the wrapper.
 #
 # Suite and lint runs of one repository never overlap (the PR worktrees share a test database): they take a lock, one per
 # config file, a directory under ${TMPDIR:-/tmp}. A second caller prints one line, "waiting for the checks of PR #<x>",
@@ -69,14 +70,15 @@ config_value() {
 }
 
 # The wrapper: becomes a session and group leader, writes its group id to the lock's pgid file before anything runs, runs
-# the command, and enforces the time limit (TERM to the group, KILL to every other process of the session five seconds
-# later, exit status 124). Otherwise its exit status is the command's (128 + n for a signal n). It keeps the limit when this
+# the command, and enforces the time limit (TERM to the group, KILL to every other process of the session
+# RUN_CHECKS_KILL_GRACE_SECONDS (default 5) later, exit status 124). Otherwise its exit status is the command's (128 + n for a signal n). It keeps the limit when this
 # script is killed. Arguments: <pgid file or empty> <seconds> <directory> <command> [<arg>...].
 group_run_code='
 use strict;
 use warnings;
 use POSIX ();
 my ($pgfile, $timeout, $dir, @cmd) = @ARGV;
+my $kill_grace = ($ENV{RUN_CHECKS_KILL_GRACE_SECONDS} // "") =~ /^[1-9][0-9]*$/ ? $ENV{RUN_CHECKS_KILL_GRACE_SECONDS} : 5;
 POSIX::setsid() or die "setsid: $!\n";
 if ($pgfile ne "") {
   if (open(my $fh, ">", $pgfile)) { print {$fh} "$$\n"; close($fh); }
@@ -95,7 +97,7 @@ $SIG{ALRM} = sub {
   } else {
     $timed_out = 1;
     kill("TERM", -$$);
-    alarm(5);
+    alarm($kill_grace);
   }
 };
 alarm($timeout) if $timeout > 0;
@@ -130,6 +132,9 @@ start_of() {
 timeout=$(config_value checksTimeoutSeconds)
 [[ $timeout == <1-> ]] || timeout=3600
 grace=${RUN_CHECKS_GRACE_SECONDS:-10}
+kill_grace=${RUN_CHECKS_KILL_GRACE_SECONDS:-5}
+[[ $kill_grace == <1-> ]] || kill_grace=5
+export RUN_CHECKS_KILL_GRACE_SECONDS=$kill_grace
 
 lock=
 have_lock=0
@@ -137,12 +142,12 @@ mutex=
 child_pgid=
 timed_out=0
 
-# TERM, then KILL after five seconds, to the whole group of the command that is running.
+# TERM, then KILL after RUN_CHECKS_KILL_GRACE_SECONDS (default 5), to the whole group of the command that is running.
 kill_group() {
   [[ -n $child_pgid ]] || return 0
   local i=0
   kill -TERM -- -$child_pgid 2>/dev/null
-  while kill -0 -- -$child_pgid 2>/dev/null && (( i < 50 )); do
+  while kill -0 -- -$child_pgid 2>/dev/null && (( i < kill_grace * 10 )); do
     sleep 0.1
     i=$(( i + 1 ))
   done
