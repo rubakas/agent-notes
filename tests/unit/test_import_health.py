@@ -172,11 +172,6 @@ class TestDeferredImportsResolve:
 class TestDiagnosticsPackageImports:
     """The diagnostics __init__.py must be importable and export all documented names."""
 
-    def test_package_is_importable(self):
-        """agent_notes.services.diagnostics must import without error."""
-        mod = importlib.import_module("agent_notes.services.diagnostics")
-        assert mod is not None
-
     def test_checks_exports_are_present(self):
         """All _checks functions must be present on the diagnostics package."""
         mod = importlib.import_module("agent_notes.services.diagnostics")

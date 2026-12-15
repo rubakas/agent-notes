@@ -457,6 +457,13 @@ def _seed_fetched_at() -> str:
     return json.loads((CATALOG_DIR / "seed.json").read_text())["fetched_at"]
 
 
+def _a_seed_model_id() -> str:
+    """The id of a model the seed ships, so the tests name no live model."""
+    from agent_notes.registries.catalog_loader import CATALOG_DIR
+    seed = json.loads((CATALOG_DIR / "seed.json").read_text())
+    return seed["providers"]["anthropic"][0]["id"]
+
+
 def _write_cache(cache_root: Path, catalog: dict) -> None:
     cache_dir = cache_root / "agent-notes"
     cache_dir.mkdir()
@@ -482,7 +489,7 @@ class TestCatalogFreshness:
         ids = [m.id for m in load_catalog()]
 
         assert "claude-sonnet-cache-only" not in ids
-        assert "claude-opus-5-5" in ids
+        assert _a_seed_model_id() in ids
 
     def test_cache_as_new_as_seed_is_used(self, tmp_path, monkeypatch):
         """A refresh run on the same snapshot the seed was frozen from is not stale."""
@@ -506,7 +513,7 @@ class TestCatalogFreshness:
             ids = [m.id for m in load_catalog()]
 
         assert "claude-sonnet-cache-only" not in ids
-        assert "claude-opus-5-5" in ids
+        assert _a_seed_model_id() in ids
 
     def test_cache_without_fetched_at_loses_to_seed(self, tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
