@@ -222,11 +222,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: the changelog entry exists. README lines name the commands that work. No file outside `README.md` and `CHANGELOG.md` changes in this ticket.
   - Result: `README.md` test lines keep `pytest -q` and add `-n auto` and `-m node`; `CHANGELOG.md` has one `Unreleased` entry (Changed: hermetic build, CI split, full history, cancel, cache, parallel job, smaller suite, libyaml loader, `RUN_CHECKS_KILL_GRACE_SECONDS`; Fixed: the lock race). No other file changed.
 
-- [ ] **T24 CI green twice** (SC-008)
+- [x] **T24 CI green twice** (SC-008)
   - Owner: lead. Blocked by: T22, T23, and the owner's approval to push.
   - Files: none changed by this ticket.
   - Changes: after the owner approves, push the branch and wait for two green `validate.yml` runs in a row.
   - Acceptance: two consecutive green runs on the branch. Job times recorded for T22.
+  - Result: CI green twice in a row on PR #90: runs 49443182166 (0e65360) and 49443719709 (df81ef4). Job times run 1: test 3.11 53 s, test 3.13 44 s, node-review 62 s; run 2: 45 s, 54 s, 60 s (before: about 4.5 min per job). Skips with -rs: test_install_review_pty.py (pexpect not installed, by design; reported in both jobs because the module skips at collection) and 3 x test_install_ownership.py:332 (case-sensitive filesystem, Linux). No review-eval test is skipped (before: about 20).
 
 ## Review round 1
 

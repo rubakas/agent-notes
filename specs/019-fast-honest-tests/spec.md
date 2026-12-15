@@ -347,14 +347,14 @@ Measured 2026-12-15 on one machine, alternating before (`b917c3e`, own worktree)
 
 | Criterion | Target | Measured | Result |
 |---|---|---|---|
-| SC-001 CI length | 2 min or less | not measured (needs the pushed run, T24) | open |
+| SC-001 CI length | 2 min or less | longest job 62 s (node-review; test jobs 44 to 54 s), runs 49443182166 and 49443719709 | met |
 | SC-002 local parallel | 45 s or less | 42.5 s (load 17 and 49) | met |
 | SC-003 serial Python time | at least 40% lower | 128.8 s to 81.0 s without the Node wrapper: 37.1% lower (34% against the audit's 123 s) | not met |
 | SC-004 Node wall | 22 s or less | 26.2 s (before 30.3 s) | not met |
 | SC-005 no lost coverage | each deletion names its covering test | tests 3507 to 3052, lines 43742 to 43275; covering tests are named in `tasks.md` | met |
-| SC-006 no CI skips | zero shallow-clone skips | needs the pushed run (T24) | open |
+| SC-006 no CI skips | zero shallow-clone skips | 0 review-eval skips; remaining skips are test_install_review_pty.py (pexpect, by design) and 3 in test_install_ownership.py (case-sensitive filesystem) | met |
 | SC-007 hermetic dist | dist equals the blank-HOME build | after a full serial and a full `-n auto` run with Brain configured in the real HOME, the dist tree sha equals the blank-HOME build | met |
-| SC-008 stable CI | green twice | needs the push | open |
+| SC-008 stable CI | green twice | green twice: runs 49443182166, 49443719709 | met |
 | SC-009 teeth | each mutation fails the suite | all 5 fail (see T22 in `tasks.md`) | met |
 
 ## Tickets
