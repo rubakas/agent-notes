@@ -330,6 +330,33 @@ Each item is [TO VERIFY] in the text above or an unconfirmed audit claim. Each m
 19. **Mutation targets.** `redact` (`agent_notes/brain/redact.py:62`) and the credential guard (`agent_notes/commands/hook/_guard.py:149`, `:199`) are confirmed as definitions. Which pattern is broken in the mutation is chosen in the proof ticket.
 20. **Baseline command (resolved by the lead).** The durations file was produced at `b917c3e` with `uv run pytest tests/ -q -p no:cacheprovider --durations=0 --durations-min=0` (that run: 3507 passed, 1 skipped, 15 deselected in 163.27 s wall; the per-test sum is 151.6 s). The Node per-file times came from `node --test <file>` per file with a scratch HOME. T22 measures before and after on the same machine with the same commands: the before side in a `git worktree` at `b917c3e`, the after side at the branch tip.
 
+## Results
+
+Measured 2026-12-15 on one machine, alternating before (`b917c3e`, own worktree) and after (branch tip). The machine was not quiet: load average before each run is in the last column, and an unrelated process used one core throughout. Same commands on both sides.
+
+| Measure | Command | Before (run 1, run 2, mean) | After (run 1, run 2, mean) | Load before run |
+|---|---|---|---|---|
+| Serial wall | `uv run pytest tests/ -q -p no:cacheprovider --durations=0 --durations-min=0` | 172.9 s, 163.3 s, 168.1 s | 115.9 s, 117.8 s, 116.9 s | 19.9, 8.1 / 10.2, 6.8 |
+| Per-test sum | same | 160.0 s, 156.0 s, 158.0 s | 104.8 s, 107.1 s, 106.0 s | same |
+| Per-test sum without the Node wrapper | same | 130.7 s, 126.8 s, 128.8 s | 79.6 s, 82.3 s, 81.0 s | same |
+| Parallel wall | `uv run pytest tests/ -q -p no:cacheprovider -n auto` | not applicable | 42.5 s, 42.4 s, 42.5 s | 17.4, 48.8 |
+| Node suite wall | `node --test tests/node/review/*.test.mjs`, scratch HOME | 30.6 s, 29.9 s, 30.3 s | 26.6 s, 25.7 s, 26.2 s | 10.4, 18.8 / 14.5, 16.3 |
+| Tests | pytest summary | 3507 passed, 1 skipped, 15 deselected | 3052 passed, 1 skipped, 12 deselected | |
+| Node tests | `node --test` | 739 | 741 | |
+| Test code lines | `find tests -name '*.py' -o -name '*.mjs' \| xargs cat \| wc -l` | 43742 | 43275 | |
+
+| Criterion | Target | Measured | Result |
+|---|---|---|---|
+| SC-001 CI length | 2 min or less | not measured (needs the pushed run, T24) | open |
+| SC-002 local parallel | 45 s or less | 42.5 s (load 17 and 49) | met |
+| SC-003 serial Python time | at least 40% lower | 128.8 s to 81.0 s without the Node wrapper: 37.1% lower (34% against the audit's 123 s) | not met |
+| SC-004 Node wall | 22 s or less | 26.2 s (before 30.3 s) | not met |
+| SC-005 no lost coverage | each deletion names its covering test | tests 3507 to 3052, lines 43742 to 43275; covering tests are named in `tasks.md` | met |
+| SC-006 no CI skips | zero shallow-clone skips | needs the pushed run (T24) | open |
+| SC-007 hermetic dist | dist equals the blank-HOME build | after a full serial and a full `-n auto` run with Brain configured in the real HOME, the dist tree sha equals the blank-HOME build | met |
+| SC-008 stable CI | green twice | needs the push | open |
+| SC-009 teeth | each mutation fails the suite | all 5 fail (see T22 in `tasks.md`) | met |
+
 ## Tickets
 
 See `tasks.md`.

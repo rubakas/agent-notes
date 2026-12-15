@@ -201,7 +201,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase H — Proof and docs (T22, T23, T24)
 
-- [ ] **T22 Measurements and mutation checks** (Verification; SC-001 to SC-007, SC-009)
+- [x] **T22 Measurements and mutation checks** (Verification; SC-001 to SC-007, SC-009)
   - Owner: reviewer. Blocked by: T03, T04, T05, T06, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21.
   - Files: none changed. Scratch output goes to `/private/tmp/claude-501/s/563006346515/scratchpad/`.
   - Changes:
@@ -213,6 +213,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
     - Hermetic dist sha check (SC-007).
     - Mutation checks from `spec.md` Verification, items 1 to 5. Each is made on a scratch branch and reverted. Each must fail the suite.
   - Acceptance: a table of before and after numbers, with the command used for each. Each mutation shows a failing test name. Any missed target is reported with the measured number and reason.
+  - Result: measured 2026-12-15 on the same machine, alternating before (`b917c3e` worktree) and after (branch tip), 2 runs each; the machine was not quiet (load average 7 to 20 during the serial runs, 17 to 49 during the `-n auto` runs, and one unrelated process held a core throughout). Numbers and the SC verdicts are in `spec.md` under "Results". Mutations 1 to 5 each fail the suite (names below). Hermetic dist sha after a full `-n auto` run equals the blank-HOME build. SC-001, SC-006 and SC-008 need the pushed CI run (T24). Mutations: (1) `OUTPUT_CAP = 10**9`: `test_brain_command.py::test_search_limit_and_output_cap_over_more_hits_than_the_limit`; (2) `updated_at` not refreshed: `test_state_store.py::TestSaveState::test_save_updates_updated_at_for_global`; (3) `_bash_reads_credential` returns False at its last line (`_guard.py:185`): `test_guard_credentials.py::TestBashReadsCredential::test_cat_dotenv` (first of many, run with -x); (4) planted `re.sub(r"[-a]+(?:Z|Y)", ...)` at the start of `redact`: 3 `test_redact.py::test_redaction_is_linear_on_hostile_input[...]` cases fail; (5) stale-holder check removed from `lock_is_stale`: `runChecksLock.test.mjs` `six starters on a lock whose holder is dead, twenty rounds`. Each mutation reverted; `git status` clean.
 
 - [ ] **T23 Docs and changelog** (Req 8a, 8b, 8c)
   - Owner: tech-writer. Blocked by: T21, T22.
