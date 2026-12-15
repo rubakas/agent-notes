@@ -341,3 +341,54 @@ test("setup takes no lock, and two repositories (two config files) do not wait f
   assert.equal(code, 0);
   await holder.done;
 });
+
+// ── The takeover mutex: an fcntl lock on "<lock>.takeover", dropped by the kernel when its holder dies ─────────────────
+
+/** A process that holds the takeover lock for `seconds` and prints "held" once it does. */
+async function holdTakeover(t, s, seconds) {
+  const file = `${lockPathOf(s)}.takeover`;
+  writeFileSync(file, "");
+  const holder = spawn("zsh", ["-c", `zmodload zsh/system; zmodload zsh/zselect; zsystem flock -t 5 -f fd ${JSON.stringify(file)} && print held && zselect -t ${seconds * 100}`], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => holder.kill("SIGKILL"));
+  let out = "";
+  holder.stdout.on("data", (d) => (out += d));
+  await until("the takeover lock to be held", () => out.includes("held"));
+  return holder;
+}
+
+test("a lock directory that cannot be used fails at once with exit 2 and says so", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("u");
+  const started = Date.now();
+  const r = await s.start("1501", { TMPDIR: path.join(s.dir, "no-such-directory"), RUN_CHECKS_WAIT_SECONDS: "20" }).done;
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /^checks not run: the lock directory .*no-such-directory cannot be used \(missing or not writable\)$/m);
+  assert.ok(Date.now() - started < 4000, "it did not wait out the limit");
+  assert.deepEqual(s.marksList(), []);
+});
+
+test("a takeover lock held by a live process delays a starter at most RUN_CHECKS_WAIT_SECONDS, then it exits 4", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("m");
+  await holdTakeover(t, s, 30);
+  const started = Date.now();
+  const r = await s.start("1502", { RUN_CHECKS_WAIT_SECONDS: "2" }).done;
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.match(r.stdout, /checks not run: another run held the lock/);
+  assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+  assert.deepEqual(s.marksList(), []);
+  assert.deepEqual(s.locks(), []);
+});
+
+test("a holder killed while holding the takeover lock does not stall the next starter", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("k");
+  const holder = await holdTakeover(t, s, 30);
+  holder.kill("SIGKILL");
+  await new Promise((resolve) => holder.on("exit", resolve));
+  const started = Date.now();
+  const r = await s.start("1503", { RUN_CHECKS_WAIT_SECONDS: "20" }).done;
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  assert.deepEqual(s.marksList(), ["start k", "end k"]);
+});

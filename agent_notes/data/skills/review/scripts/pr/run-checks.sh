@@ -8,7 +8,8 @@
 # to <logdir>/checks-skipped.txt and printed. Any other first argument exits 2.
 # Every log ends with EXIT=<code>. Output goes to files, never a pipe, so codes stay real.
 # Exits 0 when every command ran, whatever their codes; judge green by the EXIT lines. Exit 4: the lock was held for
-# the whole wait. Exit 5: a command ran longer than the limit and was killed (its log ends with EXIT=124).
+# the whole wait. Exit 2 also means the lock
+# directory (TMPDIR) cannot be used: it is missing or not writable. Exit 5: a command ran longer than the limit and was killed (its log ends with EXIT=124).
 #
 # Every command runs in a process group of its own (the perl wrapper below), in the background, and this script waits for it: a TERM
 # or INT sent to this script kills the group at once and releases the lock, and the config's "checksTimeoutSeconds"
@@ -21,9 +22,11 @@
 # running (pgid); it is held while the script is alive or any process of that group is, so a suite that outlives a killed
 # script still holds it. It is stale, and taken over, only when both are gone; a lock directory with no pid file (its
 # creator died before writing it) is stale once it is older than RUN_CHECKS_GRACE_SECONDS (default 10). Creating the lock and
-# taking over a stale one are serialised by a second directory, "<lock>.takeover": whoever holds it creates the lock, or
-# judges the holder and removes the lock only if that holder is dead right then, so a lock that was replaced in the
-# meantime is never removed. A caller that cannot get that directory retries after 0.02 s; it does not count as waiting. After
+# taking over a stale one are serialised by an fcntl lock on the file "<lock>.takeover" (zsystem flock): whoever holds it
+# creates the lock, or judges the holder and removes the lock only if that holder is dead right then, so a lock that was
+# replaced in the meantime is never removed. The kernel drops that lock when its holder dies, and it is released before
+# the suite runs. The file itself stays in the directory. A caller waits for it at most as long as RUN_CHECKS_WAIT_SECONDS
+# allows, and then gives up like any other waiter. After
 # RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the script gives up: it prints "checks not run: another run held the
 # lock", writes <logdir>/checks-not-run.txt and exits 4.
 # The config key "parallel_checks": true turns the lock off, for repositories whose suites are isolated.
@@ -31,6 +34,8 @@
 
 setopt extendedglob
 zmodload -F zsh/stat b:zstat
+zmodload zsh/system
+zmodload zsh/mathfunc
 
 usage="usage: run-checks.sh (--fork|--same-repo) <worktree> <logdir> <config.json> [setup|suite|lint]  (logs in <logdir>, each ending in EXIT=<code>; exit 2 on bad input)"
 [[ ${1:-} == (--help|-h) ]] && { print "$usage"; exit 0 }
@@ -138,7 +143,7 @@ export RUN_CHECKS_KILL_GRACE_SECONDS=$kill_grace
 
 lock=
 have_lock=0
-mutex=
+mutex_fd=
 child_pgid=
 timed_out=0
 
@@ -157,8 +162,7 @@ kill_group() {
 }
 
 release_lock() {
-  [[ -n $mutex ]] && rmdir "$mutex" 2>/dev/null
-  mutex=
+  drop_mutex
   if (( have_lock )) && [[ -n $lock ]]; then
     local holder=
     slurp holder "$lock/pid"
@@ -194,18 +198,22 @@ lock_is_stale() {
   return 0
 }
 
-# Take the mutex, a directory, without blocking: 0 when this caller holds it. One whose owner died holding it is removed
-# once it is older than thirty seconds. Creating the lock and judging and removing a stale one all happen under it, so
-# no caller can put a fresh lock in place between another's judgement and its removal.
+# Take the mutex, an fcntl lock on the file "<lock>.takeover", waiting at most $1 seconds. 0: held. 1: the file cannot be
+# used. 2: timed out. The descriptor is closed on exec, and the kernel drops the lock if this script dies holding it.
 take_mutex() {
-  local mtime=
-  if [[ -d $lock.takeover ]]; then
-    mtime=$(zstat +mtime -- "$lock.takeover" 2>/dev/null) && (( $(date +%s) - mtime > 30 )) && rmdir "$lock.takeover" 2>/dev/null
-  fi
-  mkdir "$lock.takeover" 2>/dev/null || return 1
-  mutex=$lock.takeover
+  zsystem flock -t $1 -f mutex_fd "$lock.takeover" 2>/dev/null
 }
-drop_mutex() { rmdir "$mutex" 2>/dev/null; mutex=; }
+drop_mutex() {
+  [[ -n $mutex_fd ]] && zsystem flock -u $mutex_fd 2>/dev/null
+  mutex_fd=
+  return 0
+}
+
+not_run() {
+  print "$1" > "$logdir/checks-not-run.txt"
+  print "$1"
+  exit $2
+}
 
 take_lock() {
   [[ $(config_value parallel_checks) == true ]] && return 0
@@ -213,11 +221,18 @@ take_lock() {
   local dir=${TMPDIR:-/tmp}
   lock=${dir%/}/agent-notes-review-checks-$key.lock
   local wait_limit=${RUN_CHECKS_WAIT_SECONDS:-1800} poll=${RUN_CHECKS_POLL_SECONDS:-5}
-  local waited=0 told=0 holder= whose=
+  local waited=0 told=0 holder= whose= budget rc
+  local unusable="checks not run: the lock directory ${dir%/} cannot be used (missing or not writable)"
+  { : >> "$lock.takeover" } 2>/dev/null || not_run "$unusable" 2
   while true; do
     # Creating the lock and removing a stale one both happen under the mutex, so the judgement "stale" and the removal
     # can never straddle another caller's mkdir.
-    if take_mutex; then
+    budget=$(( int(wait_limit - waited + 0.999) ))
+    (( budget >= 1 )) || budget=1
+    take_mutex $budget
+    rc=$?
+    (( rc == 1 )) && not_run "$unusable" 2
+    if (( rc == 0 )); then
       if mkdir "$lock" 2>/dev/null; then
         have_lock=1
         print "PR #${worktree:t}" > "$lock/pr"
@@ -235,16 +250,15 @@ take_lock() {
       fi
       drop_mutex
     else
-      sleep 0.02
-      continue
+      # The mutex stayed held for the whole budget: give up like a waiter whose time is up.
+      slurp holder "$lock/pid"
+      slurp whose "$lock/pr"
+      not_run "checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})" 4
     fi
     slurp holder "$lock/pid"
     slurp whose "$lock/pr"
     if (( waited >= wait_limit )); then
-      local why="checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})"
-      print "$why" > "$logdir/checks-not-run.txt"
-      print "$why"
-      exit 4
+      not_run "checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})" 4
     fi
     if (( ! told )); then
       print "waiting for the checks of ${whose:-another run}"
