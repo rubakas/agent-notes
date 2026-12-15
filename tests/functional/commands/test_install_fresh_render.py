@@ -58,17 +58,6 @@ class TestUnmentionedPinsAreNotPreserved:
 
         assert _model(world) == f"model: {RECOMMENDED}"
 
-    def test_the_flags_path_records_the_pins_it_used(self, world):
-        world.use("main")
-        install(local=True)
-        _pin_worker_in_state(world, "local", None)
-
-        install(local=True, assume_yes=True)
-
-        pins = load_state().local_installs[str(world.project)].clis["claude"].role_models
-        assert pins["worker"] == RECOMMENDED
-        assert pins["reasoner"] == "claude-opus-5-5"
-
     def test_a_model_and_an_effort_pinned_earlier_are_gone_after_a_flags_reinstall(self, world):
         world.use("main")
         install(local=True)
@@ -86,6 +75,7 @@ class TestUnmentionedPinsAreNotPreserved:
         assert "claude-opus-5-5" not in rendered and "effort: high" not in rendered
         saved = load_state().local_installs[str(world.project)].clis["claude"]
         assert (saved.role_models["worker"], saved.role_efforts["worker"]) == (RECOMMENDED, "medium")
+        assert saved.role_models["reasoner"] == "claude-opus-5-5"
 
     def test_a_pin_the_run_did_not_mention_is_not_preserved_either(self, world, monkeypatch):
         """The recommended pins cover every role today, so only a CLI the run leaves out shows

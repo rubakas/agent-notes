@@ -146,7 +146,7 @@ def test_an_old_vault_path_never_becomes_the_brain_folder(box):
     assert sorted(p.relative_to(vault) for p in vault.rglob("*")) == before
 
 
-def test_regenerate_puts_back_brain_hooks_that_were_removed(box):
+def test_regenerate_and_doctor_fix_put_back_brain_hooks_that_were_removed(box):
     brain = box.home / "Obsidian Vault" / "Cortex"
     assert box.run("config", "memory", stdin=f"2\n{brain}\ny\n").returncode == 0
     path = box.home / ".claude" / "settings.json"
@@ -161,14 +161,10 @@ def test_regenerate_puts_back_brain_hooks_that_were_removed(box):
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1]
     assert Hooks.BRAIN_ALLOW in box.allow
 
-
-def test_doctor_fix_puts_back_brain_hooks_that_were_removed(box):
-    brain = box.home / "Obsidian Vault" / "Cortex"
-    assert box.run("config", "memory", stdin=f"2\n{brain}\ny\n").returncode == 0
-    path = box.home / ".claude" / "settings.json"
     data = json.loads(path.read_text())
     data["hooks"] = {}
     path.write_text(json.dumps(data))
+    assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [0, 0, 0]
 
     fixed = box.run("doctor", "--fix", stdin="y\n")
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1], fixed.stdout + fixed.stderr
