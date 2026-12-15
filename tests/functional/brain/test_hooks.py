@@ -1,6 +1,5 @@
 import io
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -9,20 +8,14 @@ import pytest
 from agent_notes.brain import hooks, index
 
 
-def run(brain_env, *args, stdin="", cwd=None):
-    return subprocess.run(
-        [sys.executable, "-m", "agent_notes", *args],
-        input=stdin, capture_output=True, text=True, env=brain_env.env, cwd=cwd or brain_env.repo,
-    )
-
-
-def hook(brain_env, name, payload=None, raw=None, cwd=None):
+def hook(brain_env, name, payload=None, raw=None, cwd=None, process=False):
     stdin = raw if raw is not None else json.dumps(payload or {})
-    return run(brain_env, "hook", name, stdin=stdin, cwd=cwd)
+    run = brain_env.process if process else brain_env.cli
+    return run("hook", name, stdin=stdin, cwd=cwd)
 
 
 def add(brain_env, title, body, *flags):
-    result = run(brain_env, "brain", "add", title, "--body-file", "-", *flags, stdin=body)
+    result = brain_env.cli("brain", "add", title, "--body-file", "-", *flags, stdin=body)
     assert result.returncode == 0, result.stderr
 
 
@@ -114,14 +107,15 @@ def test_session_end_writes_digest_from_payload(brain_env, transcript_lines):
     assert result.returncode == 0 and result.stdout == ""
     note = brain_env.root / brain_env.slug / "session-abc-123.md"
     assert "Implement the retry" in note.read_text()
-    assert "Implement the retry" in run(brain_env, "brain", "search", "retry").stdout
+    assert "Implement the retry" in brain_env.cli("brain", "search", "retry").stdout
 
 
 @pytest.mark.parametrize("name", ["brain-session-start", "brain-prompt", "brain-session-end"])
 @pytest.mark.parametrize("raw", ["", "not json", "[]", "null", "{}", '{"prompt": 5, "session_id": 7, "cwd": 9}'])
 def test_hooks_exit_0_on_any_payload(brain_env, name, raw):
     add(brain_env, "Chose sqlite", "because stdlib")
-    assert hook(brain_env, name, raw=raw).returncode == 0
+    # the empty and the malformed payload run as a real process: the exit status is the contract
+    assert hook(brain_env, name, raw=raw, process=raw in ("", "not json")).returncode == 0
 
 
 @pytest.mark.parametrize("name", ["brain-session-start", "brain-prompt", "brain-session-end"])

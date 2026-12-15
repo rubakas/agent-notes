@@ -1,8 +1,6 @@
 import json
 import os
 import stat
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -10,9 +8,9 @@ import pytest
 HOOKS = ("brain-session-start", "brain-prompt", "brain-session-end")
 
 
-def run_hook(brain_env, name, payload, cwd=None):
-    return subprocess.run([sys.executable, "-m", "agent_notes", "hook", name], input=payload,
-                          capture_output=True, text=True, env=brain_env.env, cwd=cwd or brain_env.repo)
+def run_hook(brain_env, name, payload, process=False):
+    run = brain_env.process if process else brain_env.cli
+    return run("hook", name, stdin=payload)
 
 
 def good_payload(brain_env, transcript):
@@ -22,9 +20,8 @@ def good_payload(brain_env, transcript):
 
 @pytest.fixture
 def seeded(brain_env, transcript_lines):
-    subprocess.run([sys.executable, "-m", "agent_notes", "brain", "add", "Chose sqlite",
-                    "--body-file", "-"], input="because stdlib", env=brain_env.env,
-                   cwd=brain_env.repo, check=True, capture_output=True, text=True)
+    added = brain_env.cli("brain", "add", "Chose sqlite", "--body-file", "-", stdin="because stdlib")
+    assert added.returncode == 0, added.stderr
     brain_env.transcript = transcript_lines.write(
         brain_env.repo.parent / "t.jsonl", [transcript_lines.user("choose a database"), transcript_lines.assistant("sqlite")])
     return brain_env
@@ -32,7 +29,7 @@ def seeded(brain_env, transcript_lines):
 
 @pytest.mark.parametrize("name", HOOKS)
 def test_every_hook_exits_0_with_a_good_payload(seeded, name):
-    assert run_hook(seeded, name, good_payload(seeded, seeded.transcript)).returncode == 0
+    assert run_hook(seeded, name, good_payload(seeded, seeded.transcript), process=True).returncode == 0
 
 
 @pytest.mark.parametrize("name", HOOKS)
@@ -66,7 +63,7 @@ def test_session_end_exits_0_when_the_brain_is_read_only(seeded):
 def test_exit_0_when_the_brain_folder_is_gone(seeded, name):
     import shutil
     shutil.rmtree(seeded.root)
-    assert run_hook(seeded, name, good_payload(seeded, seeded.transcript)).returncode == 0
+    assert run_hook(seeded, name, good_payload(seeded, seeded.transcript), process=True).returncode == 0
 
 
 @pytest.mark.parametrize("name", HOOKS)

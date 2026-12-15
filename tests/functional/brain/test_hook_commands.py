@@ -1,8 +1,6 @@
 import json
 import os
 import shlex
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -17,8 +15,7 @@ BRAIN_COMMANDS = [value for name, value in vars(Hooks).items()
 
 
 def run(brain_env, *args, stdin="{}"):
-    return subprocess.run([sys.executable, "-m", "agent_notes", *args], input=stdin,
-                          capture_output=True, text=True, env=brain_env.env, cwd=brain_env.repo)
+    return brain_env.process(*args, stdin=stdin)
 
 
 @pytest.mark.parametrize("command", BRAIN_COMMANDS)
