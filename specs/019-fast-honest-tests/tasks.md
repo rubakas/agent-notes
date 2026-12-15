@@ -109,11 +109,17 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: one template per file, copied with `cpSync`. Tests that call `check.mjs` or `report.mjs` through `node` call `main` in-process. Each end-to-end CLI test keeps one spawn. The list of kept spawns goes in the ticket.
   - Acceptance: the Node suite passes. A `set-url` is used only where Open item 8 confirms it does not change what is measured. Per-file times are recorded (T22).
 
-- [ ] **T14 Node lock test speed** (Req 5h, 5i, 5j; spec area 5 S6, S7, S8)
+- [x] **T14 Node lock test speed** (Req 5h, 5i, 5j; spec area 5 S6, S7, S8)
   - Owner: coder. Blocked by: T03, T10.
   - Files: `tests/node/review/runChecksLock.test.mjs` (`:256` `pauseFor(1200)`, `:257` grace 1 s, holder pauses at `:108`, `:126`, `:137`, `:310`, `:324`). The stress test at `:217-247` is not changed.
   - Changes: the old-lock test sets the lock directory's mtime into the past with `utimesSync` (`:256`). The grace knob replaces the 5 s wait. Holder pauses are shortened only where at least 0.5 s margin remains (L5).
   - Acceptance: the lock file passes 20 runs in a row. The diff touches no line in `:217-247`. Each change to a pause is recorded with its margin.
+  - Result: `runChecksLock.test.mjs` 20 of 20 passes in a row; its file time 27.2 s -> 20.7 s (median of 3; the 20-round stress test is most of the rest and is untouched, no diff hunk in `:217-247`). Changes, each with its margin:
+    - `:256` `pauseFor(1200)` replaced by `utimesSync` back-dating the lock by 5 s (grace 1 s): saves 1.2 s.
+    - The TERM-ignoring test passes `RUN_CHECKS_KILL_GRACE_SECONDS: "1"` (and asserts the run ended in under 5 s, so a default 5 s would fail it): saves 4 s. Retitled "killed after the kill grace".
+    - `:108`, `:126`, `:137`, `:310`, `:324`: the fixed 250 to 300 ms waits for the holder to take the lock became `until(first suite start mark)`. They were waits for the holder to start, not holder sleeps: faster and more robust, and the holder's remaining time is longer than before.
+    - Holder suite duration `:134` (waiter limit 1 s) 3000 -> 2000 ms and `:307` (waiter limit 1 s) 2500 -> 2000 ms: the waiter gives up about 1.2 s after the holder started, so at least 0.8 s margin remains. `:321` stays at 1500 ms.
+    - Open item 10: the holder sleeps are the `setup(t, config, pauseMs)` suite durations; the waits at `:108/:126/:137/:310/:324` are not.
 
 ## Phase F — Size (T15 to T17)
 
