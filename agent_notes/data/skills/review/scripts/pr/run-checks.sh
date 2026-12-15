@@ -83,7 +83,8 @@ use strict;
 use warnings;
 use POSIX ();
 my ($pgfile, $timeout, $dir, @cmd) = @ARGV;
-my $kill_grace = ($ENV{RUN_CHECKS_KILL_GRACE_SECONDS} // "") =~ /^[1-9][0-9]*$/ ? $ENV{RUN_CHECKS_KILL_GRACE_SECONDS} : 5;
+my $kill_env = $ENV{RUN_CHECKS_KILL_GRACE_SECONDS} // "";
+my $kill_grace = ($kill_env =~ /^[0-9]{1,4}$/ && $kill_env + 0 >= 1 && $kill_env + 0 <= 3600) ? $kill_env + 0 : 5;
 POSIX::setsid() or die "setsid: $!\n";
 if ($pgfile ne "") {
   if (open(my $fh, ">", $pgfile)) { print {$fh} "$$\n"; close($fh); }
@@ -137,8 +138,15 @@ start_of() {
 timeout=$(config_value checksTimeoutSeconds)
 [[ $timeout == <1-> ]] || timeout=3600
 grace=${RUN_CHECKS_GRACE_SECONDS:-10}
-kill_grace=${RUN_CHECKS_KILL_GRACE_SECONDS:-5}
-[[ $kill_grace == <1-> ]] || kill_grace=5
+# The kill grace in whole seconds: one to four digits (leading zeros are decimal), 1 to 3600, else 5. The perl wrapper applies the same rule.
+normalise_kill_grace() {
+  local v=$1
+  [[ $v =~ '^[0-9]{1,4}$' ]] || { print 5; return; }
+  v=$(( 10#$v ))
+  (( v >= 1 && v <= 3600 )) || v=5
+  print $v
+}
+kill_grace=$(normalise_kill_grace "${RUN_CHECKS_KILL_GRACE_SECONDS:-5}")
 export RUN_CHECKS_KILL_GRACE_SECONDS=$kill_grace
 
 lock=
