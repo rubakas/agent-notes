@@ -215,11 +215,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Acceptance: a table of before and after numbers, with the command used for each. Each mutation shows a failing test name. Any missed target is reported with the measured number and reason.
   - Result: measured 2026-12-15 on the same machine, alternating before (`b917c3e` worktree) and after (branch tip), 2 runs each; the machine was not quiet (load average 7 to 20 during the serial runs, 17 to 49 during the `-n auto` runs, and one unrelated process held a core throughout). Numbers and the SC verdicts are in `spec.md` under "Results". Mutations 1 to 5 each fail the suite (names below). Hermetic dist sha after a full `-n auto` run equals the blank-HOME build. SC-001, SC-006 and SC-008 need the pushed CI run (T24). Mutations: (1) `OUTPUT_CAP = 10**9`: `test_brain_command.py::test_search_limit_and_output_cap_over_more_hits_than_the_limit`; (2) `updated_at` not refreshed: `test_state_store.py::TestSaveState::test_save_updates_updated_at_for_global`; (3) `_bash_reads_credential` returns False at its last line (`_guard.py:185`): `test_guard_credentials.py::TestBashReadsCredential::test_cat_dotenv` (first of many, run with -x); (4) planted `re.sub(r"[-a]+(?:Z|Y)", ...)` at the start of `redact`: 3 `test_redact.py::test_redaction_is_linear_on_hostile_input[...]` cases fail; (5) stale-holder check removed from `lock_is_stale`: `runChecksLock.test.mjs` `six starters on a lock whose holder is dead, twenty rounds`. Each mutation reverted; `git status` clean.
 
-- [ ] **T23 Docs and changelog** (Req 8a, 8b, 8c)
+- [x] **T23 Docs and changelog** (Req 8a, 8b, 8c)
   - Owner: tech-writer. Blocked by: T21, T22.
   - Files: `README.md` (`:515`, `:533`, `:581`); `CHANGELOG.md` (`## [Unreleased]`, `:5`).
   - Changes: one line in the README test instructions for `-m node` and `-n auto`. A changelog entry under `## [Unreleased]` that names the hermetic build, the CI job split, the lock race fix, the YAML loader and the grace knob. `docs/superpowers` and older specs are not changed.
   - Acceptance: the changelog entry exists. README lines name the commands that work. No file outside `README.md` and `CHANGELOG.md` changes in this ticket.
+  - Result: `README.md` test lines keep `pytest -q` and add `-n auto` and `-m node`; `CHANGELOG.md` has one `Unreleased` entry (Changed: hermetic build, CI split, full history, cancel, cache, parallel job, smaller suite, libyaml loader, `RUN_CHECKS_KILL_GRACE_SECONDS`; Fixed: the lock race). No other file changed.
 
 - [ ] **T24 CI green twice** (SC-008)
   - Owner: lead. Blocked by: T22, T23, and the owner's approval to push.
