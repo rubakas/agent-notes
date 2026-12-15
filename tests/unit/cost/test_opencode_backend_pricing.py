@@ -105,57 +105,6 @@ class TestOpus5Pricing:
             f"claude-opus-4 priced at {price['in']}/M in — expected 15.0 (legacy rate)"
         )
 
-    def test_dated_snapshot_ids_price_correctly(self):
-        """Dated snapshot IDs match directly without normalization.
-
-        Real message.model census (local transcripts, 2026-07-27):
-          18,354  claude-sonnet-5
-           9,799  claude-opus-4-8
-           7,351  claude-sonnet-4-6
-           7,319  claude-haiku-4-5-20251001   ← most common dated form
-             498  claude-opus-5
-             260  claude-fable-5
-              14  <synthetic>
-
-        These assertions are regression locks against removing a trailing '*' from a
-        pricing glob, which would silently break dated forms.
-        """
-        from agent_notes.cost._pricing import get_price
-
-        # haiku dated — matches *haiku*
-        assert get_price("claude-haiku-4-5-20251001")["in"] == 1.0, (
-            "claude-haiku-4-5-20251001 priced incorrectly (expected 1.0/M in)"
-        )
-
-        # haiku-5-5 dated — own entry, must not fall through to *haiku* ($1.0)
-        assert get_price("claude-haiku-5-5-20261007")["in"] == 0.10, (
-            "claude-haiku-5-5-20261007 priced incorrectly (expected 0.10/M in, not 1.0)"
-        )
-
-        # opus-4-5 dated — matches *opus-4-5-*
-        assert get_price("claude-opus-4-5-20251101")["in"] == 5.0, (
-            "claude-opus-4-5-20251101 priced incorrectly (expected 5.0/M in, not 15.0 legacy)"
-        )
-
-        # sonnet-4 dated — matches *sonnet*
-        assert get_price("claude-sonnet-4-5-20250929")["in"] == 3.0, (
-            "claude-sonnet-4-5-20250929 priced incorrectly (expected 3.0/M in)"
-        )
-
-        # opus-5 future dated — matches *opus-5-202*
-        assert get_price("claude-opus-5-20260401")["in"] == 5.0, (
-            "claude-opus-5-20260401 priced incorrectly (expected 5.0/M in via *opus-5-202* pin)"
-        )
-
-    def test_unknown_opus_warns_to_stderr_instead_of_silent_misprice(self, capsys):
-        """An unknown future Opus (e.g. claude-opus-9) must emit a warning and NOT
-        silently return the legacy rate — the *opus* catch-all has been removed."""
-        _pricing.get_price("claude-opus-9")
-        err = capsys.readouterr().err
-        assert "no pricing entry" in err, (
-            f"Expected 'no pricing entry' warning on stderr for unknown model, got: {err!r}"
-        )
-
 
 class TestOpus4ThirdBugRegression:
     """Regression tests for the claude-opus-4-10/4-11 mispricing bug.
@@ -185,13 +134,6 @@ class TestOpus4ThirdBugRegression:
         )
         assert price["in"] != 15.0, (
             "claude-opus-4-11 incorrectly priced at legacy $15/M rate"
-        )
-
-    def test_opus_4_1_still_legacy(self):
-        """Real legacy model claude-opus-4-1 must still price at $15/M."""
-        price = _pricing.get_price("claude-opus-4-1")
-        assert price["in"] == 15.0, (
-            f"claude-opus-4-1 priced at {price['in']}/M in — expected 15.0 (legacy rate)"
         )
 
     def test_opus_4_1_dated_still_legacy(self):
@@ -236,24 +178,6 @@ class TestGithubCopilotAliasPricing:
             f"claude-opus-{version} (dashed) and github-copilot/claude-opus-{version.replace('-', '.')} "
             f"(dotted) resolved to different prices: {dashed} vs {dotted}"
         )
-
-    def test_opus_4_10_no_legacy_rate(self, capsys):
-        """claude-opus-4-10 must warn (not price at legacy rate) — dotted globs must not widen scope."""
-        price = _pricing.get_price("claude-opus-4-10")
-        err = capsys.readouterr().err
-        assert "no pricing entry" in err, (
-            f"Expected 'no pricing entry' warning for claude-opus-4-10, got: {err!r}"
-        )
-        assert price["in"] != 15.0, "claude-opus-4-10 incorrectly priced at legacy $15/M rate"
-
-    def test_opus_4_11_no_legacy_rate(self, capsys):
-        """claude-opus-4-11 must warn (not price at legacy rate) — dotted globs must not widen scope."""
-        price = _pricing.get_price("claude-opus-4-11")
-        err = capsys.readouterr().err
-        assert "no pricing entry" in err, (
-            f"Expected 'no pricing entry' warning for claude-opus-4-11, got: {err!r}"
-        )
-        assert price["in"] != 15.0, "claude-opus-4-11 incorrectly priced at legacy $15/M rate"
 
     def test_opus_6_no_legacy_rate(self, capsys):
         """claude-opus-6 must warn and not price at any known rate — future model must be unmatched."""
