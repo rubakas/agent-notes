@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The brain Read permission is written in the absolute form Claude Code requires.** Install wrote `Read(/abs/brain/**)`, which Claude Code reads as relative to the settings file, so it granted nothing for the brain folder. It is now `Read(//abs/brain/**)`. The next `agent-notes install` replaces the old entry, and `agent-notes doctor` reports it until then.
+
 ## [3.0.1] - 2026-12-12
 
 ### Changed

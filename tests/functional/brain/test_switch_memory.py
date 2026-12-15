@@ -96,7 +96,7 @@ def test_brain_switch_on_survives_a_reinstall_and_switches_off(box):
     assert back.returncode == 0, back.stdout + back.stderr
     assert (box.memory["backend"], box.memory["path"]) == ("brain", str(brain))
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1]
-    assert f"Read({brain}/**)" in box.allow
+    assert f"Read(/{brain}/**)" in box.allow
 
 
 def test_an_obsidian_install_loads_as_builtin_and_the_next_install_strips_what_it_left(box):
@@ -142,8 +142,8 @@ def test_an_old_vault_path_never_becomes_the_brain_folder(box):
     assert result.returncode == 0, result.stdout + result.stderr
     default = (box.home / "Obsidian" / "agent-notes-brain").resolve()
     assert (box.memory["backend"], box.memory["path"]) == ("brain", str(default))
-    assert f"Read({default}/**)" in box.allow
-    assert [e for e in box.allow if e.startswith(("Read(", "Write(", "Edit("))] == [f"Read({default}/**)"]
+    assert f"Read(/{default}/**)" in box.allow
+    assert [e for e in box.allow if e.startswith(("Read(", "Write(", "Edit("))] == [f"Read(/{default}/**)"]
     assert sorted(p.relative_to(vault) for p in vault.rglob("*")) == before
 
 
