@@ -91,17 +91,19 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase E — Speed (T11 to T14)
 
-- [ ] **T11 World template** (Req 5a; spec area 4 F1)
+- [x] **T11 World template** (Req 5a; spec area 4 F1)
   - Owner: coder. Blocked by: T04.
   - Files: `tests/functional/commands/cleanup_world.py` (`:17-32`); a new `tests/functional/commands/conftest.py`; the 13 files that use `World(`: `test_install_fresh_render.py`, `test_install_flags_idempotent.py`, `test_upgrade_replaces_old_review.py`, `test_synced_skills_protection.py`, `test_synced_protection_everywhere.py`, `test_copy_reinstall_renamed_reference_files.py`, `test_uninstall_safe.py`, `test_review_confirm_removals.py`, `test_install_honest_backups.py`, `test_install_flags_confirm.py`, `test_install_error_paths.py`, `test_install_cleanup_placement_order.py`, `test_build_prunes_dist.py` (all under `tests/functional/commands/`).
   - Changes: one dist build per session into a template folder. Each `World` copies the template. The `world` fixture is shared through the new `conftest.py`. Assertions do not change.
   - Acceptance: the suite passes. The functional commands time falls (recorded in T22).
+  - Result: the session builds the dist once into a template; each `World` copies it (`copytree`). One shared `world` fixture in `tests/functional/commands/conftest.py` replaces 13 copies. F2 held: the input-validation tests use a `World` without dist. The 13 files: 53.7 s -> 44.6 s (median of 3, loaded machine).
 
-- [ ] **T12 Brain tests** (Req 5b, 5c, 5d; L5; SC-009)
+- [x] **T12 Brain tests** (Req 5b, 5c, 5d; L5; SC-009)
   - Owner: coder. Blocked by: T04 (both edit `tests/conftest.py`).
   - Files: `tests/conftest.py` (`make_repo` `:88-97`, `brain_env` `:131-147`); `tests/unit/commands/test_brain_command.py` (`:186-196`, 30 notes); `tests/unit/brain/test_redact.py` (`:139`, 50_000 characters).
   - Changes: `make_repo` copies a template repo built once per session. The output-cap test writes 30 notes. The redact linearity test uses 50_000 characters.
   - Acceptance: the suite passes. The output-cap test fails when `OUTPUT_CAP` (`agent_notes/brain/recall.py:9`) is removed (checked in T22). The redact test fails on a planted quadratic pattern at the smaller size (checked in T22).
+  - Result: `make_repo` copies a session template repo (no hand-written `.git`). Output-cap test: 21 notes (the minimum for more than 20 hits and more than 8000 characters: 8640), the limit test folded in; it fails with the cap removed (`assert 8640 <= 8000`). Redact linearity at 50_000 characters fails on a planted `[-a]+(?:Z|Y)` pattern (26.2 s against the 2.0 s bound). Brain hook and command tests run in-process through `tests/functional/brain/conftest.py`; a real subprocess is kept for raw "" and "not json" on 3 hooks, a good payload on 3, folder gone on 3, `test_hook_commands`, the `test_brain_cli` round trip and `test_concurrency`. Brain test files: 47.1 s -> 29.1 s.
 
 - [x] **T13 Node repo and env templates** (Req 5e, 5f, 5g; spec area 5 S1, S2, S4)
   - Owner: coder. Blocked by: T10.
@@ -145,7 +147,7 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
     - `test_guard_credentials.py`: the three later `*_denied` tests for `cat` of the plain env file, its `.production` form and the `sudo` form are deleted. Covered by `test_cat_dotenv`, `test_cat_env_production` and `test_sudo_cat_dotenv` in `TestBashReadsCredential`. The single-quote `bash -c` test stays.
     - `test_redact.py::test_url_credential_pattern_is_linear_on_hostile_input` deleted. Covered by `test_every_pattern_is_linear_on_hostile_input` (its list holds `://a` and `http://localhost:3000,`).
 
-- [ ] **T16 Cost pins, version pin and plugin guard** (Req 6b, 6c, 6g; C-4, C-6, L4)
+- [x] **T16 Cost pins, version pin and plugin guard** (Req 6b, 6c, 6g; C-4, C-6, L4)
   - Owner: coder. Blocked by: T01 (and T11 for `test_plugins_cli.py` if it uses the template).
   - Files and changes:
     - `tests/unit/cost/test_cache_write_pricing.py` `:52-68`: delete the three literal rate pins. Covering test: named in the ticket (Open item 6). If none exists, keep the pins and say so.
@@ -154,18 +156,21 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
     - `tests/integration/install/test_install_methods.py` `:38-39`: replace `== "2.3.0"` with a format check (`^\d+\.\d+\.\d+$`). Move `:23-35` out of the `requires_build` module.
     - `tests/functional/commands/test_plugins_cli.py` `:256-289` (`TestHermeticityGuard`), and `_real_home_config` (`:51-53`) if unused. Covering test: the autouse guard at `tests/conftest.py:66-85`.
   - Acceptance: each deletion is named with its covering test. The version format test passes. The two pyproject tests run without `-m requires_build`. The suite passes.
+  - Result: Open item 6: covered by `test_pricing_cache_rates.py::test_cache_rate_follows_convention`; the 3 cache-rate pins are deleted. The R4 archive-figure test is deleted (L4). `TestHermeticityGuard` is deleted (covered by the autouse real-HOME guard). The version pin became a format check; the pyproject and version tests moved to `tests/integration/install/test_package_metadata.py` and run by default, which exposed and fixed a stale `cost-report` console-script assertion. 20 undated price rows and tests are deleted (covered by `test_pricing_seed_divergence.py::test_pricing_yaml_matches_seed`); dated-glob, legacy, unknown-id and row-order tests are kept. Valid classes and families are derived from `rules.yaml`. Known gap: the claude-haiku-4.5 id-to-row lookup is no longer pinned.
 
-- [ ] **T17 Unverified audit items, area 1 and area 2** (spec Open items 11 and 12)
+- [x] **T17 Unverified audit items, area 1 and area 2** (spec Open items 11 and 12)
   - Owner: coder, then reviewer. Blocked by: T01.
   - Files: the files named in spec Open items 11 and 12 (area 1 `tests/unit/services/`; area 2 `tests/unit/commands/`, `tests/unit/test_import_health.py`, `tests/unit/registries/test_cli_registry.py`, the memory tests named in Open item 12).
   - Changes: the coder reads each cited line first and applies the change only if the claim holds. For each item the coder records applied (with the covering test) or dropped (with the reason). The reviewer checks the recorded results.
   - Acceptance: each Open item 11 and 12 has a recorded result: applied (with covering test) or dropped (with reason). The suite passes.
+  - Result: applied S1, S2, D1, D3 (roundtrip kept: the only brain serialization test), D4, D5, G6, G7 (roundtrip doctor test rewritten with real state assertions; cost_report trivial tests), T1, M1-M3 (two deleted), D2 (live id replaced by a seed-derived id). Dropped: S5 (claim false), T3 and T2 (the AST walker skips plain `import x`), G1 and G2 (credential guard, L1), G5, M4 and M1-M5 services (parametrize only, no test removed), test_install_command idempotent (it can fail).
 
-- [ ] **T18 Unverified audit items, area 3 and area 4** (spec Open items 13 and 14)
+- [x] **T18 Unverified audit items, area 3 and area 4** (spec Open items 13 and 14)
   - Owner: coder, then reviewer. Blocked by: T01.
   - Files: the files named in spec Open items 13 and 14 (`tests/unit/scripts/`, `tests/unit/cost/`, `tests/unit/registries/`, `tests/unit/plugins/`, `tests/unit/claude/`, `tests/functional/brain/`, `tests/functional/commands/`).
   - Changes: as T17 (read first, record applied or dropped per item, reviewer checks). Price-related deletions follow D4. Keep the dated-glob rows, the legacy-rate rows and the unknown-id fallback tests.
   - Acceptance: each Open item 13 and 14 has a recorded result. The suite passes. The catalog workflow test run (`update-models.yml`) is not made to fail by any deletion (checked with a local catalog change).
+  - Result: applied R1, R2, R3, the C-items in `test_opencode_backend_pricing` (4 duplicates), K1 (one test per plugin file, messages name the check, about 420 items fewer, shared `tests/plugins/frontmatter.py`), E1, F8 (plugins CLI 25 -> 6 tests, about 35 -> 14 spawns, the CLI -> yaml round trip kept), F9 (live-id pin replaced), F15 (merged), F16 (6 existence tests). Dropped: F10 (no exact duplicate), F11 and F11b (no assertion-free test found), F13 (parametrize only), G1 and G2 registries (not subsets). A local catalog change (adding a model to `seed.json`) now fails only the plugin-agents regeneration test.
 
 - [x] **T19 Unverified audit items, area 5** (spec Open items 15)
   - Owner: coder, then reviewer. Blocked by: T13, T14.
