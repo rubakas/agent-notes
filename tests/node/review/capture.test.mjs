@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   closeSync,
+  cpSync,
   existsSync,
   ftruncateSync,
   mkdirSync,
@@ -93,15 +94,22 @@ function commit(repo, message) {
   return sh(repo, ["rev-parse", "HEAD"]).trim();
 }
 
-/** A repo with a base commit and a second commit that modifies `a.txt`. */
+let twoCommitTemplate;
+
+/** A repo with a base commit and a second commit that modifies `a.txt`: built once, then copied for each caller. */
 function twoCommitRepo() {
-  const repo = makeRepo();
-  write(repo, "a.txt", "one\ntwo\nthree\n");
-  write(repo, "b.txt", "stable\n");
-  const base = commit(repo, "base");
-  write(repo, "a.txt", "one\nTWO CHANGED\nthree\n");
-  const head = commit(repo, "change a");
-  return { repo, base, head };
+  if (twoCommitTemplate === undefined) {
+    const repo = makeRepo();
+    write(repo, "a.txt", "one\ntwo\nthree\n");
+    write(repo, "b.txt", "stable\n");
+    const base = commit(repo, "base");
+    write(repo, "a.txt", "one\nTWO CHANGED\nthree\n");
+    const head = commit(repo, "change a");
+    twoCommitTemplate = { repo, base, head };
+  }
+  const repo = scratch("repo");
+  cpSync(twoCommitTemplate.repo, repo, { recursive: true, preserveTimestamps: true });
+  return { repo, base: twoCommitTemplate.base, head: twoCommitTemplate.head };
 }
 
 function cli(repo, args, options = {}) {

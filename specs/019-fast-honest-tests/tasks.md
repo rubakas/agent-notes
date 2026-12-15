@@ -103,11 +103,16 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
   - Changes: `make_repo` copies a template repo built once per session. The output-cap test writes 30 notes. The redact linearity test uses 50_000 characters.
   - Acceptance: the suite passes. The output-cap test fails when `OUTPUT_CAP` (`agent_notes/brain/recall.py:9`) is removed (checked in T22). The redact test fails on a planted quadratic pattern at the smaller size (checked in T22).
 
-- [ ] **T13 Node repo and env templates** (Req 5e, 5f, 5g; spec area 5 S1, S2, S4)
+- [x] **T13 Node repo and env templates** (Req 5e, 5f, 5g; spec area 5 S1, S2, S4)
   - Owner: coder. Blocked by: T10.
   - Files: `tests/node/review/capture.test.mjs` (`twoCommitRepo`, `:97`, 47 call sites); `tests/node/review/prepare.test.mjs` (`makeEnv`, `:36`); `tests/node/review/batch.test.mjs` (`makeEnv`, `:21`); `tests/node/review/state.test.mjs`.
   - Changes: one template per file, copied with `cpSync`. Tests that call `check.mjs` or `report.mjs` through `node` call `main` in-process. Each end-to-end CLI test keeps one spawn. The list of kept spawns goes in the ticket.
   - Acceptance: the Node suite passes. A `set-url` is used only where Open item 8 confirms it does not change what is measured. Per-file times are recorded (T22).
+  - Result: Node suite 741 pass; whole-suite wall 30 s -> 25 s (loaded machine, `node --test tests/node/review/*.test.mjs`). Per-file medians of 3 (ms, before -> after): capture 21165 -> 14655, state 21225 -> 16087, prepare 23131 -> 20596, report 7791 -> 5035, liveRun 5012 -> 2922, verdict 2047 -> 253.
+    - `capture.test.mjs`: `twoCommitRepo` builds one template and `cpSync`s it (timestamps kept) for its 47 call sites.
+    - Open item 8: `prepare.test.mjs` and `state.test.mjs` `makeEnv` build one template (bare origin, seed, root clone, stubs) and copy it; the copy's `origin` URL is set to its own bare repo with `git remote set-url` in `seed` and `root`. Checked first: neither file reads or asserts on a remote URL (`grep remote|set-url` finds nothing), the call logs start empty, and the scripts only fetch from `origin`. `batch.test.mjs` `makeEnv` runs no git (a few `mkdir` and file writes), so it was left alone.
+    - Open item 9 / 5g: new `tests/node/review/inProcess.mjs` (`runMain`) calls the exported `main` of `report.mjs` and `check.mjs` and captures stdout, stderr and status. Used for the helpers in `report.test.mjs` (render, previous, `check report`), `liveRun.test.mjs` (verdict line, render, `--out`) and `verdict.test.mjs` (the `verdict` helper). Spawns kept as end-to-end CLI checks: `liveRun.test.mjs` `--usage` refusal (exit 2 and stderr), `verdict.test.mjs` usage-error and `check.mjs findings` ESC tests, and every spawn of `check.mjs` in `evidence`, `pipeline`, `confinement`, `rules` and `parts`, and of `finish.mjs` and `capture.mjs` in `finish.test.mjs` (left as they are).
+    - The target of 22 s for the whole suite (SC-004) is not reached here (25 s); the remaining time is in `runChecksLock` (20 s, mostly the untouched stress test), `prepare` (20 s, spawns of `prepare.mjs`), `finish`, `capture` and `captureHostile`.
 
 - [x] **T14 Node lock test speed** (Req 5h, 5i, 5j; spec area 5 S6, S7, S8)
   - Owner: coder. Blocked by: T03, T10.

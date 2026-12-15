@@ -3,7 +3,7 @@
 // STATE_SCRIPT points the suite at another copy of state.mjs (used to prove a test can fail).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -34,9 +34,9 @@ const git = (cwd, ...args) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-function makeEnv(t, config = {}) {
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "pr-review-test-")));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+function buildTemplate() {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "pr-review-test-template-")));
+  process.on("exit", () => rmSync(base, { recursive: true, force: true }));
   const [origin, seed, root, bin, stub] = ["origin.git", "seed", "root", "bin", "stub"].map((n) => path.join(base, n));
   mkdirSync(bin);
   mkdirSync(stub);
@@ -53,6 +53,22 @@ function makeEnv(t, config = {}) {
   git(seed, "push", "-q", "origin", "develop");
   git(base, "clone", "-q", origin, root);
   const baseSha = git(seed, "rev-parse", "HEAD").trim();
+  return { base, baseSha };
+}
+
+// The repositories every test starts from are built once, then copied; the copies' origin URL is pointed at the copy's own
+// bare repository. Nothing here reads that URL: the scripts under test fetch from `origin` whatever it is.
+let template;
+
+function makeEnv(t, config = {}) {
+  template ??= buildTemplate();
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "pr-review-test-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  cpSync(template.base, base, { recursive: true, preserveTimestamps: true });
+  const [origin, seed, root, bin, stub] = ["origin.git", "seed", "root", "bin", "stub"].map((n) => path.join(base, n));
+  git(seed, "remote", "set-url", "origin", origin);
+  git(root, "remote", "set-url", "origin", origin);
+  const baseSha = template.baseSha;
 
   const cfgFile = path.join(base, "config.json");
   writeFileSync(cfgFile, JSON.stringify({ maxPerTick: 3, includeDrafts: false, ...config }));
