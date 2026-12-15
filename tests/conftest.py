@@ -37,6 +37,7 @@ def pytest_unconfigure(config):
         _SESSION_CACHE_DIR = None
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session):
     """Build dist before collection so module-level discovery in test files works.
 
