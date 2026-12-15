@@ -30,7 +30,7 @@ def test_session_hook_install_and_uninstall_for_brain(tmp_path):
     assert not after.get("hooks", {}).get("UserPromptSubmit")
     assert not after.get("hooks", {}).get("SessionEnd")
     assert Hooks.BRAIN_ALLOW not in after.get("permissions", {}).get("allow", [])
-    assert f"Read({brain}/**)" in after["permissions"]["allow"]
+    assert f"Read(/{brain}/**)" in after["permissions"]["allow"]
     assert brain.is_dir()
 
 
