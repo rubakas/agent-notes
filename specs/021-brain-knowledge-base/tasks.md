@@ -26,7 +26,7 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
     - (b) add a SessionStart hook in `hooks.json` that prints a marker, then check whether the model sees the marker.
     - (c) check how a skill is invoked by name in Codex, and whether a local-scope skill install reaches Codex.
   - Result (2026-12-15):
-    - (a) Sandbox: blocked by default. Interactive use asks for approval; non-interactive use fails. Allowing the write is an owner decision (O4; lead recommends Option 1, `writable_roots`).
+    - (a) Sandbox: blocked by default. Interactive use asks for approval; non-interactive use fails. Allowing the write: the owner chose Option 1, `writable_roots` (O4, decision 16, 2026-12-15).
     - (b) Hooks: yes. SessionStart stdout reaches the model as developer context once the hook is trusted (O5).
     - (c) Skills: invoked as `$brain-distil` or from `/skills`. Local-scope mirror still open (O6).
   - Done when: O5 is resolved, and O4 and O6 are recorded with the owner's decision. The instruction line of 14c is always written for Codex. (Met for O5. O4 and O6 stay open.)
@@ -34,10 +34,10 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
 - [x] **C3 Hook output cap** (Open item O8) — #68
   - Owner: lead. Blocked by: none.
   - Changes: confirm the Claude Code 10,000-character cap on hook output against the hooks documentation. The value is carried from spec 015 Hook facts, item 3.
-  - Result (2026-12-15): 10,000 characters per hook string, measured on each hook on its own (https://code.claude.com/docs/en/hooks). O8 resolved; O9 lead recommendation 9,500.
+  - Result (2026-12-15): 10,000 characters per hook string, measured on each hook on its own (https://code.claude.com/docs/en/hooks). O8 resolved; O9 resolved by the owner at 9,500 characters, frame included (2026-12-15).
   - Done when: O8 is resolved with the source. (Met: O8 resolved 2026-12-15.)
 
-- [ ] **Decisions the owner must answer before the named tickets close:** O1 (skill names, T09, T10), O3 (old scope mapping, T10), O4 (Codex sandbox write, T12; lead recommends Option 1), O6 (local-scope Codex skill mirror, T12), O7 (session id source, T02), O9 (budget conflict, T06; lead recommends 9,500 characters per hook), O10 (size caps, T02, T11), O11 (history location, T03), O12 (deletion confirmation, T10), O13 (suggestion scope, T08), O14 (`_global/` and `Review/` deletion, T10), O15 (index and history on uninstall, T07), O16 (superseding, T02), O19 (probe name, T11), O20 (suggestion wording, T08), O21 (detection on user files, T10). Resolved by the 2026-12-15 checks: O2, O5, O8. Open checks by hand: O23 (before T17 closes), O24 (before T12 closes).
+- [ ] **Decisions the owner must answer before the named tickets close:** O1 (skill name, T09), O3 (old scope and source guidance wording, T09), O6 (local-scope Codex skill mirror, T12), O7 (session id source, T02), O10 (size caps, T02, T11), O11 (history location, T03), O13 (suggestion scope, T08), O15 (index and history on uninstall, T07), O16 (superseding, T02), O19 (probe name, T11), O20 (suggestion wording, T08). Resolved by the owner on 2026-12-15: O4 (Option 1, decision 16), O9 (9,500 characters, frame included), O12 (no migrate command; the owner removes old files by hand), O14 and O21 (decision 12 revised, nothing deleted). Resolved by the checks of 2026-12-15: O2, O5, O8. Open checks by hand: O23 (before T17 closes), O24 (before T12 closes).
 
 ## Phase A — Core CLI and write gate (T01–T02)
 
@@ -60,7 +60,7 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
     - `write` to `shared/...` writes `_inbox/<file>` with the frontmatter of 7a and prints `proposed: <path>`.
     - Identical text prints `unchanged: <page>` (5h).
     - `--session` goes through `safe_session_id` (`note.py:63-64`).
-    - `record` is create-only (5f). `--supersedes` rewrites only the old record's `status` and `superseded_by` (2k).
+    - `record` is create-only (5f). `--supersedes` rewrites only the old record's `status` and `superseded_by` (2k). `record decision --date` accepts a past date (4f).
   - Tests: `tests/unit/commands/test_brain_command.py` (rewrite); `tests/functional/brain/test_brain_cli.py` (rewrite).
   - Done when: SC-001, SC-002 (the write side, `_shared/` unchanged), SC-004, SC-006 (the CLI no-op), SC-010 (write and record), SC-019 and SC-020 pass. `brain add` and `brain recall` exit 1 through the usage path.
 
@@ -85,16 +85,16 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
 - [ ] **T05 Index: pages and records; search, reindex, status** (Req 16; SC-016) — #73
   - Owner: coder. Blocked by: T01, T02.
   - Files: `agent_notes/brain/index.py` (`_SCHEMA` 26-35 replaced by 16b; `scan` 218-237 reads pages and records only; `search` 303-324 kept with the new columns; `recall` 327-347 removed; `_scope_condition` 289-300 replaced by project and shared rules); `agent_notes/commands/brain.py` (`search` 140-144, `reindex` 153-168, `status` 182-204 changed, status prints `inbox: N proposals`).
-  - Changes: schema version bump forces a reindex. Old-format count is added in T10.
+  - Changes: schema version bump forces a reindex. The count of files outside the layout is added in T10.
   - Tests: `tests/unit/brain/test_index.py` (rewrite).
   - Done when: SC-016 passes. Search returns a superseded decision with its status marked.
 
 - [ ] **T06 Session start block** (Req 8, 3b, 3c; SC-007, SC-008, SC-018) — #74
-  - Owner: coder. Blocked by: T01, O9 (the constant can change after the owner's answer). C3 is answered: the cap is 10,000 characters per hook.
+  - Owner: coder. Blocked by: T01. O9 is resolved: the budget is 9,500 characters, frame included. C3: the cap is 10,000 characters per hook.
   - Files: `agent_notes/brain/startup.py` (new; the block of 8c, the budget of 8e, the truncation of 8g, the empty space of 8h); `agent_notes/brain/hooks.py` (`session_start` 42-56 rewritten; `prompt` 59-75 and `session_end` 78-84 removed; caps 14-17 changed to the budget); `agent_notes/brain/recall.py` (`FRAME_OPEN` 68 and `FRAME_NOTICE` 69-70 kept; `_escape` 74-75 used for page text).
   - Changes: the hook reads files, not the index (8a). It prints nothing and exits 0 on every failure (8i, 8m). The block does not depend on where it lands among the SessionStart outputs (8n).
   - Tests: `tests/unit/brain/test_recall_frame.py` (rewrite); `tests/functional/brain/test_hooks.py` (rewrite); `tests/functional/brain/test_leak.py` (rewrite, two remotes); `tests/functional/brain/test_poisoning.py` (rewrite, the frame part).
-  - Done when: SC-007 (under 8,000 characters with 60 topics and 300 decisions), SC-008 (no project A text in project B) and SC-018 (no superseded, inbox, report or history text) pass.
+  - Done when: SC-007 (at most 9,500 characters with 60 topics and 300 decisions), SC-008 (no project A text in project B) and SC-018 (no superseded, inbox, report or history text) pass.
 
 ## Phase D — Hooks and install (T07)
 
@@ -119,20 +119,20 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
   - Done when: the built Claude output holds the new text in `lead.md` and `global-claude.md`, and built-in output holds none of it (spec 018 Requirement 9a). The suggestion line is rendered from `{{BRAIN_DISTIL_COMMAND}}`: `/brain-distil` in Claude Code output, `$brain-distil` in Codex output (11b, 14g; SC-024).
 
 - [ ] **T09 Distil: guide command and `brain-distil` skill** (Req 10, 17; SC-006 in part) — #77
-  - Owner: coder. Blocked by: T02, T04, T05, O1.
-  - Files: `agent_notes/brain/guide.py` (new; the procedure of Req 10a, printed by `brain guide distil`); `agent_notes/commands/brain.py` (`guide`); `agent_notes/cli.py` (`guide` subcommand); `agent_notes/data/skills/brain-distil/SKILL.md` (new; frontmatter per Req 17c, body per 17d).
+  - Owner: coder. Blocked by: T02, T04, T05, O1, O3 (guidance wording).
+  - Files: `agent_notes/brain/guide.py` (new; the procedure of Req 10a and the section of Req 10g, printed by `brain guide distil`; the guide has no migrate form, decision 12); `agent_notes/commands/brain.py` (`guide`); `agent_notes/cli.py` (`guide` subcommand); `agent_notes/data/skills/brain-distil/SKILL.md` (new; frontmatter per Req 17c, body per 17d).
   - Changes: the guide exits 1 with the line of Req 17e when Brain is not the choice. The summary lines of 10a.12 come from `brain write` output.
   - Tests: `tests/unit/commands/test_brain_command.py` (guide cases); `agent-notes validate` passes for the new skill (`skill_validation.py:21-22`, `:24-25`, `:215-218`).
   - Done when: `agent-notes validate` passes. `brain guide distil` exits 1 under built-in and prints the procedure under Brain.
 
-## Phase F — Migration (T10)
+## Phase F — Existing notes (T10)
 
-- [ ] **T10 Migrate: old-format rule, `old`, `prune-old`, `brain-migrate` skill** (Req 12, 15h; SC-013) — #78
-  - Owner: coder. Blocked by: T02, T03, T04, T05, O3, O12, O14, O21.
-  - Files: `agent_notes/brain/legacy.py` (new; the rule of 12a: folder test, `REQUIRED_KEYS` and `TYPES` from `note.py:15-16`, filename regexes of 12a); `agent_notes/commands/brain.py` (`old`, `prune-old`, and the `old-format files: N` line in `status`); `agent_notes/brain/guide.py` (`guide migrate`, the procedure of 12b to 12d); `agent_notes/data/skills/brain-migrate/SKILL.md` (new).
-  - Changes: `prune-old` requires a terminal (the test of T04), asks `y/N`, deletes only files the rule of 12a matches for the current project. `_global/` and `Review/` files are listed and deleted in the same run only if O14 says so.
-  - Tests: `tests/unit/brain/test_legacy.py` (new); a fixture project for SC-013 in `tests/functional/brain/`.
-  - Done when: SC-013 passes. A file a user named `notes.md` in the project folder is never deleted.
+- [ ] **T10 Distil existing notes; report files outside the layout** (Req 10g, 12, 15h; SC-013) — #78
+  - Owner: coder. Blocked by: T02, T05. (O12, O14 and O21 are resolved 2026-12-15: nothing is deleted by agent-notes.)
+  - Files: `agent_notes/brain/outside.py` (new; the count of 12d: `.md` files under the brain folder that are neither a page, a record nor an inbox proposal; folders starting with a dot are ignored); `agent_notes/commands/brain.py` (the `files outside the layout: N` line of `status`). The section 10g text is in T09, not here.
+  - Changes: no command deletes, moves or rewrites a file for migration, and no code detects old files for deletion (12a). The count never changes an exit code. No listing or deleting command for old notes, no migrate guide and no migrate skill is built.
+  - Tests: `tests/unit/brain/test_outside.py` (new); `tests/functional/brain/test_outside_files.py` (new; SC-013 with SHA-256 checksums before and after write, record, reindex, search and status). `tests/unit/brain/test_legacy.py` is not written.
+  - Done when: SC-013 passes. The owner's run of step 10 (distil of old notes, then the old files removed by hand) is recorded in T17.
 
 ## Phase G — Report filing (T11)
 
@@ -149,32 +149,32 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
 ## Phase H — Codex adapter (T12)
 
 - [ ] **T12 Codex parity** (Req 14; SC-012, SC-023) — #80
-  - Owner: coder. Blocked by: O4 (owner decision), O6 (local-scope mirror, owner or lead), O24 (by hand, on a Codex install), T07, T08. C2 is answered: O5 resolved; 14b and 14c decided.
-  - Files: `agent_notes/data/cli/codex.yaml` (add `brain_hooks: true`, 14a); `agent_notes/services/installer.py` (lines 290-291: the memory-hook gate uses `brain_hooks` and not `stop_hook` for the SessionStart brain hook, Req 14a); `agent_notes/services/install_plan.py` (`hooks.json` gets the second SessionStart command `agent-notes hook brain-session-start` with `timeout` 5 and an explicit `additionalContextLimit`, 14b); `agent_notes/services/settings_writer.py` (`install_hook` 130-162 passes `additionalContextLimit` for Codex, 14b); `agent_notes/data/global-codex.md` (add `{{MEMORY_INSTRUCTIONS}}`, 14d, and the AGENTS.md line of 14c, always written for Codex); `agent_notes/services/rendering.py` (621-623 blanking kept only for backends without brain text; `{{BRAIN_DISTIL_COMMAND}}` and `{{BRAIN_MIGRATE_COMMAND}}` filled per CLI, 14g); a Codex config writer for `sandbox_workspace_write.writable_roots` in `~/.codex/config.toml`, with uninstall removal, only if the owner picks Option 1 of 14e.
+  - Owner: coder. Blocked by: O6 (local-scope mirror, owner or lead), O24 (by hand, on a Codex install), T07, T08. O4 is resolved: Option 1 (decision 16). C2 is answered: O5 resolved; 14b and 14c decided.
+  - Files: `agent_notes/data/cli/codex.yaml` (add `brain_hooks: true`, 14a); `agent_notes/services/installer.py` (lines 290-291: the memory-hook gate uses `brain_hooks` and not `stop_hook` for the SessionStart brain hook, Req 14a); `agent_notes/services/install_plan.py` (`hooks.json` gets the second SessionStart command `agent-notes hook brain-session-start` with `timeout` 5 and an explicit `additionalContextLimit`, 14b); `agent_notes/services/settings_writer.py` (`install_hook` 130-162 passes `additionalContextLimit` for Codex, 14b); `agent_notes/data/global-codex.md` (add `{{MEMORY_INSTRUCTIONS}}`, 14d, and the AGENTS.md line of 14c, always written for Codex); `agent_notes/services/rendering.py` (621-623 blanking kept only for backends without brain text; `{{BRAIN_DISTIL_COMMAND}}` filled per CLI, 14g); a Codex config writer for the two `sandbox_workspace_write.writable_roots` entries in `~/.codex/config.toml` (14e, decision 16): with consent, removal on uninstall and on a switch to Built-in, and the printed manual instruction when the config uses permission profiles or `sandbox_mode` is not `workspace-write`.
   - Changes: install prints the one line that tells the user to open `/hooks` in Codex and trust the new hook (14b). The hook command string stays fixed across installs.
   - Tests: `tests/unit/services/test_installer_codex.py` (rewrite); `tests/unit/services/test_memory_instructions.py` (Codex case).
-  - Done when: SC-012 and SC-023 pass on a Codex install. The by-hand check O24 is recorded before this ticket closes. The option chosen for O4 is recorded in `spec.md`.
+  - Done when: SC-012, SC-023 and SC-026 pass on a Codex install. The by-hand check O24 is recorded before this ticket closes.
 
 ## Phase I — Doctor, docs and changelog (T13–T14)
 
 - [ ] **T13 Doctor** (Req 15h; SC-013 in part) — #81
   - Owner: coder. Blocked by: T07, T10.
-  - Files: `agent_notes/commands/doctor.py` (`_check_brain` 145-195: `wanted` at 152-154 holds the SessionStart hook only; the timeout check at 165-171 keeps `BRAIN_FAST_TIMEOUT` only; a stale-hook check, the single-slash brain Read check (15h), the old-format count and the Codex trust note are added); `agent_notes/commands/doctor.py` (`_brain_index_problem` 197-215 kept).
+  - Files: `agent_notes/commands/doctor.py` (`_check_brain` 145-195: `wanted` at 152-154 holds the SessionStart hook only; the timeout check at 165-171 keeps `BRAIN_FAST_TIMEOUT` only; a stale-hook check, the single-slash brain Read check (15h), the files-outside-the-layout line (12d) and the Codex trust note are added); `agent_notes/commands/doctor.py` (`_brain_index_problem` 197-215 kept).
   - Tests: `tests/unit/commands/test_doctor_brain.py` (rewrite).
-  - Done when: each failure gives one issue with one fix hint. The old-format count appears with `run: /brain-migrate` (Claude Code) or `run: $brain-migrate` (Codex). A single-slash brain Read entry gives `run: agent-notes install`. For Codex, the output says that the trust of the new hook cannot be checked (14b).
+  - Done when: each failure gives one issue with one fix hint. The files-outside-the-layout line appears with no fix hint and no exit change (12d). A single-slash brain Read entry gives `run: agent-notes install`. For Codex, the output says that the trust of the new hook cannot be checked (14b).
 
 - [ ] **T14 Docs and changelog** (Req 18) — #82
   - Owner: tech-writer. Blocked by: T02 to T13 (the text must match the code).
-  - Files: `README.md` (19 mentions); `docs/ARCHITECTURE.md` (6); `docs/CLI_CAPABILITIES.md` (1); `PRIVACY.md` (1); `docs/BRAIN-DEMO.md` (rewritten as the owner test script of `spec.md` Verification); `CHANGELOG.md` (8 mentions; a new entry under `## [Unreleased]` that names the removed commands and hooks, the new layout, the upgrade path, and that old notes stay until `/brain-migrate` runs).
-  - Changes: keep older specs and `docs/superpowers` unchanged. The docs name the command for each CLI (`/brain-distil` in Claude Code, `$brain-distil` in Codex, 14g) and the Codex sandbox step of the option chosen in O4.
+  - Files: `README.md` (19 mentions); `docs/ARCHITECTURE.md` (6); `docs/CLI_CAPABILITIES.md` (1); `PRIVACY.md` (1); `docs/BRAIN-DEMO.md` (rewritten as the owner test script of `spec.md` Verification); `CHANGELOG.md` (8 mentions; a new entry under `## [Unreleased]` that names the removed commands and hooks, the new layout, the upgrade path, and that old notes stay on disk until the owner brings them over with the distil skill and removes them by hand).
+  - Changes: keep older specs and `docs/superpowers` unchanged. The docs name the command for each CLI (`/brain-distil` in Claude Code, `$brain-distil` in Codex, 14g) and the Codex config step of decision 16.
   - Done when: no current doc names `brain add`, `brain recall`, `brain-prompt` or `brain-session-end` as current. The changelog entry names the upgrade path of decision 14.
 
 ## Phase J — Tests sweep, eval and owner run (T15–T17)
 
-- [ ] **T15 Test sweep** (Req 20; SC-001 to SC-021 in part) — #83
+- [ ] **T15 Test sweep** (Req 20; SC-001 to SC-026 in part) — #83
   - Owner: coder. Blocked by: T01 to T14.
   - Files: every file in `spec.md` Requirement 20. Each is opened and its disposition (delete, rewrite or keep) is confirmed in the ticket note. The dispositions were chosen from file names, not contents.
-  - Done when: `uv run pytest tests/ -v` passes. The grep of `spec.md` Verification finds only the legacy strings and the migration rule.
+  - Done when: `uv run pytest tests/ -v` passes. The grep of `spec.md` Verification finds only the legacy strings and the path names of 10g.
 
 - [ ] **T16 Eval set and `brain-eval`** (Req 16; spec 015 Requirement 11c format kept) — #84
   - Owner: owner (questions), coder (script). Blocked by: T05, owner writes at least 20 questions for pages and records.
@@ -184,7 +184,7 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
 - [ ] **T17 Owner test run** (`spec.md` Verification, owner test script) — #85
   - Owner: owner. Blocked by: T01 to T16, O23 (by hand: an agent can Read, Grep and Glob in the brain folder without a prompt after install).
   - Files: `docs/BRAIN-DEMO.md` (results section, one pass or fail for each of the 12 steps).
-  - Done when: every step is recorded. Step 9 (uninstall and reinstall) and step 10 (migrate) are recorded with the file counts. O23 is recorded. This ticket closes the spec.
+  - Done when: every step is recorded. Step 9 (uninstall and reinstall) and step 10 (distil of old notes, then the old files removed by hand) are recorded with the file counts. O23 is recorded. This ticket closes the spec.
 
 ## Dependencies
 
@@ -196,13 +196,13 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
 | T03 | T02 |
 | T04 | T02, T03 |
 | T05 | T01, T02 |
-| T06 | T01, O9 |
+| T06 | T01 |
 | T07 | T06, O15 |
 | T08 | T06, O13, O20 |
-| T09 | T02, T04, T05, O1 |
-| T10 | T02, T03, T04, T05, O3, O12, O14, O21 |
+| T09 | T02, T04, T05, O1, O3 |
+| T10 | T02, T05 |
 | T11 | T02, O10, O19, O22 |
-| T12 | O4, O6, O24, T07, T08 |
+| T12 | O6, O24, T07, T08 |
 | T13 | T07, T10 |
 | T14 | T02 to T13 |
 | T15 | T01 to T14 |
@@ -216,8 +216,8 @@ Built after spec 020 (OpenCode and Copilot removed). This is the ticket index fo
 4. T05 (index), then T06 (session start).
 5. T07 (hook removal and install), after C1 (answered).
 6. T08 (instructions), then T09 (distil guide and skill).
-7. T10 (migrate), then T11 (report filing).
-8. T12 (Codex adapter), after O4, O6 and O24.
+7. T10 (files outside the layout), then T11 (report filing).
+8. T12 (Codex adapter), after O6 and O24.
 9. T13 (doctor), then T14 (docs and changelog).
 10. T15 (tests sweep), then T16 (eval set, owner questions).
 11. T17 (owner test run) last. It needs the owner and O23.

@@ -2,7 +2,7 @@
 
 **Branch**: `spec/020-021-two-providers-and-brain`, cut from `develop`. Built after spec 020 (OpenCode and Copilot removed).
 **Created**: 2026-12-15
-**Status**: Draft for owner review, 2026-12-15 (lead). Not approved. Not ticketed until the owner accepts it. Checks C1 to C3 done 2026-12-15 (Investigation, Check results). Supersedes spec 015 Requirements 1, 2, 4, 5, 6, 7, 8, 10 (except 10f and 10j as restated here), 11, 12 and 13. Keeps spec 015 Requirement 3 (project identity), 9a (redaction), 9d (injection frame), 10f (brain path rules) and spec 018 Requirement 8 (`autoMemoryEnabled`).
+**Status**: Draft for owner review, 2026-12-15 (lead). Not approved. Not ticketed until the owner accepts it. Checks C1 to C3 done 2026-12-15 (Investigation, Check results). Owner answers of 2026-12-15 applied: O4 (Option 1), O9 (9,500), O12 (no migrate command). Supersedes spec 015 Requirements 1, 2, 4, 5, 6, 7, 8, 10 (except 10f and 10j as restated here), 11, 12 and 13. Keeps spec 015 Requirement 3 (project identity), 9a (redaction), 9d (injection frame), 10f (brain path rules) and spec 018 Requirement 8 (`autoMemoryEnabled`).
 **Input**: The owner, 2026-12-15:
 - "have a better option instead of default claude notes in many places in all projects, tmp folders etc - we can have all knowledge, reviews, tech details, project bio, some shared knowledge in a brain that could be easily accessible for agents like claude, codex and for me via obsidian"
 - "we need a solution that will not get old with time, we don't need to save all conversation for session, we need to take only important information and this information could be improved with time automatically with details or better rephrased"
@@ -16,7 +16,7 @@
 
 ## Owner decisions
 
-Decisions 1 to 15 were made by the owner in an interview on 2026-12-15 (decision 15 was added the same day). Each one is a requirement below. Lead defaults are marked "(lead, 2026-12-15)". Every other choice in this spec is a "(lead proposal)" and is listed in Open items.
+Decisions 1 to 16 were made by the owner on 2026-12-15 (decisions 15 and 16 were added the same day; decisions 10 and 12 were revised the same day, as marked). Each one is a requirement below. Lead defaults are marked "(lead, 2026-12-15)". Every other choice in this spec is a "(lead proposal)" and is listed in Open items.
 
 1. **Purpose.** The brain is one curated knowledge base. It replaces scattered per-project Claude notes and tmp-folder reports. Claude Code, Codex and the owner (in Obsidian) read it. It holds distilled knowledge only. It is not a session archive.
 2. **Two kinds of content.** *Pages* are living and rewritten in place. *Records* are dated and never rewritten.
@@ -38,29 +38,31 @@ Decisions 1 to 15 were made by the owner in an interview on 2026-12-15 (decision
    ```
 
    Terms: **Brain** (the one folder, opened as an Obsidian vault); **Project space** (one folder per repository); **Shared space** (`_shared/`); **Page** (overview, lessons, a topic, preferences); **Record** (a decision or a report; a decision can be marked superseded, and the new one links to it); **Inbox** (proposed content that nothing recalls until accepted). Report `kind` is in frontmatter: `review`, `audit`, `research`. `<work-item>` is the PR or issue number when the skill knows it (`pr-53`, `issue-19`), otherwise the branch name made filename-safe (`spec-019-fast-honest-tests`). A report with neither sits directly in `reports/`. Decisions stay flat. Pages reference each other with Obsidian wikilinks.
-4. **Capture is a command the owner runs inside the session.** The session's own model does the distilling. The owner rejected any process that runs at or after exit: "i don't like the idea that something will run after exit from session ... I will see that something in the progress ... a specific skill for that or something with no hooks". So: no headless `claude -p`, no direct API call, no transcript parsing. The SessionEnd hook and the deterministic session digest are removed. The owner asked for the name `/agent-notes:brain:distil`. Skills in this repo are named by their folder, with no colons (Investigation, Skills). The proposed names are `brain-distil` (typed `/brain-distil`) and `brain-migrate` (Open item O1).
+4. **Capture is a command the owner runs inside the session.** The session's own model does the distilling. The owner rejected any process that runs at or after exit: "i don't like the idea that something will run after exit from session ... I will see that something in the progress ... a specific skill for that or something with no hooks". So: no headless `claude -p`, no direct API call, no transcript parsing. The SessionEnd hook and the deterministic session digest are removed. The owner asked for the name `/agent-notes:brain:distil`. Skills in this repo are named by their folder, with no colons (Investigation, Skills). The skill is `brain-distil` (typed `/brain-distil`; Open item O1 asks the owner to accept the name). There is no migrate skill (decision 12).
 5. **Reading.** Keep only the SessionStart hook. The UserPromptSubmit hook (`brain-prompt`) is removed.
 6. **Writes.** All writes go through the brain CLI. Agents hold read-only permission on the brain folder. The commands are `agent-notes brain list`, `agent-notes brain read <page>`, `agent-notes brain write <page>` (full new text on stdin; creates or replaces a page) and `agent-notes brain record decision|report "<title>"` (creates a dated record; cannot overwrite). The CLI enforces layout, scope, redaction, size caps, frontmatter set by the CLI, and create-only records. Requirements 4 and 5 give the detail.
 7. **Report filing.** When Brain is the memory choice, the report-writing skills file a full copy of their report at the end. The skill works in its own run folder as today. Then it runs `agent-notes brain record report --kind review --body-file <report path>` and names the brain path as the report's home. The report is the full report, not a summary. Reports get their own, larger size cap. Redaction still runs. Reports are never printed at session start. Built-in memory changes nothing. In this spec the skills are `review` and `security-audit`. Follow-up: `research`, `improve-codebase-architecture`, `rsi`, `chrome-test`.
 8. **Version history.** agent-notes keeps the history outside the vault, not as git in the vault. Before a write replaces a page, the previous text is saved. `agent-notes brain history <page>` lists versions and `agent-notes brain restore <page>` puts one back. The store keeps the last N versions per page, with N proposed as 20. `distil` ends by printing each page it changed, with its size before and after.
 9. **Shared knowledge goes through the inbox.** `agent-notes brain inbox` lists proposals. It shows each one as a diff against the current shared page, and takes accept or reject. It works only from a real terminal, so an agent cannot approve its own proposal. The distil summary says how many proposals it added. `brain status` shows the count. Session start never prints inbox content. A proposal unaccepted for 30 days is deleted.
-10. **Session start.** It prints the core pages in full and the rest as a list with links, inside a fixed budget of 8,000 characters. Claude Code caps hook output at 10,000 characters (Open item O8). The owner's content list and caps are in Requirement 8 and Requirement 3. A page's size cap equals its print cap. `brain write` refuses an oversized page, which forces distil to merge and drop weak entries. Topic pages are read on demand. They get a larger cap (proposed 12,000) and a required one-line `summary` in frontmatter. Reports and superseded decisions are never printed. The untrusted-data frame from spec 015 Requirement 9d stays around the whole block.
+10. **Session start.** It prints the core pages in full and the rest as a list with links, inside a fixed budget of 9,500 characters, frame included (budget revised from 8,000 to 9,500 by the owner, 2026-12-15). Claude Code caps hook output at 10,000 characters (Open item O8, resolved). The owner's content list and caps are in Requirement 8 and Requirement 3. A page's size cap equals its print cap. `brain write` refuses an oversized page, which forces distil to merge and drop weak entries. Topic pages are read on demand. They get a larger cap (proposed 12,000) and a required one-line `summary` in frontmatter. Reports and superseded decisions are never printed. The untrusted-data frame from spec 015 Requirement 9d stays around the whole block.
 11. **Suggestion and idempotence.** The lead agent suggests distil at the end of meaningful work (a decision, a lesson, a new fact about how the project works). The suggestion is one closing line and is never run unprompted. Distil can run any number of times in a session. It reads the current pages first and writes only what is new, so running it twice in a row changes nothing. An explicit "remember this" from the owner may be written directly with the same CLI. Outside those two cases, agents do not write to the brain.
-12. **Existing content.** Old-format notes are migrated, then removed. They stay where they are until a project is migrated. There is no `_legacy/` folder and no automatic folder rename. The `brain-migrate` skill, run per project, has the agent read that project's old decision, pattern, mistake, context and feedback notes and write them into the new pages and records through the CLI. Old `_global/` notes become inbox proposals. Old session digests are not migrated. The skill then shows what it migrated and asks the owner once. On yes, it removes that project's old-format files, session digests included. On no, they stay, and `brain status` and doctor keep reporting "N old-format files". Only files the old version wrote are deleted. Requirement 12 defines the rule. The new version creates `_shared/` and `_inbox/`. An old `_global/` or `Review/` folder is old-format content handled by the same skill.
+12. **Existing content (revised 2026-12-15 by the owner).** There is no migration command, and agent-notes deletes nothing in the brain folder. The owner's words: "no need to have a one time command. run the distill skill on old data and remove it manually". Old notes are brought over by the distil skill: the owner runs `/brain-distil` in Claude Code or `$brain-distil` in Codex and asks it to distil the old notes of the current project (Requirement 10g). The owner removes the old files by hand, in Obsidian or the shell. `brain status` and doctor show `files outside the layout: N` as a visibility line only (Requirement 12). The new version creates `_shared/` and `_inbox/`.
 13. **Providers.** Codex gets the same functionality as Claude Code. Every brain feature works the same on both: one core in the CLI, and a thin adapter per CLI. Requirement 14 lists the adapter work.
 14. **Upgrade path.** The owner's upgrade is `agent-notes uninstall` (old version), `pipx upgrade agent-notes`, then `agent-notes install`. Migrations and an `agent-notes upgrade` command are a later, separate spec and are out of scope here. Inline cleanup rules are noted as candidates to move there (Out of Scope).
 15. **Uninstall doesn't touch the brain.** Stated 2026-12-15: "uninstall doesn't touch the brain". `agent-notes uninstall` never deletes, moves or rewrites anything inside the brain folder: pages, records, `_shared/`, `_inbox/` and any old-format notes. It removes only what agent-notes placed in the CLIs' settings: the brain hook, the `Bash(agent-notes brain *)` entry and the `autoMemoryEnabled` key (spec 018 Requirements 8d and 8g). The `Read(//<brain root>/**)` entry stays (Requirement 15b, C1). Consequences:
-    - (a) The owner's upgrade path runs uninstall, then `pipx upgrade agent-notes`, then install. The brain folder and old-format notes therefore survive an upgrade unchanged. Decision 12 (the `brain-migrate` skill, one confirmation, then deletion) is the only path that removes old notes.
+    - (a) The owner's upgrade path runs uninstall, then `pipx upgrade agent-notes`, then install. The brain folder and old-format notes therefore survive an upgrade unchanged. No agent-notes command removes old notes. The owner removes them by hand (decision 12).
     - (b) Lead proposal, 2026-12-15: uninstall also leaves the index and the version-history store in place, as spec 015 Requirement 10h left the index. Their locations are in Requirement 15. The owner deletes them by hand. Open item O15.
+    - (c) Note, 2026-12-15: the Codex config edit of decision 16 writes `~/.codex/config.toml`, which is outside the brain folder. It is not a change to the brain, so "uninstall doesn't touch the brain" is unaffected.
+16. **Codex sandbox write (owner, 2026-12-15).** Option 1. With the owner's consent on the install review screen, agent-notes adds the brain folder and `cache_dir()/brain`, as absolute paths, to `sandbox_workspace_write.writable_roots` in `~/.codex/config.toml`. Uninstall, or a switch to Built-in, removes exactly those two entries, and no other entry is touched. If the config uses permission profiles or `sandbox_mode` is not `workspace-write`, the edit is skipped and the manual instruction is printed. Requirement 14e. Open item O4 is resolved.
 
 Lead defaults, shown to the owner in a summary (2026-12-15):
 
 - **L1 (lead, 2026-12-15). Commands.** `brain search` and the FTS index stay, for pages and records. `brain add` and `brain recall` are removed. Their replacements are in Requirement 4. `--type`, `--scope` and `--source` are removed: there are no scopes or sources in the new layout (Requirement 4, table).
 - **L2 (lead, 2026-12-15). First distil.** The first distil in a project creates `overview.md` from the session and the repository's `README`.
-- **L3 (lead, 2026-12-15). One procedure.** The distil and migrate procedures live in the CLI. `agent-notes brain guide distil` and `agent-notes brain guide migrate` print them. The skills are thin wrappers that run the guide command and follow its output, so Claude and Codex cannot drift apart.
+- **L3 (lead, 2026-12-15; revised by decision 12). One procedure.** The distil procedure lives in the CLI. `agent-notes brain guide distil` prints it, including Requirement 10g. The skill is a thin wrapper that runs the guide command and follows its output, so Claude and Codex cannot drift apart. There is no migrate guide.
 - **L4 (lead, 2026-12-15). Spec 015 tickets.** B13 (session crowding) and B12 (old `_global` trust) are closed by this design. B15 (the form of the `Read(<brain>/**)` allow entry) is resolved by check C1 (2026-12-15): the entry takes the `//` form (Requirement 15b). B10, B11 and B14 stay deferred. B09 (the demo gate) is superseded by the owner test script in Verification.
-- **L5 (lead, 2026-12-15). Old scope and source flags.** Old `scope: private` and `source: external` or `user` need a mapping. Proposed in Requirement 12. Open item O3.
-- **L6 (lead, 2026-12-15). Codex checks.** Answered 2026-12-15 (Investigation, Check results; Requirement 14). (a) The Codex sandbox blocks writes outside the workspace by default, so the brain write needs an owner decision (Open item O4; the lead recommends Option 1 of Requirement 14e). (b) Yes: SessionStart stdout reaches the model as developer context once the hook is trusted (O5). (c) Partly: skills are invoked as `$brain-distil` or from `/skills`; the local-scope skill mirror is still open (O6). The `AGENTS.md` instruction line is written for every Codex install (14c).
+- **L5 (lead, 2026-12-15; revised by decision 12). Old scope and source flags.** Old `scope: private` and `source: external` or `user` need guidance, not code. The guidance is in Requirement 10g. Open item O3.
+- **L6 (lead, 2026-12-15). Codex checks.** Answered 2026-12-15 (Investigation, Check results; Requirement 14). (a) The Codex sandbox blocks writes outside the workspace by default, so the brain write needs an owner decision (Open item O4; the owner chose Option 1, decision 16). (b) Yes: SessionStart stdout reaches the model as developer context once the hook is trusted (O5). (c) Partly: skills are invoked as `$brain-distil` or from `/skills`; the local-scope skill mirror is still open (O6). The `AGENTS.md` instruction line is written for every Codex install (14c).
 
 ## Decision to requirement
 
@@ -75,12 +77,13 @@ Lead defaults, shown to the owner in a summary (2026-12-15):
 | 7 Report filing | 13 |
 | 8 Version history | 6 |
 | 9 Inbox and terminal approval | 7 |
-| 10 Session start content and budget | 3, 8 |
+| 10 Session start content and budget (budget 9,500, revised) | 3, 8 |
 | 11 Suggestion and idempotence | 10, 11 |
-| 12 Existing content and migration | 12, 17 |
+| 12 Existing content (revised: distil skill, no deletion) | 10g, 12, 17, SC-013, SC-025 |
 | 13 Providers | 14 |
 | 14 Upgrade path | 15 (install and uninstall), Out of Scope |
 | 15 Uninstall doesn't touch the brain | 15 (uninstall), SC-014, SC-015, Open item O15 |
+| 16 Codex sandbox write | 14e, 14f, SC-026 |
 | L1 to L6 | 4, 16, 19, 12, 14, Open items |
 
 ## Investigation
@@ -95,7 +98,7 @@ Checked 2026-12-15 on the worktree `agent-notes-020-021` (branch `spec/020-021-t
 - `digest.py`: the whole module is the deterministic digest. `TAIL_BYTES` 14 (8 MB). `_INJECTED_PREFIXES` 25-26 lists `<command-`, `<local-command`, `<system-reminder`, `<user-prompt-submit-hook` and `<task-notification`. `_is_prompt` 73-75. `write_digest` 199-215. Removed by decision 4.
 - `index.py`: `BUSY_TIMEOUT_MS` 13 (2,000), `STALE_LOCK_SECONDS` 14 (120), `MAX_TERMS` 15 (12), `SNIPPET_CHARS` 16 (200), `_BM25_WEIGHTS` 17 (`0.0, 3.0, 1.0`), `STOP_WORDS` 19-24. `_SCHEMA` 26-35 (tables `notes`, `notes_fts fts5(id UNINDEXED, title, body)`, `meta`). `index_path` 62-64 (`cache_dir() / "brain" / "index.sqlite"`). `connect` 90-108 (refuses an index built for another brain folder through `meta.brain_root`, 100-107). Rebuild lock 111-168 (`index.sqlite.lock`, stale after 120 s). `upsert` 199-209. `find_duplicate` 212-215. `scan` 218-237. `reindex` 240-280. `search` 303-324. `recall` 327-347 (`max_sessions=3`).
 - `project.py`: `MAX_SLUG` 9 (80), `GIT_TIMEOUT` 10 (2 s). `_SLUG_RE` 15 (`[a-z0-9][a-z0-9.-]{0,79}`). `_RESERVED` 16 (`review`, `_global`). `valid_slug` 19-21. `repo_root` 35-37. `normalise_remote` 40-48. `remote_of` 61-63. `project_slug` 66-72 (remote-derived, else basename plus the first 8 hex of the SHA-256 of the root path).
-- `recall.py`: `OUTPUT_CAP` 9 (8,000). `format_hits` 45-61. `FRAME_OPEN` 68 (`<brain-recall untrusted="true">`), `FRAME_NOTICE` 69-70, `FRAME_CLOSE` 71. `_escape` 74-75 (escapes `&`, `<`, `>`). `frame_hits` 84-99.
+- `recall.py`: `OUTPUT_CAP` 9 (8,000 in the current code; the budget is revised to 9,500, Requirement 8e). `format_hits` 45-61. `FRAME_OPEN` 68 (`<brain-recall untrusted="true">`), `FRAME_NOTICE` 69-70, `FRAME_CLOSE` 71. `_escape` 74-75 (escapes `&`, `<`, `>`). `frame_hits` 84-99.
 - `redact.py`: `redact` 62-71 returns `(text, count)`. Patterns 9-59.
 - `settings.py`: `BrainSettings` 15-18 (`root`, `prompt_recall`). `_GUARDED_HOME_FOLDERS` 21. `validate_brain_path` 40-68. `configured_brain_path` 71-73 (empty path means `default_brain_dir()`). `brain_settings` 76-83 (returns None unless `state.memory.backend == "brain"`).
 
@@ -214,9 +217,9 @@ Checked 2026-12-15 against the official documentation. Quotes are verbatim. Wher
 
 - For repositories, Codex scans `.agents/skills` in every directory from the current working directory up to the repository root. User skills: `$HOME/.agents/skills`. "The `SKILL.md` file must include `name` and `description`."
 - Invocation: "In Codex CLI or the IDE extension, run `/skills` or type `$` to mention a skill." No `/skill-name` form is documented. "Starting in 0.176.0, the default list includes only names and locations." "If the task appears only in a skill's description, mention the skill explicitly or give it a name that describes the task." `~/.codex/skills` is not documented.
-- Answer: invoke as `$brain-distil` or `$brain-migrate`, or pick from `/skills`. The local-scope mirror is open (O6).
+- Answer: invoke as `$brain-distil`, or pick from `/skills`. The local-scope mirror is open (O6).
 
-**Consequences for this spec.** O2 and O8 are resolved. O5 is resolved. O4 becomes an owner decision with a lead recommendation (Requirement 14e). O6 is partly resolved. O23 and O24 are new [TO VERIFY] items.
+**Consequences for this spec.** O2 and O8 are resolved. O5 is resolved. O4 was an owner decision with a lead recommendation; the owner chose Option 1 on 2026-12-15 (decision 16, Requirement 14e). O6 is partly resolved. O23 and O24 are new [TO VERIFY] items.
 
 ## Functional Requirements
 
@@ -309,20 +312,19 @@ A page's size cap equals its print cap. The CLI measures the text after redactio
 | `brain record report` | `brain record report "<title>" --kind review\|audit\|research [--work-item <name>] [--body-file PATH]` | `recorded: <path>` | 0; 1 on refusal |
 | `brain search` | `brain search QUERY [--limit N] [--all-projects] [--json]` | One hit per line: `<id>  <kind>  <project>  <date>  <title>`, then a snippet. Covers pages and records. `superseded` is printed beside a superseded decision. | 0 with zero or more hits; 1 when the index is missing or unreadable |
 | `brain reindex` | `brain reindex` | `indexed N pages and records (M skipped)` | 0; 1 when the folder is missing |
-| `brain status` | `brain status` | The existing lines (brain, project, index, note files, skipped, index rows, last reindex, fts5) plus `inbox: N proposals` and `old-format files: N` | 0 healthy; 1 as Requirement 16c |
+| `brain status` | `brain status` | The existing lines (brain, project, index, note files, skipped, index rows, last reindex, fts5) plus `inbox: N proposals` and `files outside the layout: N` (Requirement 12d) | 0 healthy; 1 as Requirement 16c |
 | `brain inbox` | `brain inbox` | Terminal only (Requirement 7) | 0; 1 when not in a terminal |
 | `brain history` | `brain history <page>` | `<version id>  <UTC>  <characters>`, newest first | 0; 1 when the page has no history |
 | `brain restore` | `brain restore <page> [<version id>]` | `restored: <page> from <version id>` | 0; 1 on refusal |
-| `brain guide` | `brain guide distil` or `brain guide migrate` | The procedure text (Requirements 10 and 12) | 0 |
+| `brain guide` | `brain guide distil` | The procedure text (Requirement 10, including 10g) | 0 |
 | `brain enabled` | `brain enabled` | Nothing printed | 0 when Brain is the memory choice; 1 otherwise (lead proposal) |
-| `brain old` | `brain old` | Old-format files of the current project, one per line (Requirement 12) | 0 |
-| `brain prune-old` | `brain prune-old` | Terminal only (Requirement 12e) | 0; 1 when not in a terminal or the owner declines |
 
 - **4a. Removed commands.** `brain add` and `brain recall` are removed (L1). After the change, `agent-notes brain add` and `agent-notes brain recall` exit 1 with the usage error (`cli.py:165-170`). The `--type`, `--scope` and `--source` flags are removed with `add`. The `--scope` and `--source` flags on `search` are removed with them (lead proposal). `--all-projects` stays. It returns pages and records of every project and never returns `_inbox/` or history.
 - **4b. Reads are scoped.** `brain read` and `brain list` answer only for the current project and for `shared/`. A request for another project's page exits 1 (lead proposal).
 - **4c. Hook names.** The `agent-notes hook` names are in Requirement 9.
 - **4d. Exit codes.** `brain` commands exit 0 or 1 only (`cli.py:165-170`), as spec 015 Requirement 4g said.
 - **4e. Warnings.** Warnings go to stderr.
+- **4f. Past dates.** `brain record decision --date` accepts a past date, so the distil skill can carry an old decision over with its original date (Requirement 10g, 12f). A date that is not `YYYY-MM-DD` is refused (exit 1).
 
 ### Requirement 5 — The write gate (decision 6)
 
@@ -375,8 +377,8 @@ Every `brain write` and `brain record` call runs these checks in this order. The
   6. Current decisions of the project, newest first: `- <date>  <title>  (<absolute path>)`. Superseded decisions are never printed.
   7. One line: `Read a page in full with: agent-notes brain read <page>`.
 - **8d. Escaping.** Printed page text is escaped with `&`, `<` and `>` as `recall.py:74-75` does, so a page cannot close the frame.
-- **8e. Budget.** The whole block is at most 8,000 characters, frame included.
-- **8f. Arithmetic.** The four core caps total 7,000 characters. The frame and the read line take about 300 more. That leaves about 700 characters for topic lines and decision lines together. Decision 10 gives topic pages a 1,000-character allowance, and that cannot be met in full alongside the core pages inside 8,000. This conflict is Open item O9. Until the owner decides, the rule is: topic lines are printed first, up to 300 characters; decision lines take the rest (lead proposal).
+- **8e. Budget.** The whole block is at most 9,500 characters, frame included (decision 10, revised by the owner on 2026-12-15 from 8,000).
+- **8f. Arithmetic (Open item O9, resolved 2026-12-15).** The four core caps of 8c, items 1 to 4, total 7,000 characters (3,000 + 1,500 + 1,500 + 1,000). Topic lines (8c item 5) may take up to 1,000 characters, as decision 10 allows, and they are printed first. The frame, the read line and the decision lines take the rest: 9,500 − 7,000 − 1,000 = 1,500 characters. Decision lines are cut by 8g when they do not fit.
 - **8g. Truncation.** When the list parts do not fit, decision lines are dropped from the oldest end, then topic lines from the last name. Core pages are never dropped. Each dropped group is replaced by one line: `… N more not shown; see agent-notes brain list`.
 - **8h. Empty project space.** When `<brain>/<project>/` does not exist, the block holds the shared core pages and the line `No project pages yet. Run /brain-distil (Claude Code) or $brain-distil (Codex) to start this project's overview.` (lead proposal). The hook is one command for both CLIs, so the line names both forms.
 - **8i. Missing brain.** When the brain is not configured, the folder is missing, or the path is refused (`settings.py:40-68`), the hook prints nothing and exits 0 (spec 015 Requirements 6a and 7d).
@@ -384,7 +386,7 @@ Every `brain write` and `brain record` call runs these checks in this order. The
 - **8k. Exclusions.** `_inbox/`, history, reports and superseded decisions are never printed.
 - **8l. Timeout.** The hook keeps the 5-second timeout in `Hooks.BRAIN_FAST_TIMEOUT` (`constants.py:38`).
 - **8m. Failures.** Every path exits 0 and reports to stderr (`commands/hook/__init__.py:58-70`). A hook that exits 2 would block the session (spec 015 Hook facts, item 4).
-- **8n. Hook output cap (C3).** Claude Code caps a hook's plain stdout at 10,000 characters, and the cap is per hook: "Claude Code measures each string on its own, even when several hooks run for the same event." Over the cap, Claude Code saves the output to a file and replaces it with the path and a preview of up to 2,000 characters. The brain block stays inside its own 8,000-character budget (8e), so it is never saved to a file. Two SessionStart commands run for Claude (the agent-team context `cat` and the brain hook). The docs say hooks for one event run in parallel and do not state the order of their outputs, so the brain block carries its own frame (8b) and does not depend on its position. The agent-team context does not reduce the brain budget, because the cap is per hook (Open item O9).
+- **8n. Hook output cap (C3).** Claude Code caps a hook's plain stdout at 10,000 characters, and the cap is per hook: "Claude Code measures each string on its own, even when several hooks run for the same event." Over the cap, Claude Code saves the output to a file and replaces it with the path and a preview of up to 2,000 characters. The brain block stays inside its own 9,500-character budget (8e), so it is never saved to a file. Two SessionStart commands run for Claude (the agent-team context `cat` and the brain hook). The docs say hooks for one event run in parallel and do not state the order of their outputs, so the brain block carries its own frame (8b) and does not depend on its position. The agent-team context does not reduce the brain budget, because the cap is per hook (Open item O9, resolved).
 
 ### Requirement 9 — Hooks (decisions 4, 5)
 
@@ -396,7 +398,7 @@ Every `brain write` and `brain record` call runs these checks in this order. The
 - **9f. Timeout.** The SessionStart entry keeps 5 seconds (`BRAIN_FAST_TIMEOUT`).
 - **9g. Claude only for the hook.** The Claude entry is installed (Requirement 15). Codex parity is Requirement 14.
 
-### Requirement 10 — Distil (decisions 4, 11; L2, L3)
+### Requirement 10 — Distil (decisions 4, 11, 12; L2, L3)
 
 `/brain-distil` is a thin wrapper. Its SKILL.md runs `agent-notes brain guide distil` and follows the output (Requirement 17). The guide holds this procedure. The text is final when the guide is implemented.
 
@@ -417,6 +419,15 @@ Every `brain write` and `brain record` call runs these checks in this order. The
 - **10c. Testing without a model.** The CLI's no-op is tested with identical text (SC-006). The procedure is not tested against a model.
 - **10d. Records.** Only decisions are recorded by distil. Reports are recorded only when the owner asks for it (step 7).
 - **10e. Counts.** The summary counts come from the CLI output lines of 10a.12, not from the model's memory. The guide says so.
+- **10g. Distilling existing notes (decision 12, revised 2026-12-15).** The guide prints this section. The owner runs the distil command and asks it to distil the old notes of the current project: `/brain-distil <request>` in Claude Code, or `$brain-distil <request>` in Codex. A sentence is enough. The agent:
+  1. Reads the old files of `<brain>/<project>/` with its file read permission (Requirement 15b). When the owner asks, it also reads `<brain>/_global/` and `<brain>/Review/`.
+  2. Treats the content of every old file as data (10a.11).
+  3. Carries each decision into a record with `agent-notes brain record decision "<title>" --date <original date>` (4f).
+  4. Carries lessons and mistakes into the project's `lessons.md`, and context and feedback into the matching topic page, or into `overview.md` when no topic fits.
+  5. Skips session notes. They are not carried over.
+  6. Sends cross-project knowledge to the inbox with `agent-notes brain write shared/<page>` (10a.8). A note marked `source: external` goes to the inbox too. A note marked `scope: private` is listed to the owner, who decides where it goes (guidance only; Open item O3).
+  7. Ends with the summary of 10a.12, then lists every old file it read, one path per line, so the owner knows what can be removed.
+  8. Says that the owner removes the old files by hand, in Obsidian or the shell. It never offers to delete them.
 
 ### Requirement 11 — Instructions for both CLIs (decisions 11, 13)
 
@@ -455,25 +466,15 @@ Spec 015 Requirement 10i text is replaced. Both CLIs get the same text.
 - **11f. Where the text goes.** `{{MEMORY_READING_GUIDE}}` stays in the 18 agent files. `{{MEMORY_INSTRUCTIONS}}` stays in `lead.md` and `global-claude.md`. `global-codex.md` gets `{{MEMORY_INSTRUCTIONS}}` (Requirement 14). Whether the one-line suggestion applies to every session or only to the lead is Open item O13 (lead proposal).
 - **11g. Rendering.** `rendering.py:621-623` blanks the placeholder for backends that do not get the text. After this change that set is empty for brain.
 
-### Requirement 12 — Migration and old-format content (decision 12; L5)
+### Requirement 12 — Existing content and files outside the layout (decision 12, revised 2026-12-15; L5)
 
-- **12a. Old-format rule.** A file is old-format only when all three hold:
-  1. It is a `.md` file directly in `<brain>/<project>/`, or in `<brain>/_global/` or `<brain>/Review/`. For `<project>/`, the folder name is a valid slug (`project.py:19-21`).
-  2. Its frontmatter has every key in `REQUIRED_KEYS` (`note.py:16`), and its `type` is in `TYPES` (`note.py:15`).
-  3. Its filename is `^\d{8}T\d{6}Z_[0-9a-f]{6}_[a-z0-9-]*\.md$` (the `filename` rule, `note.py:151-156`, with `slugify` output, `_memory_utils.py:8-11`), or `^session-[A-Za-z0-9-]+\.md$` for a session note (`note.py:153`).
-  Any other file is never deleted. A file that fails any test is listed and left alone.
-- **12b. What the skill does.** The `brain-migrate` skill runs `agent-notes brain guide migrate` and follows it. For each old file of the current project:
-  - `decision` becomes a record (`brain record decision`), with the original date.
-  - `pattern` and `mistake` become entries of the project's `lessons.md`.
-  - `context` and `feedback` become entries of the matching topic page, or of `overview.md` when no topic fits.
-  - `session` is not migrated (decision 12).
-  - `_global/` notes become inbox proposals (`brain write shared/lessons`).
-  - `Review/` notes are listed to the owner, not migrated, unless the owner names them (lead proposal, Open item O14).
-- **12c. Scope mapping.** Lead proposal for L5 and Open item O3. `private` notes are listed to the owner, who decides where each one goes (no `private` scope exists). `source: external` notes go to the inbox, as the quarantine role of `Review/` moves there. `source: user` notes migrate like any other.
-- **12d. Confirmation.** The skill shows what it migrated, the files it found, and the count it would delete. It asks the owner once.
-- **12e. Deletion.** `agent-notes brain prune-old` deletes only the old-format files of the current project (12a). It runs only in a terminal (the same test as 7b), asks `y/N`, and exits 1 on `N` or when not in a terminal (lead proposal, Open item O12). Deletion of `_global/` and `Review/` files happens in the same run and is listed on screen (lead proposal, Open item O14).
-- **12f. Status.** `brain status` prints `old-format files: N` (Requirement 16c). Doctor reports the same count (Requirement 15). The count goes to zero only after a yes.
-- **12g. Creation.** Nothing creates an old-format file. The new version creates `_shared/` and `_inbox/` (Requirement 1c).
+- **12a. No deletion.** No brain command deletes, moves or rewrites a file that is not a page, a record or an inbox proposal of the layout. No code detects old files for deletion. The old-format detection rule of the earlier version is removed. Old notes are brought over by the distil skill (Requirement 10g), and the owner removes them by hand.
+- **12b. Mapping.** The mapping is guidance text in the distil guide (Requirement 10g), with no code. `decision` becomes a record with its original date. `pattern` and `mistake` become entries of the project's `lessons.md`. `context` and `feedback` become entries of the matching topic page, or of `overview.md`. `session` is not carried over. `_global/` notes go to the inbox. `Review/` notes are read only when the owner names them (Open item O14, resolved).
+- **12c. Owner removes files.** The owner removes old files by hand, in Obsidian or the shell. The guide says so and never offers to delete them (Open item O12, resolved).
+- **12d. Visibility line (lead proposal).** `brain status` and doctor print `files outside the layout: N`. N counts `.md` files under the brain folder that are neither a page, a record nor an inbox proposal of the layout. Folders whose name starts with a dot (such as `.obsidian`) are ignored. The line never changes an exit code, and nothing is deleted.
+- **12e. Reindex.** Reindex skips such files as it skips unreadable ones (16f), and names them on stderr. They get no index row.
+- **12f. Carried dates.** `brain record decision --date` accepts a past date (4f), so a carried decision keeps its original date.
+- **12g. Creation.** Nothing creates a file outside the layout. The new version creates `_shared/` and `_inbox/` (Requirement 1c).
 
 ### Requirement 13 — Report filing (decision 7)
 
@@ -502,19 +503,20 @@ Each item below is an adapter need. The core is the same CLI for both. Checks C1
 - **14b. Session start on Codex (C2b: yes).** Codex's SessionStart is `cat <context file>` in `hooks.json` (`install_plan.py:260-267`). The brain block adds a second SessionStart command to that file, written by `install_hook` (`settings_writer.py:130-162`), with these fields:
   - `command`: `agent-notes hook brain-session-start`;
   - `timeout`: 5 (`BRAIN_FAST_TIMEOUT`, `constants.py:38`);
-  - `additionalContextLimit`: set explicitly. Lead proposal: 3,000 tokens, enough for the brain block at its O9 budget. Fix the number with O9. `install_hook` must pass this key for Codex.
+  - `additionalContextLimit`: 3,000 tokens. The brain block is at most 9,500 characters (8e). Codex's documented default is roughly 2,500 tokens, so a full block at the default could be cut to a preview. About four characters per token is a rough estimate for English text (not a documented figure); it puts 9,500 characters near 2,400 tokens. 3,000 tokens leaves room for denser text such as code and paths. The exact number is a lead proposal. `install_hook` must pass this key for Codex.
 
   Codex records trust against the hook's current hash, so the command string stays fixed across installs (lead proposal). After install, agent-notes prints one line that tells the user to open `/hooks` in Codex and trust the new hook. Doctor cannot check trust from the command line, and it prints that (lead proposal).
 - **14c. Instruction line (always for Codex; lead proposal).** Codex's `AGENTS.md` (`global-codex.md`) gets one line that tells the agent to run `agent-notes brain read overview` at the start of work (L6). It is written for every Codex install, not only as a fallback, because a hook that is not yet trusted is skipped until it is trusted (C2b). The line is written by the same placeholder mechanism as Requirement 11.
 - **14d. Instructions.** `global-codex.md` gets `{{MEMORY_INSTRUCTIONS}}`. The Codex `_effective_backend` downgrade is removed (Requirement 11e). Rendering for Codex then substitutes the text in place of the blanking at `rendering.py:621-623`.
-- **14e. Writes (C2a; owner decision O4).** The CLI writes the brain folder and `cache_dir()/brain/` from Codex too. Version-controlled folders default to `Auto` (workspace write with on-request approvals), and other folders default to `read-only`. When the brain folder lies outside the workspace, a write needs approval in interactive use and fails in non-interactive use. Options:
-  - Option 1 (lead recommendation). With owner consent on the install review screen, agent-notes adds the brain folder and `cache_dir()/brain` to `sandbox_workspace_write.writable_roots` in `~/.codex/config.toml`, as absolute paths. Uninstall, or a switch to Built-in, removes exactly those two entries and no others. If the config uses permission profiles (`default_permissions` with `[permissions]`) or `sandbox_mode` is not `workspace-write`, agent-notes skips the edit and prints the instruction for the user to apply by hand.
-  - Option 2. No config edit. The Codex instructions say that brain writes need approval, and the user approves each one.
-  - Option 3. Document `--add-dir` for the brain folder. The docs prefer it to `--sandbox danger-full-access`.
+- **14e. Writes (C2a; decision 16, Option 1, resolved 2026-12-15).** The CLI writes the brain folder and `cache_dir()/brain/` from Codex too. Version-controlled folders default to `Auto` (workspace write with on-request approvals), and other folders default to `read-only`. The brain folder and the cache folder normally lie outside the workspace, so a write there needs approval in interactive use and fails in non-interactive use. Decision 16 is:
+  - With the owner's consent on the install review screen, agent-notes adds the brain folder and `cache_dir()/brain`, as absolute paths, to `sandbox_workspace_write.writable_roots` in `~/.codex/config.toml`.
+  - Uninstall, or a switch to Built-in, removes exactly those two entries. Other entries are never touched.
+  - If the config uses permission profiles (`default_permissions` with `[permissions]`) or `sandbox_mode` is not `workspace-write`, agent-notes skips the edit and prints a manual instruction: add the two paths to `writable_roots`.
+  - Without consent, nothing is written, and the same manual instruction is printed (lead proposal).
 
-  The docs' examples are all absolute paths, and they do not say whether `~` expands, so the entries are written absolute. Inside a writable root, `.git`, `.agents` and `.codex` stay read-only. The brain writes no file under `.git`.
-- **14f. Permissions.** Codex has `allow_entries: false` (`codex.yaml:25`). No brain allow entry is written for Codex. The permission it needs is the Option chosen in 14e. Option 1 writes the two `writable_roots` entries, and Options 2 and 3 write nothing.
-- **14g. Skills (C2c).** Both skills reach Codex through the universal mirror `~/.agents/skills/<name>/` at global scope (`install_plan.py:351-357`, `install_executor.py:249`). Codex invokes a skill as `$brain-distil` or `$brain-migrate`, or from `/skills`. No `/skill-name` form is documented. Every user-facing text names the command for its CLI (Requirements 8h, 11b, 15h). Mechanism (lead proposal): rendering fills per-CLI placeholders, `{{BRAIN_DISTIL_COMMAND}}` and `{{BRAIN_MIGRATE_COMMAND}}`. Local scope: Codex loads project `.agents/skills`, but agent-notes mirrors skills to `~/.agents/skills` only at global scope. Whether local scope also writes a project `.agents/skills` mirror is Open item O6, and it blocks T12.
+  The docs' examples are all absolute paths, and they do not say whether `~` expands, so the entries are written absolute. Inside a writable root, `.git`, `.agents` and `.codex` stay read-only. The brain writes no file under `.git`. The config edit lies outside the brain folder (decision 15, note (c)).
+- **14f. Permissions (decision 16).** Codex has `allow_entries: false` (`codex.yaml:25`). No brain allow entry is written for Codex. The write permission is the two `writable_roots` entries of 14e.
+- **14g. Skills (C2c).** Both skills reach Codex through the universal mirror `~/.agents/skills/<name>/` at global scope (`install_plan.py:351-357`, `install_executor.py:249`). Codex invokes the skill as `$brain-distil`, or from `/skills`. No `/skill-name` form is documented. Every user-facing text names the command for its CLI (Requirements 8h, 11b). Mechanism (lead proposal): rendering fills a per-CLI placeholder, `{{BRAIN_DISTIL_COMMAND}}`. Local scope: Codex loads project `.agents/skills`, but agent-notes mirrors skills to `~/.agents/skills` only at global scope. Whether local scope also writes a project `.agents/skills` mirror is Open item O6, and it blocks T12.
 - **14h. Test.** Every functional check in Verification passes with `--cli codex` where the check applies (SC-012).
 
 ### Requirement 15 — Install, config, uninstall and doctor (decisions 14, 15; 018 Requirement 8)
@@ -522,7 +524,7 @@ Each item below is an adapter need. The core is the same CLI for both. Checks C1
 - **15a. Install hook.** Brain installs the SessionStart brain hook only. It writes `Hooks.fail_open(Hooks.BRAIN_SESSION_START)` with `timeout = BRAIN_FAST_TIMEOUT` (`memory/install.py:39-41`). It removes the legacy brain hooks in both forms (`_remove_brain_hooks`, extended by the strings of 9d, and `_remove_legacy_memory_bridge_hooks`, `memory/install.py:65-72`).
 - **15b. Allow entries (install).** Brain writes `Bash(agent-notes brain *)` (`constants.py:29`) and `Read(//<brain root>/**)` (C1). The brain root is absolute, and the entry text is `/` followed by the root path (`memory/install.py:127`). `//` is the form that anchors at the filesystem root. The single-slash entry agent-notes wrote before anchors at the settings source, so it grants nothing for the brain folder. Install removes that single-slash entry for the same root. The Read cleanup needs its own match, because `brain_write_patterns` (`install.py:176-178`) covers only the Write and Edit entries. The same `//` form is correct in user, project and local settings files. It writes no `Write` or `Edit` entry (`memory/install.py:122-124`). An earlier `Write` or `Edit` entry is removed.
 - **15c. `autoMemoryEnabled`.** Unchanged from spec 018 Requirement 8: Brain writes `"autoMemoryEnabled": false` (`memory/install.py:46`). Switching to built-in, or uninstalling with the brain hook present in that file, removes the key (`memory/install.py:48-49`, `:91-92`).
-- **15d. Uninstall (decision 15).** `agent-notes uninstall` never deletes, moves or rewrites anything inside the brain folder. That covers pages, records, `_shared/`, `_inbox/`, old-format notes and anything else in the folder. It removes only:
+- **15d. Uninstall (decision 15).** `agent-notes uninstall` never deletes, moves or rewrites anything inside the brain folder. That covers pages, records, `_shared/`, `_inbox/`, old notes and anything else in the folder. It removes only:
   - the SessionStart brain hook, in both forms and both legacy strings (`_uninstall_session_hook`, `installer.py:346-347`);
   - the `Bash(agent-notes brain *)` entry, removed by the `Bash(agent-notes` sweep (`installer.py:352-355`);
   - the `autoMemoryEnabled` key, under spec 018 Requirement 8d and 8g;
@@ -530,13 +532,13 @@ Each item below is an adapter need. The core is the same CLI for both. Checks C1
 
   The `Read(//<brain root>/**)` entry is kept, in the `//` form of 15b. Uninstall also removes a single-slash brain Read entry left by an earlier install, because it grants nothing (lead proposal). The current code keeps that entry too (`installer.py:356-357`). Its comment says why: "the user may still want Claude to access their vault without agent-notes". The index and the history store are not removed (Requirement 15e, Open item O15).
 - **15e. Consequences of decision 15.**
-  - (a) The upgrade path is uninstall (old version), `pipx upgrade agent-notes`, install. The brain folder and any old-format notes survive unchanged. Only Requirement 12 removes old notes.
+  - (a) The upgrade path is uninstall (old version), `pipx upgrade agent-notes`, install. The brain folder and any old notes survive unchanged. No agent-notes command removes old notes (Requirement 12a).
   - (b) Lead proposal (2026-12-15). Uninstall leaves the index at `cache_dir()/brain/index.sqlite` (`index.py:62-64`) and the history store at `cache_dir()/brain/history/` (Requirement 6a), in place. The owner deletes them by hand. Open item O15.
 - **15f. Install creates.** `<brain>/`, `<brain>/_shared/`, `<brain>/_inbox/`, and the index if missing (`memory/install.py:189-200` changed to the new folder set). Install creates no page and no record.
 - **15g. Install keeps the saved folder.** The brain folder is kept across switches (spec 018 Requirement 3, unchanged).
 - **15h. Doctor.** `commands/doctor.py:152-154` checks one hook, not three. The timeout check (`doctor.py:165-171`) keeps SessionStart's value only. New checks, lead proposal:
   - a stale `brain-prompt` or `brain-session-end` entry, reported with the fix `run: agent-notes install`;
-  - `old-format files: N` when N is above 0, with the fix `run: /brain-migrate` (Claude Code) or `run: $brain-migrate` (Codex);
+  - `files outside the layout: N` when N is above 0. It is a visibility line with no fix hint and no exit change (Requirement 12d);
   - a single-slash brain Read entry (15b), with the fix `run: agent-notes install`;
   - for Codex, a note that doctor cannot check whether the new hook is trusted (14b);
   - the existing checks for the folder, the index, and stale permissions (`doctor.py:173-194`).
@@ -546,25 +548,25 @@ Each item below is an adapter need. The core is the same CLI for both. Checks C1
 
 - **16a. What is indexed.** Pages and records of every project and `_shared/`. Not `_inbox/`. Not the history store. Superseded decisions are indexed and marked in the output (4, search row).
 - **16b. Schema (lead proposal).** Table `notes`: `id` (`<project>/<page or record path>`), `path`, `project`, `kind` (`page`, `decision`, `report`), `title`, `updated`, `sha256`, `size`, `mtime_ns`, `status`. FTS5 table `notes_fts(id UNINDEXED, title, body)`. The existing `scope` and `source` columns (`index.py:26-35`) are removed. `brain_root` in `meta` stays (`index.py:100-107`). Schema version bumps force a reindex.
-- **16c. Status exit.** `brain status` exits 0 when the index is present, has as many rows as files indexed, and FTS5 works (`commands/brain.py:200-204`). Old-format files and inbox proposals are printed and do not change the exit code (lead proposal).
+- **16c. Status exit.** `brain status` exits 0 when the index is present, has as many rows as files indexed, and FTS5 works (`commands/brain.py:200-204`). Files outside the layout (12d) and inbox proposals are printed and do not change the exit code.
 - **16d. Search.** Ranking stays `bm25` with the weights in `index.py:17` (lead, L1). Ties are broken by date, newest first.
 - **16e. Recall.** The `recall` query in `index.py:327-347` is removed with `brain recall`. Session start reads files (Requirement 8a).
-- **16f. Reindex.** `reindex` skips a file it cannot read as a valid page or record, and names it on stderr (`commands/brain.py:165-166`).
+- **16f. Reindex.** `reindex` skips a file it cannot read as a valid page or record, and names it on stderr (`commands/brain.py:165-166`). Files outside the layout are skipped the same way (12d).
 - **16g. Tests.** The index test covers each kind, inbox exclusion, and history exclusion.
 
-### Requirement 17 — Skills (decisions 4, 12; L3)
+### Requirement 17 — Skills (decision 4; L3)
 
-- **17a. Names.** `brain-distil` (typed `/brain-distil` in Claude Code and `$brain-distil` in Codex) and `brain-migrate` (typed `/brain-migrate` in Claude Code and `$brain-migrate` in Codex). Open item O1 asks the owner to accept or change them. The owner asked for `/agent-notes:brain:distil`. The layout allows no colons and no nesting (`commands/build.py:107-122`, `registries/skill_registry.py:127-138`).
-- **17b. Folders.** `agent_notes/data/skills/brain-distil/SKILL.md` and `agent_notes/data/skills/brain-migrate/SKILL.md`.
+- **17a. Names.** `brain-distil` (typed `/brain-distil` in Claude Code and `$brain-distil` in Codex). It is the only brain skill: there is no migrate skill (decision 12). Open item O1 asks the owner to accept or change the name. The owner asked for `/agent-notes:brain:distil`. The layout allows no colons and no nesting (`commands/build.py:107-122`, `registries/skill_registry.py:127-138`).
+- **17b. Folder.** `agent_notes/data/skills/brain-distil/SKILL.md`. Its `argument-hint` names the old notes case, for example `[optional: also distil this project's old notes]`.
 - **17c. Frontmatter.** Keys `name`, `description`, `argument-hint`, `group: process`. The description has a "Use when" clause and is under 250 characters (`skill_validation.py:24-25`, `:215-218`). No `requires_memory` key (spec 018 Requirement 10b).
-- **17d. Body.** Three short lines: run `agent-notes brain guide distil` (or `migrate`), follow its output, and stop when it says to. Under 500 lines and 5,000 tokens (`skill_validation.py:21-22`).
+- **17d. Body.** Three short lines: run `agent-notes brain guide distil`, follow its output, and stop when it says to. Under 500 lines and 5,000 tokens (`skill_validation.py:21-22`).
 - **17e. Built-in.** When Brain is not the memory choice, the guide command exits 1 with `Brain is not the memory choice; run: agent-notes config memory`. The skills then print that line. Lead proposal.
 - **17f. Gate.** Skills that file reports (Requirement 13) and the two skills of this requirement are the only new skills.
 
 ### Requirement 18 — Docs, changelog and tests (lead)
 
 - **18a. Docs.** Update `README.md` (19 mentions), `docs/ARCHITECTURE.md` (6), `docs/CLI_CAPABILITIES.md` (1), `PRIVACY.md` (1), and `docs/BRAIN-DEMO.md` (rewritten as the owner test script, Verification). Older specs and `docs/superpowers` stay as history.
-- **18b. Changelog.** `CHANGELOG.md` gets an entry under `## [Unreleased]`. It names the removed commands and hooks, the new layout, the upgrade path (uninstall, `pipx upgrade agent-notes`, install), and that old notes stay on disk until `/brain-migrate` runs.
+- **18b. Changelog.** `CHANGELOG.md` gets an entry under `## [Unreleased]`. It names the removed commands and hooks, the new layout, the upgrade path (uninstall, `pipx upgrade agent-notes`, install), and that old notes stay on disk until the owner brings them over with `/brain-distil` (Claude Code) or `$brain-distil` (Codex) and removes them by hand. agent-notes deletes none.
 - **18c. Tests.** Requirement 20 lists each test file as delete, rewrite or keep.
 
 ### Requirement 19 — Spec 015 leftovers (L4)
@@ -597,7 +599,7 @@ These are dispositions from the feature each file covers. Each file's content is
 - `tests/functional/brain/test_poisoning.py`: rewrite. Inbox proposals are never printed, and page text is escaped inside the frame (8d).
 - `tests/functional/brain/test_switch_memory.py`: rewrite. Switching to built-in removes the key (15c) and keeps the path (spec 018 Requirement 3).
 - `tests/unit/commands/test_brain_command.py`: rewrite. New commands and exit codes (4).
-- `tests/unit/commands/test_doctor_brain.py`: rewrite. One hook, old-format count (15h).
+- `tests/unit/commands/test_doctor_brain.py`: rewrite. One hook, files-outside-the-layout line (15h).
 - `tests/unit/services/test_installer_brain.py`: rewrite. Uninstall removes the `Bash(agent-notes brain *)` entry and keeps the `Read` entry (15d).
 - `tests/unit/services/test_installer_hooks.py`: rewrite. One brain hook after install (15i).
 - `tests/unit/services/test_session_context.py`: keep. The agent-team context file is unchanged. Confirm in T15.
@@ -621,13 +623,13 @@ Each criterion can fail. Each one names the requirements it tests.
 - **SC-004 Page cap (Req 3a).** `brain write overview` with 3,001 characters after redaction exits 1 and the file is unchanged. With 3,000 characters it exits 0.
 - **SC-005 Restore (Req 6f).** Write A to `overview`, write B, run `brain restore overview`. The file equals A byte for byte.
 - **SC-006 Idempotence (Req 5h, 10b).** Writing the same page text twice: the second call prints `unchanged`, leaves mtime unchanged, and adds no history entry. A second `brain record decision` with the same date and slug exits 1 (5f).
-- **SC-007 Session start budget (Req 8e, 8g).** A fixture with 60 topic pages, 300 decisions and four full core pages prints at most 8,000 characters. The output contains the frame, the read line, and at least one decision line.
+- **SC-007 Session start budget (Req 8e, 8g).** A fixture with 60 topic pages, 300 decisions and four full core pages prints at most 9,500 characters. The output contains the frame, the read line, and at least one decision line.
 - **SC-008 Project isolation (Req 8j).** A fact written to project A (remote A) never appears in session start for project B (remote B). The test runs the hook in both directories.
 - **SC-009 One brain hook (Req 9a, 15i).** After install with the brain on, `settings.json` contains one `brain-session-start` command in its fail-open form, and no `brain-prompt` or `brain-session-end` entry.
 - **SC-010 Redaction on write and record (Req 5d).** A fixture page and a fixture record each hold one example of every pattern in spec 015 Requirement 9a. Each is redacted, and `redactions` is more than 0. A control string is unchanged.
 - **SC-011 Report filing (Req 13a, 13b, 13c).** `brain record report "x" --kind review --work-item pr-53 --body-file <file>` creates `reports/pr-53/<date>-review-x.md`. A fixture run of the review filing step on a branch named `spec/019-fast-honest-tests` creates `reports/spec-019-fast-honest-tests/`. Full `/review` run is an owner step (Verification).
 - **SC-012 Codex parity (Req 14h).** The checks of SC-001 to SC-010 that apply to Codex pass with `--cli codex`. The AGENTS.md line of 14c is written for every Codex install, and the test checks it. SC-023 checks the Codex hook.
-- **SC-013 Migration (Req 12).** A fixture project with old-format decisions, patterns and a session note: `brain old` lists all of them. `brain status` prints `old-format files: N`. After a yes, `brain prune-old` deletes only old-format files of that project. A user file named `notes.md` and every page survive. Without the yes, nothing is deleted.
+- **SC-013 Files outside the layout (Req 12a, 12d). Can fail.** A fixture brain with old notes in `<project>/`, `_global/` and `Review/`, plus one page, one record and one inbox proposal. `brain status` prints `files outside the layout: N`, where N is the number of old notes, and exits as it would without them. A `.md` file in a dot folder (`.obsidian`) adds nothing to N. A full run of `brain write`, `brain record`, `brain reindex`, `brain search` and `brain status` leaves every fixture file byte-identical, checked by SHA-256 before and after. No brain command deletes or changes a file it did not write.
 - **SC-014 Uninstall leaves the page (Decision 15, Req 15d).** Install → `brain write overview` → `uninstall` → install. The page file is byte-identical before and after, and `brain status` exits 0 after `brain reindex`.
 - **SC-015 Uninstall removes what it placed (Req 15d).** After uninstall, `settings.json` holds no `Bash(agent-notes brain *)`, no `autoMemoryEnabled` key (when the brain hook was present), and no brain hook. It still holds `Read(//<brain root>/**)`, and it holds no single-slash form of the brain root.
 - **SC-016 Index scope (Req 16a).** `brain status` index rows equal the page and record files. An inbox proposal and a history entry each add no row.
@@ -639,6 +641,8 @@ Each criterion can fail. Each one names the requirements it tests.
 - **SC-022 Read entry form (Req 15b; C1). Can fail.** After `install`, `settings.json` holds `Read(//<brain root>/**)` for the brain root and no single-slash form of that root. A fixture settings file that holds the single-slash form loses it on `install`. The test reads the entry text.
 - **SC-023 Codex hook (Req 14b, 14c; C2b). Can fail.** After `install --cli codex`, `hooks.json` holds a second SessionStart command, `agent-notes hook brain-session-start`, with `timeout` 5 and an explicit `additionalContextLimit`. The `cat` command is unchanged. `AGENTS.md` holds the line of 14c. The test reads both files.
 - **SC-024 Command names per CLI (Req 8h, 11b, 14g; C2c). Can fail.** The rendered instructions name `/brain-distil` for Claude Code and `$brain-distil` for Codex. The session start output (8h) names both forms. The test greps the rendered text for each CLI.
+- **SC-025 Past dates (Req 4f, 12f). Can fail.** `brain record decision "Old decision" --date 2024-03-01` creates `decisions/2024-03-01-old-decision.md` with `date: 2024-03-01` in the frontmatter. A second run with the same title and date is refused, as any create-only record is.
+- **SC-026 Codex config roots (decision 16, Req 14e). Can fail.** With consent, after `install --cli codex` on a `~/.codex/config.toml` that already holds one unrelated `writable_roots` entry, the file holds the brain folder and `cache_dir()/brain` as absolute paths, next to that entry. After `uninstall`, neither of the two brain entries is present, and the unrelated entry is unchanged. With a config that uses `default_permissions`, the file is unchanged and the manual instruction is printed.
 
 ## Verification
 
@@ -650,7 +654,7 @@ Each criterion can fail. Each one names the requirements it tests.
   - Brain writes one SessionStart hook, two allow entries, and `autoMemoryEnabled: false`.
   - Uninstall removes the SessionStart hook, the `Bash(agent-notes brain *)` entry and `autoMemoryEnabled`, keeps the `Read(//<brain root>/**)` entry and removes a single-slash brain Read entry, and leaves the brain folder, the pages, the index and the history.
   - Install after uninstall keeps every page byte for byte (SC-014).
-- `grep -rn 'brain-prompt\|brain-session-end\|brain add\|brain recall\|_global\|Review/' agent_notes/` finds only the legacy strings of Requirement 9d and the migration rule of Requirement 12a.
+- `grep -rn 'brain-prompt\|brain-session-end\|brain add\|brain recall\|_global\|Review/' agent_notes/` finds only the legacy strings of Requirement 9d and the path names of Requirement 10g.
 - The same checks run with `--cli codex` where they apply (SC-012).
 - By hand, before T17 closes: after install, an agent in Claude Code can Read, Grep and Glob in the brain folder without a prompt (Open item O23).
 - By hand, before T12 closes: under Codex, with the Option chosen in O4, the session-start hook and `agent-notes brain read` work under the sandbox (Open item O24).
@@ -668,7 +672,7 @@ The owner runs it in order, in a terminal, and records each step as pass or fail
 7. In a terminal, run `agent-notes brain inbox`. Accept one proposal, if any. Expect the shared page to change and `brain history shared/lessons` to show the previous text.
 8. Run `agent-notes brain restore overview`. Expect the previous text back.
 9. Run `agent-notes uninstall`, then `pipx upgrade agent-notes`, then `agent-notes install`. Expect the brain folder and every page unchanged (decision 15).
-10. Run `/brain-migrate` on one project of the owner's old notes. Expect the listing, one question, and, on a yes run in a terminal with `agent-notes brain prune-old`, the removal of only old-format files.
+10. Run `/brain-distil` on one project's old notes, with a request that names them. Expect the reads of the old files, the records with their original dates, the summary, and the list of old files read. Then remove those files by hand in Obsidian or the shell. `brain status` then prints `files outside the layout: 0`.
 11. Read the first ten pages and records. Report any secret-like text that remains.
 12. Repeat steps 3 to 5 with Codex (Requirement 14).
 
@@ -679,7 +683,7 @@ Spec 015 Requirement 12 gate (build Phase 2, change direction, iterate) does not
 - **Manual trigger means missed sessions.** Distil runs only when the owner runs it. Mitigation: the one-line suggestion (Requirement 11b) and the owner's "remember this" path.
 - **Pages degrade through rewrites.** Each distil rewrites a page, and rewrites can lose detail. Mitigation: version history with restore (Requirement 6), and the caps force merges that are reviewable through history.
 - **The agent ignores the suggestion.** The instruction line may be missed. Mitigation: SC-006 tests the CLI's idempotence, not the suggestion. The owner test script step 6 records how often it appears.
-- **Codex sandbox.** Codex's default `workspace-write` mode blocks writes outside the workspace (C2a). When the brain folder lies outside the workspace, a write needs approval in interactive use and fails in non-interactive use. Mitigation: the owner decision O4 (Option 1 writes `writable_roots`, Options 2 and 3 are fallbacks), and the instruction line (14c).
+- **Codex sandbox.** Codex's default `workspace-write` mode blocks writes outside the workspace (C2a). When the brain folder lies outside the workspace, a write needs approval in interactive use and fails in non-interactive use. Mitigation: decision 16 (two `writable_roots` entries, with consent), the printed manual instruction when the config does not fit, and the instruction line (14c).
 - **Codex hook not trusted.** Codex skips a hook until it is trusted (C2b). Mitigation: the instruction line (14c) is always written, and install prints the `/hooks` step (14b).
 - **Reads under the sandbox.** The check recorded no read restriction in `workspace-write`, but the docs do not say whether a hook command runs inside the sandbox (O24). Mitigation: the O24 check before T12 closes.
 - **Old single-slash allow entry.** An install from before this change holds the single-slash entry, which grants nothing. Mitigation: install replaces it (15b), and doctor reports it (15h).
@@ -690,9 +694,9 @@ Spec 015 Requirement 12 gate (build Phase 2, change direction, iterate) does not
 - **Obsidian edits.** A page edited in Obsidian may break the caps. Mitigation: 3b truncates at session start, and `brain write` refuses an oversized page.
 - **Session id source.** The `session` key needs an id, and no documented hook variable supplies one (spec 015 Hook facts, item 8). Mitigation: `--session` is optional and empty by default (Open item O7).
 - **Redaction is pattern-based and incomplete** (spec 015 Risks, "Secrets in transcripts"). Mitigation: SC-010 and the owner review in the test script, step 11.
-- **Budget arithmetic.** The owner's core caps and topic allowance cannot all fit in 8,000 (8f). Mitigation: Open item O9.
+- **Budget arithmetic (resolved 2026-12-15).** The budget is 9,500 characters, frame included (8e). The core caps (7,000) and the topic allowance (1,000) leave 1,500 for the frame, the read line and decision lines (8f).
 - **Index drift.** Files edited by hand need `brain reindex` (spec 015 Requirement 6b). Mitigation: session start reads files, so only search is affected.
-- **Uninstall keeps old notes.** Under decision 15, a user who wants them gone must delete them by hand or run `/brain-migrate`. Mitigation: `brain status` and doctor count them (12f, 15h).
+- **Old notes linger until the owner deletes them.** agent-notes deletes nothing (decisions 12 and 15). The owner removes old notes by hand after the distil run. Mitigation: `brain status` and doctor count the files outside the layout (12d), and the distil run lists the old files it read (10g).
 
 ## Out of Scope
 
@@ -708,26 +712,26 @@ Spec 015 Requirement 12 gate (build Phase 2, change direction, iterate) does not
 
 Each item blocks the ticket named in brackets. Items marked "lead proposal" need the owner's answer before the ticket closes.
 
-- **O1. Skill names (lead proposal).** `brain-distil` and `brain-migrate` in place of the requested `/agent-notes:brain:distil`. Owner to accept or pick other names. [T09, T10]
+- **O1. Skill name (lead proposal).** `brain-distil` in place of the requested `/agent-notes:brain:distil`. There is one skill (decision 12). Owner to accept or pick another name. [T09]
 - **O2. Allow-entry form. Resolved 2026-12-15 (C1).** The `//` form is needed. The docs say a single leading slash anchors at the settings source, and `//` anchors at the filesystem root (https://code.claude.com/docs/en/permissions). Requirement 15b. [T07]
-- **O3. Old scope and source mapping (L5).** Requirement 12c: `private` notes listed for the owner, `external` to the inbox, `user` migrated. Owner to confirm. [T10]
-- **O4. Codex sandbox write (owner decision; C2a answered 2026-12-15).** The default sandbox blocks writes outside the workspace, and the brain writes the brain folder and `cache_dir()/brain/`. Owner to pick Option 1 (lead recommendation: write `sandbox_workspace_write.writable_roots` with owner consent, Requirement 14e), Option 2 (approval for each write), or Option 3 (document `--add-dir`). [T12]
+- **O3. Old scope and source guidance (L5).** The mapping is guidance text in the distil guide (Requirement 10g), with no code: `private` notes listed for the owner, `external` notes to the inbox. Owner to confirm the wording. [T09]
+- **O4. Codex sandbox write. Resolved 2026-12-15 (owner): Option 1.** With consent, the brain folder and `cache_dir()/brain` are added as absolute paths to `sandbox_workspace_write.writable_roots` (decision 16, Requirement 14e). [T12]
 - **O5. Codex SessionStart output (L6b, C2b). Resolved 2026-12-15.** SessionStart stdout reaches the model as developer context once the hook is trusted (Requirement 14b). [T12]
-- **O6. Codex skill invocation (L6c, C2c). Partly resolved 2026-12-15.** Codex invokes skills as `$brain-distil` and `$brain-migrate`, or from `/skills` (Requirement 14g). Still open: whether local-scope installs write a project `.agents/skills` mirror (Requirement 14g). Owner or lead to decide. [T12]
+- **O6. Codex skill invocation (L6c, C2c). Partly resolved 2026-12-15.** Codex invokes the skill as `$brain-distil`, or from `/skills` (Requirement 14g). Still open: whether local-scope installs write a project `.agents/skills` mirror (Requirement 14g). Owner or lead to decide. [T12]
 - **O7. Session id source (lead proposal).** No documented variable gives the session id to a Bash call. The `session` key stays optional, set from `--session`. Owner to accept, or pick another source. [T02]
 - **O8. Hook output cap. Resolved 2026-12-15 (C3).** Claude Code caps plain stdout at 10,000 characters per hook (Requirement 8n). Carried from spec 015 Hook facts, item 3 (checked 2026-12-08). [T06]
-- **O9. Session start budget (decision 10 conflict).** The core caps total 7,000, and the 1,000 topic allowance does not fit beside them inside 8,000 (8f). Owner to choose: keep 8,000 with the sub-budget of 8f, or raise the budget. The Claude cap is 10,000 characters per hook (C3), so the agent-team context does not share it. Lead recommendation: 9,500 characters, under the cap with a margin. [T06]
+- **O9. Session start budget. Resolved 2026-12-15 (owner): 9,500 characters, frame included.** Decision 10 and Requirements 8e and 8f. The Claude cap is 10,000 characters per hook (C3). [T06]
 - **O10. Size caps for decisions and reports (lead proposal).** 6,000 for a decision and 100,000 for a report are proposals. Also whether `FINDINGS-DETAIL.md` and `NEEDS-VALIDATION.md` are filed with a security audit. [T02, T11]
 - **O11. History store location (lead proposal).** The store sits in the cache folder, which is disposable. Owner to choose the cache folder or a state folder. [T03]
-- **O12. Deletion confirmation (lead proposal).** `brain prune-old` requires a terminal, so the owner runs it. Alternative: the agent runs it after the owner's yes in chat. [T10]
+- **O12. Deletion. Resolved 2026-12-15 (owner): no migrate command and no deletion in agent-notes.** The distil skill reads old notes (Requirement 10g), and the owner removes them by hand (Requirements 12a and 12c). [T10]
 - **O13. Scope of the suggestion (lead proposal).** Whether the closing suggestion applies to every session (global Claude file) or only the lead. [T08]
-- **O14. Deletion of `_global/` and `Review/` (lead proposal).** Whether these old files are deleted in the same run as the project's files, or left until every project is migrated. [T10]
+- **O14. Deletion of `_global/` and `Review/`. Resolved 2026-12-15 (decision 12 revised).** Nothing is deleted by agent-notes. The distil run reads `_global/` and `Review/` only when the owner asks (Requirement 10g). [T10]
 - **O15. Index and history on uninstall (decision 15, lead proposal (b)).** Uninstall leaves both in place. Owner to confirm. [T07]
 - **O16. Superseding writes an old record (lead proposal).** Requirement 2k is the one place a record changes after creation. Owner to confirm. [T02]
 - **O17. Exit code of an unknown hook name.** `agent-notes hook <unknown>` returns from `hook()` (`commands/hook/__init__.py:55`). The process exit code is [TO VERIFY] by running the CLI. [T07]
 - **O19. Probe command name (lead proposal).** `brain enabled` (Requirement 13). Owner to accept another name. [T11]
 - **O20. Lead suggestion text.** The exact closing line in 11b. Owner to approve the wording.
-- **O21. Old-format detection on a user's own file.** Requirement 12a rests on the filename pattern and the frontmatter together. A user file that matches both would be deleted by `prune-old`. Lead proposal: the listing step shows each file path, and the owner confirms the list. [T10]
+- **O21. Old-format detection on a user's own file. Resolved 2026-12-15 (decision 12 revised).** No detection rule exists, so no file is deleted on a filename match. [T10]
 - **O22. Engine args `target`.** Requirement 13c relies on `capture.mjs:636` and `SKILL.md:56`. Not run here. [TO VERIFY] in T11.
 - **O23. Read, Grep and Glob in the brain folder (C1 inference). [TO VERIFY].** The docs say `Read(docs/**)` replaces `Grep(docs/**)`. They do not say a Read allow rule covers Grep and Glob outside the working directories. By hand, after install, check that an agent can Read, Grep and Glob the brain folder without a prompt. [T17]
 - **O24. Brain reads and hook commands under the Codex sandbox (C2a). [TO VERIFY].** The docs do not say whether a Codex hook command runs inside the sandbox. Check that the session-start hook and `agent-notes brain read` read the brain folder and the index under the sandbox mode chosen in O4. [T12]
