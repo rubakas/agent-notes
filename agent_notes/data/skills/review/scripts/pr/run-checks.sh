@@ -25,8 +25,9 @@
 # taking over a stale one are serialised by an fcntl lock on the file "<lock>.takeover" (zsystem flock): whoever holds it
 # creates the lock, or judges the holder and removes the lock only if that holder is dead right then, so a lock that was
 # replaced in the meantime is never removed. The kernel drops that lock when its holder dies, and it is released before
-# the suite runs. The file itself stays in the directory. A caller waits for it at most as long as RUN_CHECKS_WAIT_SECONDS
-# allows, and then gives up like any other waiter. After
+# the suite runs. The file itself stays in the directory (a symbolic link there is refused, exit 2). A caller waits for it, in
+# one-second slices so TERM and INT still act at once, at most as long as RUN_CHECKS_WAIT_SECONDS allows, and then gives up
+# like any other waiter. After
 # RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the script gives up: it prints "checks not run: another run held the
 # lock", writes <logdir>/checks-not-run.txt and exits 4.
 # The config key "parallel_checks": true turns the lock off, for repositories whose suites are isolated.
@@ -36,6 +37,7 @@ setopt extendedglob
 zmodload -F zsh/stat b:zstat
 zmodload zsh/system
 zmodload zsh/mathfunc
+zmodload -F zsh/datetime p:EPOCHSECONDS
 
 usage="usage: run-checks.sh (--fork|--same-repo) <worktree> <logdir> <config.json> [setup|suite|lint]  (logs in <logdir>, each ending in EXIT=<code>; exit 2 on bad input)"
 [[ ${1:-} == (--help|-h) ]] && { print "$usage"; exit 0 }
@@ -206,10 +208,21 @@ lock_is_stale() {
   return 0
 }
 
-# Take the mutex, an fcntl lock on the file "<lock>.takeover", waiting at most $1 seconds. 0: held. 1: the file cannot be
-# used. 2: timed out. The descriptor is closed on exec, and the kernel drops the lock if this script dies holding it.
+# Take the mutex, an fcntl lock on the file "<lock>.takeover", waiting until the epoch second $1. The wait is made of
+# one-second slices, so a TERM or INT is acted on within a second. 0: held. 1: the file cannot be used. 2: timed out.
+# 3: the file is a symbolic link. The file is created again before each slice, in case a cleaner removed it. The
+# descriptor is closed on exec, and the kernel drops the lock if this script dies holding it.
 take_mutex() {
-  zsystem flock -t $1 -f mutex_fd "$lock.takeover" 2>/dev/null
+  local deadline=$1 rc
+  while true; do
+    [[ -L "$lock.takeover" ]] && return 3
+    { : >> "$lock.takeover" } 2>/dev/null || return 1
+    zsystem flock -t 1 -f mutex_fd "$lock.takeover" 2>/dev/null
+    rc=$?
+    (( rc == 0 )) && return 0
+    (( rc == 2 )) || return 1
+    (( EPOCHSECONDS >= deadline )) && return 2
+  done
 }
 drop_mutex() {
   [[ -n $mutex_fd ]] && zsystem flock -u $mutex_fd 2>/dev/null
@@ -231,15 +244,18 @@ take_lock() {
   local wait_limit=${RUN_CHECKS_WAIT_SECONDS:-1800} poll=${RUN_CHECKS_POLL_SECONDS:-5}
   local waited=0 told=0 holder= whose= budget rc
   local unusable="checks not run: the lock directory ${dir%/} cannot be used (missing or not writable)"
-  { : >> "$lock.takeover" } 2>/dev/null || not_run "$unusable" 2
   while true; do
     # Creating the lock and removing a stale one both happen under the mutex, so the judgement "stale" and the removal
     # can never straddle another caller's mkdir.
-    budget=$(( int(wait_limit - waited + 0.999) ))
+    # The budget is what is left of the wait, at least a second and at most a day.
+    budget=$(( wait_limit - waited ))
+    (( budget > 86400 )) && budget=86400
+    budget=$(( int(budget + 0.999) ))
     (( budget >= 1 )) || budget=1
-    take_mutex $budget
+    take_mutex $(( EPOCHSECONDS + budget ))
     rc=$?
     (( rc == 1 )) && not_run "$unusable" 2
+    (( rc == 3 )) && not_run "checks not run: ${lock}.takeover is a symbolic link" 2
     if (( rc == 0 )); then
       if mkdir "$lock" 2>/dev/null; then
         have_lock=1

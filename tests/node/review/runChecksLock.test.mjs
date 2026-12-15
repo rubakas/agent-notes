@@ -2,7 +2,7 @@
 // The "suite" here is a stub that writes start and end marks, with a pause between them, to a shared file.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -391,4 +391,40 @@ test("a holder killed while holding the takeover lock does not stall the next st
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
   assert.deepEqual(s.marksList(), ["start k", "end k"]);
+});
+
+test("TERM sent while a starter waits for the takeover lock ends it within seconds, not at the end of the wait", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("q");
+  await holdTakeover(t, s, 30);
+  const run = s.start("1504", { RUN_CHECKS_WAIT_SECONDS: "30" });
+  await pauseFor(1000);
+  const sent = Date.now();
+  run.child.kill("SIGTERM");
+  const r = await run.done;
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.ok(Date.now() - sent < 3000, `ended ${Date.now() - sent} ms after TERM`);
+  assert.deepEqual(s.marksList(), []);
+});
+
+test("a symbolic link where the takeover file belongs is refused with exit 2, and nothing is created at its target", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("l");
+  const target = path.join(s.dir, "link-target");
+  symlinkSync(target, `${lockPathOf(s)}.takeover`);
+  const r = await s.start("1505", { RUN_CHECKS_WAIT_SECONDS: "20" }).done;
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /is a symbolic link/);
+  assert.equal(existsSync(target), false, "nothing was created through the link");
+  assert.deepEqual(s.marksList(), []);
+});
+
+test("a huge RUN_CHECKS_WAIT_SECONDS with the takeover lock free runs normally", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("h2");
+  for (const [i, wait] of ["99999999999999999999999", "4000000000", "1e30"].entries()) {
+    const r = await s.start(`160${i}`, { RUN_CHECKS_WAIT_SECONDS: wait }).done;
+    assert.equal(r.status, 0, `${wait}: ${r.stdout}${r.stderr}`);
+  }
+  assert.equal(s.marksList().length, 6);
 });

@@ -240,6 +240,8 @@ Fixed after the review of the first full build:
 
 Not changed: the CSafeLoader tab-after-colon difference (the T09 equality test fails on any data file where the loaders disagree); `uv.lock` revision 3 to 5 (CI uses a current uv); the `requires_build` wheel test still writes `build/` and `egg-info` (git-ignored, deselected by default); coverage-review minor items m1 (real-process framing only for session-start), m2 (redact load 50k, the planted pattern is still caught), m5 (classes from `rules.yaml` by design, D4) and nits. Reviewer claims M1 and m3 were checked and are wrong: `tree_sha` is pinned at `test_install_ownership.py:227-231`, and the cache rates are covered by `test_cache_rate_follows_convention` over every row.
 
+Round 2 (`run-checks.sh` review): Q1 to Q4 fixed. The mutex wait is made of one-second `zsystem flock` slices against a deadline, so TERM and INT act within a second; the budget is clamped to a day, so a huge `RUN_CHECKS_WAIT_SECONDS` is safe; the takeover file is created again before each slice; a symbolic link at `<lock>.takeover` exits 2. New tests: TERM during a mutex wait, a symlinked takeover file, a huge wait value (each fails on c3c080f's script). Not changed: the one-second minimum budget, and the time spent waiting for the mutex is not counted in `waited`.
+
 ## Dependencies
 
 | Ticket | Blocked by |
