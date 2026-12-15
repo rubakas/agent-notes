@@ -13,9 +13,10 @@ pytestmark = pytest.mark.requires_build
 
 
 @pytest.fixture(scope="module")
-def built_wheel():
-    subprocess.run(["python3", "-m", "build", "--wheel"], cwd=REPO_ROOT, check=True, capture_output=True)
-    wheels = list((REPO_ROOT / "dist").glob("agent_notes-*.whl"))
+def built_wheel(tmp_path_factory):
+    out = tmp_path_factory.mktemp("wheel")
+    subprocess.run(["python3", "-m", "build", "--wheel", "--outdir", str(out)], cwd=REPO_ROOT, check=True, capture_output=True)
+    wheels = list(out.glob("agent_notes-*.whl"))
     assert wheels, "No wheel built"
     return max(wheels, key=lambda p: p.stat().st_mtime)  # most recent
 

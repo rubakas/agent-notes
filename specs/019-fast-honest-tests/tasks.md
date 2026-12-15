@@ -185,11 +185,12 @@ This is the ticket index for `spec.md`. Requirement and Success Criteria numbers
 
 ## Phase G — Parallel runs (T20, T21)
 
-- [ ] **T20 Add pytest-xdist** (Req 7a, 7b; D1)
+- [x] **T20 Add pytest-xdist** (Req 7a, 7b; D1)
   - Owner: coder. Blocked by: T04, T05, T16, T11 (the session build and the shared build copies must be done first).
   - Files: `pyproject.toml` (`[project.optional-dependencies] dev` `:34-35`, `[dependency-groups] dev` `:37-38`); `uv.lock`; `tests/integration/install/test_install_methods.py` (the wheel build at `:15-18` builds into a temp folder, not `REPO_ROOT/dist`).
   - Changes: add `pytest-xdist` to both dev lists. Regenerate `uv.lock`. Change the wheel build to a temp folder.
   - Acceptance: `uv run pytest tests/ -n auto -q` passes. `uv run pytest tests/ -q` passes. No file under `dist/` or `agent_notes/dist/` changes during either run (sha check).
+  - Result: `pytest-xdist>=3.5` added to both dev lists, `uv.lock` regenerated (adds `execnet` 2.1.2 and `pytest-xdist` 3.9.0). `built_wheel` builds into a temp folder (`--outdir`); `-m requires_build` runs pass (4) and leave the repo `dist/` unchanged. The session build is guarded by `workerinput`, so it runs once in the controller. After a `-n auto` run no file outside `agent_notes/dist` changed, and the dist sha equals the blank-HOME build (788f7a70...). Serial runs 3052 passed twice (113 s, 117 s); `-n auto` 3052 passed (37.7 s and 41.8 s). No fixed shared path was found in tests.
 
 - [ ] **T21 Parallel CI job** (Req 3i, 7c, 7d)
   - Owner: coder. Blocked by: T20, T08.
