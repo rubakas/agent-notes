@@ -175,18 +175,12 @@ def test_add_with_busy_index_still_writes_file(brain_env, monkeypatch, capsys):
     assert len(list((brain_env.root / brain_env.slug).glob("*.md"))) == 2
 
 
-def test_search_json_and_limit_cap(brain_env, monkeypatch, capsys):
-    for i in range(30):
-        put(f"note {i}", f"needle body {i}", monkeypatch)
+def test_search_limit_and_output_cap_over_more_hits_than_the_limit(brain_env, monkeypatch, capsys):
+    for i in range(21):
+        put(f"Note {i} " + "long title words " * 9, f"needle {i} " + "filler text " * 40, monkeypatch)
     capsys.readouterr()
     cmd.brain(query_args("search", "needle", json=True, limit=99))
     assert len(json.loads(capsys.readouterr().out)) == 20
-
-
-def test_output_stays_within_cap_and_reports_remainder(brain_env, monkeypatch, capsys):
-    for i in range(300):
-        put(f"Note {i} " + "long title words " * 9, f"needle {i} " + "filler text " * 40, monkeypatch)
-    capsys.readouterr()
     for action in ("search", "recall"):
         cmd.brain(query_args(action, "needle", limit=20))
         out = capsys.readouterr().out

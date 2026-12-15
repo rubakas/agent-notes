@@ -4,9 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster, hermetic tests and CI.** The test session now builds `agent_notes/dist` in a scratch home, so the result no longer depends on the developer's memory choice, and subprocess tests build into a per-session copy of the package. CI is split into a parallel Python job (`pytest -n auto`, which needs the new `pytest-xdist` dev dependency) and a separate `node-review` job, checks out the full git history, caches uv, and cancels superseded runs. The suite itself is smaller and quicker (duplicate and cannot-fail tests removed, shared fixtures). Registry YAML now loads with libyaml when it is installed (the loaded values are the same, and builds are a little faster). `run-checks.sh` gets a `RUN_CHECKS_KILL_GRACE_SECONDS` setting for the wait between TERM and KILL (default 5, as before).
+
 ### Fixed
 
-- **The brain Read permission is written in the absolute form Claude Code requires.** Install wrote `Read(/abs/brain/**)`, which Claude Code reads as relative to the settings file, so it granted nothing for the brain folder. It is now `Read(//abs/brain/**)`. The next `agent-notes install` replaces the old entry, and `agent-notes doctor` reports it until then.
+- **The review checks lock could let two runs overlap.** Taking the lock and removing a stale one now happen under the same mutex, so a run that took over a dead holder's lock can no longer be deleted by another run that judged the old holder stale.
 
 ## [3.0.1] - 2026-12-12
 

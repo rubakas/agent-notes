@@ -2,7 +2,7 @@
 // The "suite" here is a stub that writes start and end marks, with a pause between them, to a shared file.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -105,7 +105,7 @@ test("two concurrent runs for one config are serial: the second waits, says so o
   const s = setup(t);
   s.writeConfig("x");
   const first = s.start("101");
-  await pauseFor(250);
+  await until("the first suite to start", () => s.marksList().length > 0);
   const second = s.start("102");
   const [a, b] = await Promise.all([first.done, second.done]);
   assert.equal(a.status, 0);
@@ -123,7 +123,7 @@ test("parallel_checks: true turns the lock off, so the runs overlap", async (t) 
   const s = setup(t, { parallel_checks: true });
   s.writeConfig("p");
   const first = s.start("201");
-  await pauseFor(250);
+  await until("the first suite to start", () => s.marksList().length > 0);
   const second = s.start("202");
   await Promise.all([first.done, second.done]);
   assert.deepEqual(s.marksList().slice(0, 2), ["start p", "start p"]);
@@ -131,10 +131,10 @@ test("parallel_checks: true turns the lock off, so the runs overlap", async (t) 
 });
 
 test("after the wait limit the second run exits 4 with `checks not run`, writes a note, and leaves the holder's lock alone", async (t) => {
-  const s = setup(t, {}, 3000);
+  const s = setup(t, {}, 2000);
   s.writeConfig("h");
   const holder = s.start("301");
-  await pauseFor(300);
+  await until("the holder's suite to start", () => s.marksList().length > 0);
   const waiter = s.start("302", { RUN_CHECKS_WAIT_SECONDS: "1" });
   const b = await waiter.done;
   assert.equal(b.status, 4);
@@ -249,11 +249,14 @@ test("six starters on a lock whose holder is dead, twenty rounds: never two runn
 test("a lock directory with no pid file is stale once it is older than the grace, and held before", async (t) => {
   const s = setup(t, {}, 100);
   s.writeConfig("g");
-  mkdirSync(lockPathOf(s));
+  const lock = lockPathOf(s);
+  mkdirSync(lock);
   const young = await s.start("1001", { RUN_CHECKS_WAIT_SECONDS: "1", RUN_CHECKS_GRACE_SECONDS: "30" }).done;
   assert.equal(young.status, 4, "a lock that may be mid-creation is respected");
   assert.deepEqual(s.marksList(), []);
-  await pauseFor(1200);
+  // Back-date the lock past the grace instead of waiting for it to age.
+  const past = new Date(Date.now() - 5000);
+  utimesSync(lock, past, past);
   const old = await s.start("1002", { RUN_CHECKS_WAIT_SECONDS: "20", RUN_CHECKS_GRACE_SECONDS: "1" }).done;
   assert.equal(old.status, 0, old.stdout);
   assert.deepEqual(s.marksList(), ["start g", "end g"]);
@@ -289,14 +292,16 @@ test("a command that runs longer than checksTimeoutSeconds is killed and reporte
   assert.deepEqual(s.locks(), []);
 });
 
-test("a command that ignores TERM is killed five seconds later and still reported as timed out", async (t) => {
+test("a command that ignores TERM is killed after the kill grace and still reported as timed out", async (t) => {
   const s = setup(t, { checksTimeoutSeconds: 1 });
   const stub = path.join(s.dir, "stubborn.mjs");
   writeFileSync(stub, `import { appendFileSync } from "node:fs";\nprocess.on("SIGTERM", () => {});\nappendFileSync(${JSON.stringify(path.join(s.dir, "pids.txt"))}, process.pid + "\\n");\nsetInterval(() => {}, 1000);\n`);
   writeFileSync(s.cfg, JSON.stringify({ checksTimeoutSeconds: 1, suite: `node ${stub}` }));
-  const run = s.start("1401");
+  const started = Date.now();
+  const run = s.start("1401", { RUN_CHECKS_KILL_GRACE_SECONDS: "1" });
   const r = await run.done;
   assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.ok(Date.now() - started < 5000, "the kill grace of 1 s was used, not the default 5 s");
   assert.match(r.stdout, /^checks timed out after 1 s \(suite\)$/m);
   const [pid] = s.suitePids();
   assert.ok(!alive(pid), "the stubborn command is gone");
@@ -304,10 +309,10 @@ test("a command that ignores TERM is killed five seconds later and still reporte
 });
 
 test("a holder that is alive is never taken over, however long it has held the lock", async (t) => {
-  const s = setup(t, { checksTimeoutSeconds: 3600 }, 2500);
+  const s = setup(t, { checksTimeoutSeconds: 3600 }, 2000);
   s.writeConfig("long");
   const holder = s.start("1301");
-  await pauseFor(300);
+  await until("the holder's suite to start", () => s.marksList().length > 0);
   // Back-date the lock: age alone does not make it stale.
   const lock = lockPathOf(s);
   writeFileSync(path.join(lock, "started"), "1000000000\n");
@@ -321,7 +326,7 @@ test("setup takes no lock, and two repositories (two config files) do not wait f
   const s = setup(t, {}, 1500);
   s.writeConfig("a");
   const holder = s.start("601");
-  await pauseFor(300);
+  await until("the holder's suite to start", () => s.marksList().length > 0);
   const other = path.join(s.dir, "other.json");
   writeFileSync(other, JSON.stringify({ suite: `node ${path.join(s.dir, "suite.mjs")} b 100` }));
   const wt = path.join(s.dir, "602");
@@ -335,4 +340,91 @@ test("setup takes no lock, and two repositories (two config files) do not wait f
   const code = await new Promise((resolve) => setupRun.on("close", resolve));
   assert.equal(code, 0);
   await holder.done;
+});
+
+// ── The takeover mutex: an fcntl lock on "<lock>.takeover", dropped by the kernel when its holder dies ─────────────────
+
+/** A process that holds the takeover lock for `seconds` and prints "held" once it does. */
+async function holdTakeover(t, s, seconds) {
+  const file = `${lockPathOf(s)}.takeover`;
+  writeFileSync(file, "");
+  const holder = spawn("zsh", ["-c", `zmodload zsh/system; zmodload zsh/zselect; zsystem flock -t 5 -f fd ${JSON.stringify(file)} && print held && zselect -t ${seconds * 100}`], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => holder.kill("SIGKILL"));
+  let out = "";
+  holder.stdout.on("data", (d) => (out += d));
+  await until("the takeover lock to be held", () => out.includes("held"));
+  return holder;
+}
+
+test("a lock directory that cannot be used fails at once with exit 2 and says so", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("u");
+  const started = Date.now();
+  const r = await s.start("1501", { TMPDIR: path.join(s.dir, "no-such-directory"), RUN_CHECKS_WAIT_SECONDS: "20" }).done;
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /^checks not run: the lock directory .*no-such-directory cannot be used \(missing or not writable\)$/m);
+  assert.ok(Date.now() - started < 4000, "it did not wait out the limit");
+  assert.deepEqual(s.marksList(), []);
+});
+
+test("a takeover lock held by a live process delays a starter at most RUN_CHECKS_WAIT_SECONDS, then it exits 4", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("m");
+  await holdTakeover(t, s, 30);
+  const started = Date.now();
+  const r = await s.start("1502", { RUN_CHECKS_WAIT_SECONDS: "2" }).done;
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.match(r.stdout, /checks not run: another run held the lock/);
+  assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+  assert.deepEqual(s.marksList(), []);
+  assert.deepEqual(s.locks(), []);
+});
+
+test("a holder killed while holding the takeover lock does not stall the next starter", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("k");
+  const holder = await holdTakeover(t, s, 30);
+  holder.kill("SIGKILL");
+  await new Promise((resolve) => holder.on("exit", resolve));
+  const started = Date.now();
+  const r = await s.start("1503", { RUN_CHECKS_WAIT_SECONDS: "20" }).done;
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  assert.deepEqual(s.marksList(), ["start k", "end k"]);
+});
+
+test("TERM sent while a starter waits for the takeover lock ends it within seconds, not at the end of the wait", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("q");
+  await holdTakeover(t, s, 30);
+  const run = s.start("1504", { RUN_CHECKS_WAIT_SECONDS: "30" });
+  await pauseFor(1000);
+  const sent = Date.now();
+  run.child.kill("SIGTERM");
+  const r = await run.done;
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.ok(Date.now() - sent < 3000, `ended ${Date.now() - sent} ms after TERM`);
+  assert.deepEqual(s.marksList(), []);
+});
+
+test("a symbolic link where the takeover file belongs is refused with exit 2, and nothing is created at its target", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("l");
+  const target = path.join(s.dir, "link-target");
+  symlinkSync(target, `${lockPathOf(s)}.takeover`);
+  const r = await s.start("1505", { RUN_CHECKS_WAIT_SECONDS: "20" }).done;
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /is a symbolic link/);
+  assert.equal(existsSync(target), false, "nothing was created through the link");
+  assert.deepEqual(s.marksList(), []);
+});
+
+test("a huge RUN_CHECKS_WAIT_SECONDS with the takeover lock free runs normally", async (t) => {
+  const s = setup(t, {}, 100);
+  s.writeConfig("h2");
+  for (const [i, wait] of ["99999999999999999999999", "4000000000", "1e30"].entries()) {
+    const r = await s.start(`160${i}`, { RUN_CHECKS_WAIT_SECONDS: wait }).done;
+    assert.equal(r.status, 0, `${wait}: ${r.stdout}${r.stderr}`);
+  }
+  assert.equal(s.marksList().length, 6);
 });

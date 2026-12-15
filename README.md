@@ -512,7 +512,9 @@ Python 3.11+ required. Create an isolated environment and run tests:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"      # installs runtime deps + pytest
-pytest -q
+pytest -q                    # the whole suite
+pytest -q -n auto            # in parallel (pytest-xdist)
+pytest -q -m node            # only the review skill's Node tests (needs node)
 ```
 
 The test suite automatically builds `dist/` before collection (via the `pytest_sessionstart` hook in `tests/conftest.py`), so you do not need to run `python -m build` manually before testing.
@@ -530,7 +532,7 @@ The test suite automatically builds `dist/` before collection (via the `pytest_s
 2. Run `agent-notes install` to rebuild `dist/` and reinstall into your Claude config
 3. For a clean reset, run `agent-notes uninstall && agent-notes install`
 4. Run `agent-notes validate` to lint configuration files
-5. Run tests: `pytest -q` (the suite auto-builds `dist/` first via the conftest hook)
+5. Run tests: `pytest -q` (the suite auto-builds `dist/` first via the conftest hook); `pytest -q -n auto` runs them in parallel, `pytest -q -m node` runs only the Node tests
 
 **Full local reset (one-liner):**
 
@@ -578,7 +580,7 @@ The `--dry-run` flag is useful to validate the entire workflow before committing
 When adding new content:
 
 1. **Edit source files** — all changes go in `agent_notes/data/` directory
-2. **Rebuild and test** — `agent-notes install` rebuilds `dist/` and reinstalls; `pytest -q` auto-builds first
+2. **Rebuild and test** — `agent-notes install` rebuilds `dist/` and reinstalls; `pytest -q` auto-builds first (`-n auto` for parallel, `-m node` for the Node tests only)
 3. **Validate** — `agent-notes validate` before committing
 4. **Keep it generic** — remove app-specific references
 5. **Show examples** — include code samples with explanations

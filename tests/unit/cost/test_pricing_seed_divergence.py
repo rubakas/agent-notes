@@ -90,10 +90,9 @@ def test_pricing_yaml_matches_seed(provider, seed_id, price_in, price_out):
         pytest.skip(f"{seed_id} has no catalog price")
 
     for model_id in _billed_ids(provider, seed_id):
-        if _pricing._row_for(model_id) is None:
-            # No pricing.yaml row: get_price bills the catalog's own base rates,
-            # so there is no second source to diverge from.
-            continue
+        assert _pricing._row_for(model_id) is not None, (
+            f"{model_id} is billed for {seed_id} but has no row in pricing.yaml"
+        )
         price = _pricing.get_price(model_id)
         assert price["in"] == price_in, (
             f"{model_id}: pricing.yaml bills ${price['in']}/MTok input, "

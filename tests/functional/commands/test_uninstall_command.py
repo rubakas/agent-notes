@@ -48,9 +48,9 @@ def _write_minimal_state(sf: Path, scope: str = "global", project_path: str | No
         "clis": {"claude": {"role_models": {}, "installed": {}}},
     }
     if scope == "global":
-        data = {"source_path": "", "source_commit": "", "global": scope_dict, "local": {}, "memory": {"backend": "local", "path": ""}}
+        data = {"source_path": "", "source_commit": "", "global": scope_dict, "local": {}, "memory": {"backend": "builtin", "path": ""}}
     else:
-        data = {"source_path": "", "source_commit": "", "global": None, "local": {project_path: scope_dict}, "memory": {"backend": "local", "path": ""}}
+        data = {"source_path": "", "source_commit": "", "global": None, "local": {project_path: scope_dict}, "memory": {"backend": "builtin", "path": ""}}
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text(json.dumps(data))
 
@@ -148,7 +148,7 @@ class TestUninstallRemovesCopyModeFiles:
         recorded = {"agents": {"lead.md": {"sha": tree_sha(copy_file), "target": str(copy_file), "mode": "copy"}}}
         scope_dict = {"installed_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-01T00:00:00Z",
                       "mode": "copy", "clis": {"claude": {"role_models": {}, "installed": recorded}}}
-        data = {"source_path": "", "source_commit": "", "global": scope_dict, "local": {}, "memory": {"backend": "local", "path": ""}}
+        data = {"source_path": "", "source_commit": "", "global": scope_dict, "local": {}, "memory": {"backend": "builtin", "path": ""}}
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps(data))
 
@@ -334,7 +334,7 @@ class TestUninstallLocalScopeDoesNotCrash:
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps({"source_path": "", "source_commit": "", "global": None,
                                   "local": {str(project_dir.resolve()): scope_dict},
-                                  "memory": {"backend": "local", "path": ""}}))
+                                  "memory": {"backend": "builtin", "path": ""}}))
         monkeypatch.chdir(project_dir)
 
         from agent_notes.services.installer import uninstall_all

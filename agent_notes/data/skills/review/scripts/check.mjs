@@ -526,7 +526,7 @@ function reportMain(runDir) {
   return 0;
 }
 
-function main(argv) {
+export function main(argv) {
   if (argv[0] === "verdict") {
     if (argv.length === 2) return verdictMain(argv[1]);
     process.stderr.write("usage: node check.mjs verdict <runDir>\n");

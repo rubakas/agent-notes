@@ -8,20 +8,26 @@
 # to <logdir>/checks-skipped.txt and printed. Any other first argument exits 2.
 # Every log ends with EXIT=<code>. Output goes to files, never a pipe, so codes stay real.
 # Exits 0 when every command ran, whatever their codes; judge green by the EXIT lines. Exit 4: the lock was held for
-# the whole wait. Exit 5: a command ran longer than the limit and was killed (its log ends with EXIT=124).
+# the whole wait. Exit 2 also means the lock
+# directory (TMPDIR) cannot be used: it is missing or not writable. Exit 5: a command ran longer than the limit and was killed (its log ends with EXIT=124).
 #
 # Every command runs in a process group of its own (the perl wrapper below), in the background, and this script waits for it: a TERM
 # or INT sent to this script kills the group at once and releases the lock, and the config's "checksTimeoutSeconds"
-# (default 3600) is a limit on each command, enforced by the wrapper, which keeps enforcing it if this script is killed.
+# (default 3600) is a limit on each command, enforced by the wrapper, which keeps enforcing it if this script is killed. After TERM the
+# group gets RUN_CHECKS_KILL_GRACE_SECONDS (a whole number, default 5) to exit before it is killed, here and in the wrapper.
 #
 # Suite and lint runs of one repository never overlap (the PR worktrees share a test database): they take a lock, one per
 # config file, a directory under ${TMPDIR:-/tmp}. A second caller prints one line, "waiting for the checks of PR #<x>",
 # and polls until the lock is free. The lock names the script (pid and start time) and the group of the command that is
 # running (pgid); it is held while the script is alive or any process of that group is, so a suite that outlives a killed
 # script still holds it. It is stale, and taken over, only when both are gone; a lock directory with no pid file (its
-# creator died before writing it) is stale once it is older than RUN_CHECKS_GRACE_SECONDS (default 10). A takeover is
-# serialised by a second directory, "<lock>.takeover": whoever holds it re-reads the holder and removes the lock only if
-# that holder is dead right then, so a lock that was replaced in the meantime is never removed. After
+# creator died before writing it) is stale once it is older than RUN_CHECKS_GRACE_SECONDS (default 10). Creating the lock and
+# taking over a stale one are serialised by an fcntl lock on the file "<lock>.takeover" (zsystem flock): whoever holds it
+# creates the lock, or judges the holder and removes the lock only if that holder is dead right then, so a lock that was
+# replaced in the meantime is never removed. The kernel drops that lock when its holder dies, and it is released before
+# the suite runs. The file itself stays in the directory (a symbolic link there is refused, exit 2). A caller waits for it, in
+# one-second slices so TERM and INT still act at once, at most as long as RUN_CHECKS_WAIT_SECONDS allows, and then gives up
+# like any other waiter. After
 # RUN_CHECKS_WAIT_SECONDS (default 1800) of waiting the script gives up: it prints "checks not run: another run held the
 # lock", writes <logdir>/checks-not-run.txt and exits 4.
 # The config key "parallel_checks": true turns the lock off, for repositories whose suites are isolated.
@@ -29,6 +35,9 @@
 
 setopt extendedglob
 zmodload -F zsh/stat b:zstat
+zmodload zsh/system
+zmodload zsh/mathfunc
+zmodload -F zsh/datetime p:EPOCHSECONDS
 
 usage="usage: run-checks.sh (--fork|--same-repo) <worktree> <logdir> <config.json> [setup|suite|lint]  (logs in <logdir>, each ending in EXIT=<code>; exit 2 on bad input)"
 [[ ${1:-} == (--help|-h) ]] && { print "$usage"; exit 0 }
@@ -68,14 +77,16 @@ config_value() {
 }
 
 # The wrapper: becomes a session and group leader, writes its group id to the lock's pgid file before anything runs, runs
-# the command, and enforces the time limit (TERM to the group, KILL to every other process of the session five seconds
-# later, exit status 124). Otherwise its exit status is the command's (128 + n for a signal n). It keeps the limit when this
+# the command, and enforces the time limit (TERM to the group, KILL to every other process of the session
+# RUN_CHECKS_KILL_GRACE_SECONDS (default 5) later, exit status 124). Otherwise its exit status is the command's (128 + n for a signal n). It keeps the limit when this
 # script is killed. Arguments: <pgid file or empty> <seconds> <directory> <command> [<arg>...].
 group_run_code='
 use strict;
 use warnings;
 use POSIX ();
 my ($pgfile, $timeout, $dir, @cmd) = @ARGV;
+my $kill_env = $ENV{RUN_CHECKS_KILL_GRACE_SECONDS} // "";
+my $kill_grace = ($kill_env =~ /^[0-9]{1,4}$/ && $kill_env + 0 >= 1 && $kill_env + 0 <= 3600) ? $kill_env + 0 : 5;
 POSIX::setsid() or die "setsid: $!\n";
 if ($pgfile ne "") {
   if (open(my $fh, ">", $pgfile)) { print {$fh} "$$\n"; close($fh); }
@@ -94,7 +105,7 @@ $SIG{ALRM} = sub {
   } else {
     $timed_out = 1;
     kill("TERM", -$$);
-    alarm(5);
+    alarm($kill_grace);
   }
 };
 alarm($timeout) if $timeout > 0;
@@ -129,19 +140,29 @@ start_of() {
 timeout=$(config_value checksTimeoutSeconds)
 [[ $timeout == <1-> ]] || timeout=3600
 grace=${RUN_CHECKS_GRACE_SECONDS:-10}
+# The kill grace in whole seconds: one to four digits (leading zeros are decimal), 1 to 3600, else 5. The perl wrapper applies the same rule.
+normalise_kill_grace() {
+  local v=$1
+  [[ $v =~ '^[0-9]{1,4}$' ]] || { print 5; return; }
+  v=$(( 10#$v ))
+  (( v >= 1 && v <= 3600 )) || v=5
+  print $v
+}
+kill_grace=$(normalise_kill_grace "${RUN_CHECKS_KILL_GRACE_SECONDS:-5}")
+export RUN_CHECKS_KILL_GRACE_SECONDS=$kill_grace
 
 lock=
 have_lock=0
-mutex=
+mutex_fd=
 child_pgid=
 timed_out=0
 
-# TERM, then KILL after five seconds, to the whole group of the command that is running.
+# TERM, then KILL after RUN_CHECKS_KILL_GRACE_SECONDS (default 5), to the whole group of the command that is running.
 kill_group() {
   [[ -n $child_pgid ]] || return 0
   local i=0
   kill -TERM -- -$child_pgid 2>/dev/null
-  while kill -0 -- -$child_pgid 2>/dev/null && (( i < 50 )); do
+  while kill -0 -- -$child_pgid 2>/dev/null && (( i < kill_grace * 10 )); do
     sleep 0.1
     i=$(( i + 1 ))
   done
@@ -151,8 +172,7 @@ kill_group() {
 }
 
 release_lock() {
-  [[ -n $mutex ]] && rmdir "$mutex" 2>/dev/null
-  mutex=
+  drop_mutex
   if (( have_lock )) && [[ -n $lock ]]; then
     local holder=
     slurp holder "$lock/pid"
@@ -181,26 +201,39 @@ lock_is_stale() {
   slurp pgid "$lock/pgid"
   if kill -0 "$pid" 2>/dev/null; then
     now_start=$(start_of "$pid")
-    [[ -z $lstart || $now_start == $lstart ]] && return 1
+    # A live pid whose start time cannot be read is a holder that is exiting: not stale.
+    [[ -z $lstart || -z $now_start || $now_start == $lstart ]] && return 1
   fi
   [[ -n $pgid ]] && kill -0 -- -$pgid 2>/dev/null && return 1
   return 0
 }
 
-# Remove a stale lock, one caller at a time. The mutex is a directory; one that its owner died holding is removed once it
-# is older than thirty seconds. Under it the holder is judged again, so a lock another caller put in place after the first
-# judgement is never removed.
-reap_stale() {
-  local mtime=
-  if [[ -d $lock.takeover ]]; then
-    mtime=$(zstat +mtime -- "$lock.takeover" 2>/dev/null) && (( $(date +%s) - mtime > 30 )) && rmdir "$lock.takeover" 2>/dev/null
-  fi
-  mkdir "$lock.takeover" 2>/dev/null || return 1
-  mutex=$lock.takeover
-  lock_is_stale && rm -rf "$lock"
-  rmdir "$mutex" 2>/dev/null
-  mutex=
+# Take the mutex, an fcntl lock on the file "<lock>.takeover", waiting until the epoch second $1. The wait is made of
+# one-second slices, so a TERM or INT is acted on within a second. 0: held. 1: the file cannot be used. 2: timed out.
+# 3: the file is a symbolic link. The file is created again before each slice, in case a cleaner removed it. The
+# descriptor is closed on exec, and the kernel drops the lock if this script dies holding it.
+take_mutex() {
+  local deadline=$1 rc
+  while true; do
+    [[ -L "$lock.takeover" ]] && return 3
+    { : >> "$lock.takeover" } 2>/dev/null || return 1
+    zsystem flock -t 1 -f mutex_fd "$lock.takeover" 2>/dev/null
+    rc=$?
+    (( rc == 0 )) && return 0
+    (( rc == 2 )) || return 1
+    (( EPOCHSECONDS >= deadline )) && return 2
+  done
+}
+drop_mutex() {
+  [[ -n $mutex_fd ]] && zsystem flock -u $mutex_fd 2>/dev/null
+  mutex_fd=
   return 0
+}
+
+not_run() {
+  print "$1" > "$logdir/checks-not-run.txt"
+  print "$1"
+  exit $2
 }
 
 take_lock() {
@@ -209,28 +242,47 @@ take_lock() {
   local dir=${TMPDIR:-/tmp}
   lock=${dir%/}/agent-notes-review-checks-$key.lock
   local wait_limit=${RUN_CHECKS_WAIT_SECONDS:-1800} poll=${RUN_CHECKS_POLL_SECONDS:-5}
-  local waited=0 told=0 holder= whose=
+  local waited=0 told=0 holder= whose= budget rc
+  local unusable="checks not run: the lock directory ${dir%/} cannot be used (missing or not writable)"
   while true; do
-    if mkdir "$lock" 2>/dev/null; then
-      have_lock=1
-      print "PR #${worktree:t}" > "$lock/pr"
-      start_of $$ > "$lock/lstart"
-      date +%s > "$lock/started"
-      # The pid file comes last and appears whole: its presence says the lock names this script.
-      print $$ > "$lock/pid.tmp" && mv "$lock/pid.tmp" "$lock/pid"
-      return 0
-    fi
-    if lock_is_stale; then
-      reap_stale
-      continue
+    # Creating the lock and removing a stale one both happen under the mutex, so the judgement "stale" and the removal
+    # can never straddle another caller's mkdir.
+    # The budget is what is left of the wait, at least a second and at most a day.
+    budget=$(( wait_limit - waited ))
+    (( budget > 86400 )) && budget=86400
+    budget=$(( int(budget + 0.999) ))
+    (( budget >= 1 )) || budget=1
+    take_mutex $(( EPOCHSECONDS + budget ))
+    rc=$?
+    (( rc == 1 )) && not_run "$unusable" 2
+    (( rc == 3 )) && not_run "checks not run: ${lock}.takeover is a symbolic link" 2
+    if (( rc == 0 )); then
+      if mkdir "$lock" 2>/dev/null; then
+        have_lock=1
+        print "PR #${worktree:t}" > "$lock/pr"
+        start_of $$ > "$lock/lstart"
+        date +%s > "$lock/started"
+        # The pid file comes last and appears whole: its presence says the lock names this script.
+        print $$ > "$lock/pid.tmp" && mv "$lock/pid.tmp" "$lock/pid"
+        drop_mutex
+        return 0
+      fi
+      if lock_is_stale; then
+        rm -rf "$lock"
+        drop_mutex
+        continue
+      fi
+      drop_mutex
+    else
+      # The mutex stayed held for the whole budget: give up like a waiter whose time is up.
+      slurp holder "$lock/pid"
+      slurp whose "$lock/pr"
+      not_run "checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})" 4
     fi
     slurp holder "$lock/pid"
     slurp whose "$lock/pr"
     if (( waited >= wait_limit )); then
-      local why="checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})"
-      print "$why" > "$logdir/checks-not-run.txt"
-      print "$why"
-      exit 4
+      not_run "checks not run: another run held the lock (${whose:-another run}, pid ${holder:-unknown})" 4
     fi
     if (( ! told )); then
       print "waiting for the checks of ${whose:-another run}"

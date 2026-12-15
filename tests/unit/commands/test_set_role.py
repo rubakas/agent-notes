@@ -19,7 +19,7 @@ def _write_state(xdg_config):
             "clis": {"claude": {"role_models": {}, "installed": {}}},
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }))
 
 

@@ -15,11 +15,6 @@ from agent_notes.services.state_store import load_state
 from tests.functional.commands.cleanup_world import World
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
-
-
 def _files(world):
     """mtimes of everything placed, except the project AGENTS.md: codex and opencode both write it
     (last writer wins), so each install rewrites it twice with the same final content."""
@@ -118,7 +113,8 @@ class TestUntrustedPathsAreEscapedWhenPrinted:
 
 class TestHomeAndFolderAreValidatedAtInput:
     @pytest.fixture
-    def guarded(self, world):
+    def guarded(self, tmp_path, monkeypatch):
+        world = World(tmp_path, monkeypatch)
         world.use("main")
         with patch("agent_notes.commands.build.build") as build:
             yield world, build

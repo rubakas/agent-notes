@@ -8,9 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { runMain } from "./inProcess.mjs";
 
 const checkScript = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review", "scripts", "check.mjs");
+const { main: checkMain } = await import(pathToFileURL(checkScript).href);
 
 const AXES = ["falsifiability", "correctness", "security", "radius", "delivery"];
 
@@ -80,8 +82,7 @@ describe("check.mjs verdict (spec 049)", () => {
     if (delivery !== null) writeFileSync(join(dir, "out", "delivery.json"), text(delivery));
     return dir;
   }
-  const verdict = (dir) =>
-    spawnSync(process.execPath, [checkScript, "verdict", dir], { encoding: "utf8" });
+  const verdict = (dir) => runMain(checkMain, ["verdict", dir]);
   const withFindings = (...entries) => ({ codeReviewFindings: entries });
 
   /** Runs the subcommand, asserts it established a verdict, and returns the line. */

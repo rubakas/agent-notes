@@ -1,6 +1,5 @@
 """The restated rule block lands in every agent body, and no backend renders a Discoveries section."""
 import tomllib
-from unittest.mock import patch
 
 import pytest
 
@@ -15,24 +14,26 @@ DISCOVERY_WRITERS = (
 )
 
 
-def _render(tmp_path, monkeypatch, backend, vault=None):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+def _render(tmp_path, backend, vault=None):
     dist = tmp_path / "dist"
     memory = MemoryConfig(backend=backend, path=str(vault) if vault else "")
-    with patch.object(config_mod, "DIST_DIR", dist), \
-         patch("agent_notes.services.user_config.load_user_config", return_value={}):
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        mp.setattr(config_mod, "DIST_DIR", dist)
+        mp.setattr("agent_notes.services.user_config.load_user_config", lambda *a, **k: {})
         generate_agent_files(load_agents_config(), memory=memory)
     return dist
 
 
-@pytest.fixture
-def local_dist(tmp_path, monkeypatch):
-    return _render(tmp_path, monkeypatch, "builtin")
+@pytest.fixture(scope="module")
+def local_dist(tmp_path_factory):
+    return _render(tmp_path_factory.mktemp("local"), "builtin")
 
 
-@pytest.fixture
-def brain_dist(tmp_path, monkeypatch):
-    return _render(tmp_path / "brain", monkeypatch, "brain", tmp_path / "brain-folder")
+@pytest.fixture(scope="module")
+def brain_dist(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("brain-folder")
+    return _render(tmp_path_factory.mktemp("brain"), "brain", vault)
 
 
 def test_rule_block_is_at_most_25_lines():

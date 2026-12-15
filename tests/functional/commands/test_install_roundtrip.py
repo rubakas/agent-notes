@@ -129,9 +129,8 @@ class TestInstallUninstallRoundTrip:
                 "install_all must not overwrite user keys in settings.json"
 
 
-class TestInstallDoctorIntegration:
-    def test_doctor_after_install_reports_healthy(self, tmp_path, monkeypatch):
-        """After a clean install in tmp, doctor must see a valid state file."""
+class TestInstallRecordsState:
+    def test_install_records_the_global_scope(self, tmp_path, monkeypatch):
         registry, dist = _setup(tmp_path, monkeypatch)
 
         with patch(_PATCH_BUILD), \
@@ -144,19 +143,3 @@ class TestInstallDoctorIntegration:
         state = load_state()
         assert state is not None, "state must exist after install"
         assert state.global_install is not None, "global scope must be recorded"
-
-        # Doctor should see the install as valid (state file present = installed)
-        with patch("agent_notes.commands.doctor.check_stale_files"), \
-             patch("agent_notes.commands.doctor.check_broken_symlinks"), \
-             patch("agent_notes.commands.doctor.check_shadowed_files"), \
-             patch("agent_notes.commands.doctor.check_missing_files"), \
-             patch("agent_notes.commands.doctor.check_content_drift"), \
-             patch("agent_notes.commands.doctor.check_build_freshness"), \
-             patch("agent_notes.commands.doctor._check_session_hook"), \
-             patch("agent_notes.commands.doctor._check_role_models"), \
-             patch("agent_notes.commands.doctor.print_summary"), \
-             patch("agent_notes.commands.doctor.print_issues", return_value=True):
-            from agent_notes.commands.doctor import doctor
-            result = doctor(local=False, fix=False)
-
-        assert result is True, "doctor should return True (healthy) after clean install"

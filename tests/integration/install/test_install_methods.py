@@ -13,30 +13,12 @@ pytestmark = pytest.mark.requires_build
 
 
 @pytest.fixture(scope="module")
-def built_wheel():
-    subprocess.run(["python3", "-m", "build", "--wheel"], cwd=REPO_ROOT, check=True, capture_output=True)
-    wheels = list((REPO_ROOT / "dist").glob("agent_notes-*.whl"))
+def built_wheel(tmp_path_factory):
+    out = tmp_path_factory.mktemp("wheel")
+    subprocess.run(["python3", "-m", "build", "--wheel", "--outdir", str(out)], cwd=REPO_ROOT, check=True, capture_output=True)
+    wheels = list(out.glob("agent_notes-*.whl"))
     assert wheels, "No wheel built"
     return max(wheels, key=lambda p: p.stat().st_mtime)  # most recent
-
-
-def test_pyproject_declares_agent_notes_entry_point():
-    import tomllib
-    text = (REPO_ROOT / "pyproject.toml").read_bytes()
-    data = tomllib.loads(text.decode())
-    scripts = data["project"]["scripts"]
-    assert "agent-notes" in scripts
-    assert "cost-report" in scripts
-
-
-def test_pyproject_dynamic_version():
-    import tomllib
-    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_bytes().decode())
-    assert "version" in data["project"]["dynamic"]
-
-
-def test_version_file_matches_2_3_0():
-    assert (REPO_ROOT / "agent_notes" / "VERSION").read_text().strip() == "2.3.0"
 
 
 def test_wheel_builds_clean(built_wheel):

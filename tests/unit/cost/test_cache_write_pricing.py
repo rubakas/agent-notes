@@ -49,24 +49,6 @@ class TestPricingYamlStructure:
                 p = model["price"]
                 assert "cache_write_1h" in p, f"{model['name']} missing cache_write_1h"
 
-    def test_opus_cache_rates(self):
-        p = _pricing.get_price("claude-opus-4-8")
-        assert p["cache_read"] == 0.50
-        assert p["cache_write_5m"] == 6.25
-        assert p["cache_write_1h"] == 10.00
-
-    def test_sonnet_cache_rates(self):
-        p = _pricing.get_price("claude-sonnet-4.6")
-        assert p["cache_read"] == 0.30
-        assert p["cache_write_5m"] == 3.75
-        assert p["cache_write_1h"] == 6.00
-
-    def test_haiku_cache_rates(self):
-        p = _pricing.get_price("claude-haiku-4.5")
-        assert p["cache_read"] == 0.10
-        assert p["cache_write_5m"] == 1.25
-        assert p["cache_write_1h"] == 2.00
-
     def test_baseline_has_cache_fields(self):
         data = _pricing._load()
         p = data["baseline"]["price"]

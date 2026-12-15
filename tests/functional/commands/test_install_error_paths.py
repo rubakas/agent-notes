@@ -8,12 +8,6 @@ import pytest
 from agent_notes.cli import main
 from agent_notes.commands._install_helpers import profile_label_problem, rerun_command
 from agent_notes.commands.install import install
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 class TestACleanupThatFailsIsReportedLikeAFailedStateWrite:

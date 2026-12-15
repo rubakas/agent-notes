@@ -60,14 +60,14 @@ class TestCredentialGuardInstall:
     def test_install_registers_pretooluse_hook(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
 
-        _install_session_hook(mock_backend, "global", memory_backend="local")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         assert has_hook(settings_path, "PreToolUse", Hooks.GUARD_CREDENTIALS)
 
     def test_install_hook_has_read_bash_grep_matcher(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
 
-        _install_session_hook(mock_backend, "global", memory_backend="local")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         data = json.loads(settings_path.read_text())
         pre_tool_hooks = data.get("hooks", {}).get("PreToolUse", [])
@@ -82,8 +82,8 @@ class TestCredentialGuardInstall:
     def test_install_is_idempotent(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
 
-        _install_session_hook(mock_backend, "global", memory_backend="local")
-        _install_session_hook(mock_backend, "global", memory_backend="local")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         data = json.loads(settings_path.read_text())
         pre_tool_hooks = data.get("hooks", {}).get("PreToolUse", [])
@@ -98,7 +98,7 @@ class TestCredentialGuardInstall:
     def test_install_does_not_register_on_codex_backend(self, mock_backend_no_stop_hook, tmp_path):
         settings_path = tmp_path / "hooks.json"
 
-        _install_session_hook(mock_backend_no_stop_hook, "global", memory_backend="local")
+        _install_session_hook(mock_backend_no_stop_hook, "global", memory_backend="builtin")
 
         assert not has_hook(settings_path, "PreToolUse", Hooks.GUARD_CREDENTIALS)
 
@@ -108,7 +108,7 @@ class TestCredentialGuardInstall:
         # Pre-seed an unrelated user setting
         settings_path.write_text(json.dumps({"theme": "dark", "fontSize": 14}) + "\n")
 
-        _install_session_hook(mock_backend, "global", memory_backend="local")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         data = json.loads(settings_path.read_text())
         assert data.get("theme") == "dark"
@@ -118,7 +118,7 @@ class TestCredentialGuardInstall:
 class TestCredentialGuardUninstall:
     def test_uninstall_removes_pretooluse_hook(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
-        _install_session_hook(mock_backend, "global", memory_backend="local")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
         assert has_hook(settings_path, "PreToolUse", Hooks.GUARD_CREDENTIALS)
 
         _uninstall_session_hook(mock_backend, "global")
@@ -128,7 +128,7 @@ class TestCredentialGuardUninstall:
     def test_uninstall_does_not_remove_user_keys(self, mock_backend, tmp_path):
         settings_path = tmp_path / "settings.json"
         settings_path.write_text(json.dumps({"theme": "dark"}) + "\n")
-        _install_session_hook(mock_backend, "global", memory_backend="local")
+        _install_session_hook(mock_backend, "global", memory_backend="builtin")
 
         _uninstall_session_hook(mock_backend, "global")
 

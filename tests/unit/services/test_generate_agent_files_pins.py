@@ -77,7 +77,7 @@ def _write_state(tmp_path, monkeypatch, role_models, role_efforts=None):
                                 "installed": {}}},
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }))
     return load_state()
 

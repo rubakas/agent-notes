@@ -65,14 +65,6 @@ def test_prompts_yaml_is_valid_and_covers_every_skill():
     assert schema_errors(load_entries(), skill_names()) == []
 
 
-def test_prompts_yaml_parses():
-    assert isinstance(load_entries(), list)
-
-
-def test_skill_directories_exist():
-    assert len(skill_names()) >= 24
-
-
 def test_mutation_dropping_a_skill_is_detected():
     entries = [e for e in load_entries() if e["skill"] != "git"]
     errors = schema_errors(entries, skill_names())

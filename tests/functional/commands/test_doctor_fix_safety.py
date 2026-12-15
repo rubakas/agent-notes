@@ -31,7 +31,7 @@ def _state(path: Path, clis: dict, scope="global") -> None:
     entry = {"installed_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-01T00:00:00Z",
              "mode": "symlink", "installed_version": "1.0.0", "clis": clis}
     data = {"source_path": "", "source_commit": "", "global": entry if scope == "global" else None,
-            "local": {} if scope == "global" else scope, "memory": {"backend": "local", "path": ""}}
+            "local": {} if scope == "global" else scope, "memory": {"backend": "builtin", "path": ""}}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data))
 

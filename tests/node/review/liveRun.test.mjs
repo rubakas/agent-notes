@@ -17,7 +17,9 @@ const scripts = join(here, "..", "..", "..", "agent_notes", "data", "skills", "r
 const REPORT = join(scripts, "report.mjs");
 const CHECK = join(scripts, "check.mjs");
 const FIXTURE = join(here, "fixtures", "live-run");
-const { blockText, usageText, REPRO_LINES } = await import(pathToFileURL(REPORT).href);
+const { blockText, usageText, REPRO_LINES, main: reportMain } = await import(pathToFileURL(REPORT).href);
+const { main: checkMain } = await import(pathToFileURL(CHECK).href);
+import { runMain } from "./inProcess.mjs";
 const { SEVERITY_OF, VERDICT_WORDS } = await import(pathToFileURL(join(scripts, "vocabulary.mjs")).href);
 
 const roots = [];
@@ -52,14 +54,14 @@ function liveRun(mutate) {
 }
 
 function verdictLine(dir) {
-  const result = spawnSync(process.execPath, [CHECK, "verdict", dir], { encoding: "utf8" });
+  const result = runMain(checkMain, ["verdict", dir]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(readFileSync(join(dir, "out", "verdict.txt"), "utf8"), result.stdout);
   return result.stdout.trimEnd();
 }
 
 function render(dir, args = []) {
-  const result = spawnSync(process.execPath, [REPORT, dir, "--subject", "main: add search to the todo list", ...args], { encoding: "utf8" });
+  const result = runMain(reportMain, [dir, "--subject", "main: add search to the todo list", ...args]);
   assert.equal(result.status, 0, result.stderr);
   return readFileSync(join(dir, "report.md"), "utf8");
 }
@@ -402,7 +404,7 @@ describe("a pull request's report", () => {
 
 describe("a report that exists is never overwritten", () => {
   const write = (dir, out) => {
-    const result = spawnSync(process.execPath, [REPORT, dir, "--subject", "s", "--out", out], { encoding: "utf8" });
+    const result = runMain(reportMain, [dir, "--subject", "s", "--out", out]);
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };

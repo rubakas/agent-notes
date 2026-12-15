@@ -26,7 +26,7 @@ def _write_minimal_state(sf: Path) -> None:
             },
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text(json.dumps(data))

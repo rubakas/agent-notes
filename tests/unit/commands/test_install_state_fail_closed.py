@@ -65,7 +65,7 @@ def _valid_state(scope: str = "global", **scope_extra) -> str:
              "mode": "symlink", "installed_version": "0.0.0-old",
              "clis": {"claude": {"role_models": {}, "installed": {}}}, **scope_extra}
     data = {"source_path": "/tmp/repo", "source_commit": "abc",
-            "global": None, "local": {}, "memory": {"backend": "local", "path": ""}}
+            "global": None, "local": {}, "memory": {"backend": "builtin", "path": ""}}
     if scope == "global":
         data["global"] = entry
     else:

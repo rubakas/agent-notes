@@ -55,12 +55,6 @@ def _make_ctx(
 # ---------------------------------------------------------------------------
 
 class TestEmitFileReturnType:
-    def test_returns_two_element_tuple(self):
-        ctx, body = _make_ctx()
-        result = emit_file(ctx, body)
-        assert isinstance(result, tuple)
-        assert len(result) == 2
-
     def test_filename_is_agent_name_dot_toml(self):
         ctx, body = _make_ctx(name="explorer")
         filename, _ = emit_file(ctx, body)
@@ -382,15 +376,6 @@ class TestStripSections:
         assert "## Memory" not in result
         assert "some text" not in result
         assert "## Other" in result
-
-    def test_does_not_strip_section_with_different_prefix(self):
-        content = "## Memory\n\nfoo\n\n## Memorize\n\nbar"
-        # "## Memorize" doesn't start with "## Memory" if exact word boundary matters,
-        # but the impl checks startswith — so "## Memorize".startswith("## Memory") is True.
-        # This test documents the current behavior (it WILL be stripped).
-        result = _strip_sections(content, ("## Memory",))
-        # Both "## Memory" and "## Memorize" are stripped — confirm "## Memory" gone
-        assert "## Memory\n" not in result
 
     def test_trailing_blank_lines_removed(self):
         content = "## Keep\n\nkeep text\n\n## Memory\n\nmemory text\n\n\n"

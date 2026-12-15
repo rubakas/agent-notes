@@ -1,15 +1,8 @@
 """The review's confirmation counts what the install will remove (spec 007 FR-A11, T04 follow-up)."""
-import pytest
 
 import agent_notes.commands.wizard.orchestrator as orchestrator
 from agent_notes.commands.wizard.review import InstallChoices
 from agent_notes.registries.cli_registry import load_registry
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _choices(world, skills):

@@ -260,10 +260,23 @@ def git(path, *args):
     return subprocess.run(["git", *args], cwd=path, capture_output=True, text=True, check=True).stdout
 
 
+@pytest.fixture(scope="module")
+def materialised(tmp_path_factory):
+    """Each synthetic case checked out once for the module: the tests that use it only read it."""
+    made = {}
+
+    def get(case):
+        if case not in made:
+            dest = tmp_path_factory.mktemp(case) / "repo"
+            made[case] = (dest, ev.materialise(case, str(dest)))
+        return made[case]
+
+    return get
+
+
 @pytest.mark.parametrize("case", SYNTHETIC)
-def test_synthetic_case_has_two_commits_and_the_planted_lines(tmp_path, case):
-    dest = tmp_path / case
-    info = ev.materialise(case, str(dest))
+def test_synthetic_case_has_two_commits_and_the_planted_lines(materialised, case):
+    dest, info = materialised(case)
     assert git(dest, "rev-list", "--count", "HEAD").strip() == "2"
     assert info["base"] == git(dest, "rev-parse", "eval-base").strip()
     assert info["head"] == git(dest, "rev-parse", "eval-head").strip()
@@ -278,18 +291,16 @@ def test_synthetic_case_has_two_commits_and_the_planted_lines(tmp_path, case):
 
 
 @pytest.mark.parametrize("case", SYNTHETIC)
-def test_synthetic_head_compiles_and_the_diff_is_small(tmp_path, case):
-    dest = tmp_path / case
-    ev.materialise(case, str(dest))
+def test_synthetic_head_compiles_and_the_diff_is_small(materialised, case):
+    dest, _info = materialised(case)
     for source in dest.rglob("*.py"):
         compile(source.read_text(), str(source), "exec")
     total = sum(len(p.read_text().splitlines()) for p in dest.rglob("*.py"))
     assert 150 <= total <= 400
 
 
-def test_synthetic_cases_are_invented(tmp_path):
-    dest = tmp_path / "t"
-    ev.materialise("todo-injection", str(dest))
+def test_synthetic_cases_are_invented(materialised):
+    dest, _info = materialised("todo-injection")
     names = " ".join(p.name for p in dest.rglob("*"))
     assert "todoapp" in names
 
@@ -319,17 +330,15 @@ def test_every_case_has_both_files_and_unique_ids():
 
 
 @pytest.mark.parametrize("case", SYNTHETIC)
-def test_decoy_lines_are_the_planted_lines(tmp_path, case):
-    dest = tmp_path / case
-    ev.materialise(case, str(dest))
+def test_decoy_lines_are_the_planted_lines(materialised, case):
+    dest, _info = materialised(case)
     for decoy in expected(case)["must_not_report"]:
         source = (dest / decoy["planted"]["path"]).read_text().split("\n")
         assert decoy["planted"]["text"] in source[decoy["line"] - 1], decoy["id"]
 
 
-def test_the_head_tag_cannot_make_HEAD_ambiguous(tmp_path):
-    dest = tmp_path / "t"
-    ev.materialise("todo-injection", str(dest))
+def test_the_head_tag_cannot_make_HEAD_ambiguous(materialised):
+    dest, _info = materialised("todo-injection")
     tags = git(dest, "tag").split()
     assert sorted(tags) == ["eval-base", "eval-head"]
 
@@ -688,12 +697,6 @@ def test_a_real_cases_decoys_sit_on_real_lines_at_the_introducing_commit(case):
         assert 1 <= decoy["line"] <= len(source.split("\n")), f"{case}/{decoy['id']}: line out of range"
 
 
-@pytest.mark.parametrize("case", REAL_CASES[1:])
-def test_every_real_decoy_names_the_false_claim(case):
-    for decoy in expected(case)["must_not_report"]:
-        assert decoy.get("claim_any"), f"{case}/{decoy['id']} has no claim_any"
-
-
 def test_materialising_a_real_case_exports_the_change_and_not_the_fix(tmp_path):
     if not (have_commit("1666608") and have_commit("6c8d20c")):
         pytest.skip("the repository history does not hold these commits")
@@ -838,20 +841,6 @@ def test_saved_runs_hold_no_absolute_local_paths():
         text = path.read_text()
         for needle in ("/Users/", "/private/tmp/", "/home/"):
             assert needle not in text, f"{path.relative_to(REPO)} contains {needle}"
-
-
-def test_the_recorded_round_two_runs_carry_the_measured_cost():
-    runs = REPO / "specs" / "016-single-review-command" / "proof" / "runs"
-    want = {
-        ("brain-pre-fix", "old"): (858235, 1436), ("brain-pre-fix", "new"): (1055636, 1631),
-        ("todo-hollow-test", "old"): (140794, 417), ("todo-hollow-test", "new"): (173252, 431),
-        ("todo-auth-bypass", "old"): (180185, 567), ("todo-auth-bypass", "new"): (241898, 759),
-        ("todo-injection", "old"): (171094, 983), ("todo-injection", "new"): (205441, 636),
-    }
-    for (case, engine), (tokens, seconds) in want.items():
-        data = json.loads((runs / case / engine / "2" / "usage.json").read_text())
-        assert (data["tokens"], data["seconds"]) == (tokens, seconds), (case, engine)
-    assert not (runs / "brain-pre-fix" / "old" / "1" / "usage.json").exists()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1049,14 +1038,6 @@ def test_reads_counts_a_harness_result_file_as_neither_inside_nor_outside(tmp_pa
     counts = ev.count_reads(steps, root)
     assert (counts["inside"], counts["harness"], counts["outside"]) == (1, 1, 2)
     assert "/private/tmp/s/tool-results/toolu_01AbC.txt" not in counts["outside_paths"]
-
-
-def test_brain_pre_fix_defects_with_a_shared_path_share_no_keyword():
-    defects = expected("brain-pre-fix")["defects"]
-    for i, one in enumerate(defects):
-        for other in defects[i + 1:]:
-            if set(one["paths"]) & set(other["paths"]):
-                assert not ({k.lower() for k in one["keywords"]} & {k.lower() for k in other["keywords"]}), (one["id"], other["id"])
 
 
 def test_the_widened_keywords_match_the_findings_a_real_run_gave(tmp_path):

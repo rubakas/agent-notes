@@ -29,13 +29,6 @@ class TestTimestampedBackupPath:
         # e.g. CLAUDE.md.bak.20260430T022500123456Z
         assert result.name.startswith("CLAUDE.md.bak.")
 
-    def test_timestamp_matches_expected_format(self, tmp_path):
-        dst = tmp_path / "CLAUDE.md"
-        result = _timestamped_backup_path(dst)
-        # Strip the fixed prefix to isolate the timestamp
-        suffix = result.name[len("CLAUDE.md.bak."):]
-        assert _TS_RE.match(suffix), f"Timestamp portion {suffix!r} does not match expected format"
-
     def test_rapid_calls_produce_unique_names(self, tmp_path):
         """Microsecond precision ensures two rapid calls differ."""
         dst = tmp_path / "CLAUDE.md"
