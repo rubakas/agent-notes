@@ -17,7 +17,7 @@ _TEMPLATE_MARKERS = frozenset({"example", "sample", "template", "dist"})
 # Extensions that are NEVER exempt, even if a template marker is also present
 # (guards against e.g. foo.example.key). Encrypted stores + key material.
 _HARD_SECRET_EXTS = (
-    ".enc", ".key", ".pem", ".p12", ".pfx", ".jks", ".keystore", ".truststore",
+    ".enc", ".key", ".pem", ".p12", ".pfx", ".jks", ".keystore", ".truststore", ".ppk",
 )
 
 # Source-code extensions. A file of source is code, not a credential store —
@@ -29,6 +29,10 @@ _SOURCE_EXTS = (
     ".go", ".rs", ".rb", ".java", ".kt", ".swift", ".c", ".h",
     ".cc", ".cpp", ".hpp", ".cs", ".php",
 )
+
+# Markdown and reStructuredText are notes and docs, not credential stores: exempt from keyword
+# matches on the basename (directory keywords and hard-secret extensions still apply).
+_DOC_EXTS = (".md", ".markdown", ".rst")
 
 # Filename-level patterns: matched against the basename of the path.
 # Order: most specific first; the .env allowlist check runs BEFORE these.
@@ -65,11 +69,32 @@ _CREDENTIAL_SEGMENT_KEYWORDS = (
 )
 
 
-# `credentials` (no dot: the AWS file's name), shell-client password stores, and the folders and
-# files that hold keys and cloud or cluster logins.
+# `credentials` (no dot: the AWS file's name), shell-client password stores, and the folders that
+# hold cloud logins.
 _DOTLESS_CREDENTIAL_FILES = frozenset({"credentials", ".netrc", ".pgpass"})
-_CREDENTIAL_FOLDERS = frozenset({".ssh", ".aws", ".gnupg"})
-_CREDENTIAL_FOLDER_FILES = frozenset({(".docker", "config.json"), (".kube", "config")})
+_CREDENTIAL_FOLDERS = frozenset({".aws", ".gnupg"})
+
+# Everything inside `.ssh` is a credential except these public or non-secret files.
+_SSH_FOLDER = ".ssh"
+_SSH_PUBLIC_BASENAMES = frozenset({
+    "config", "known_hosts", "known_hosts.old", "authorized_keys", "allowed_signers",
+})
+
+# Standard SSH private key names, wherever a copy or backup lives.
+_SSH_KEY_BASENAME = re.compile(
+    r"^(id_(rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk|xmss)|ssh_host_\w+_key)$", re.IGNORECASE
+)
+
+# Well-known secret files matched as path suffixes, so copies under any home or backup folder match.
+_CREDENTIAL_PATH_SUFFIXES = (
+    (".aws", "credentials"),
+    (".git-credentials",),
+    (".netrc",),
+    (".pgpass",),
+    (".docker", "config.json"),
+    (".kube", "config"),
+    (".config", "gh", "hosts.yml"),
+)
 
 
 def _is_template_file(basename: str) -> bool:
@@ -92,10 +117,11 @@ def _is_template_file(basename: str) -> bool:
     return bool(set(lower.split(".")) & _TEMPLATE_MARKERS)
 
 
-def _keyword_in_segment(keyword: str, segment: str) -> bool:
+def _keyword_in_segment(keyword: str, segment: str, allow_plural: bool = False) -> bool:
     """Return True if keyword appears as a delimited word within segment.
 
     Boundaries are start/end of segment or a separator character (-, _, ., space).
+    With allow_plural, a `s` may follow the keyword (credentials, secrets, tokens).
     Case-insensitive. Multi-word keywords like "auth-key" are matched as a unit.
     """
     seg_lower = segment.lower()
@@ -112,6 +138,8 @@ def _keyword_in_segment(keyword: str, segment: str) -> bool:
         left_ok = (idx == 0) or bool(_SEG_SEPS.match(seg_lower[idx - 1]))
         # Check right boundary
         right_idx = idx + kw_len
+        if allow_plural and right_idx < seg_len and seg_lower[right_idx] == "s":
+            right_idx += 1
         right_ok = (right_idx == seg_len) or bool(_SEG_SEPS.match(seg_lower[right_idx]))
         if left_ok and right_ok:
             return True
@@ -155,7 +183,14 @@ def is_credential_path(path_str: str) -> bool:
     lower_folders = [s.lower() for s in segments[:-1]]
     if lower_basename in _DOTLESS_CREDENTIAL_FILES or any(f in _CREDENTIAL_FOLDERS for f in lower_folders):
         return True
-    if lower_folders[-1:] and (lower_folders[-1], lower_basename) in _CREDENTIAL_FOLDER_FILES:
+    if _SSH_FOLDER in lower_folders and not (
+        lower_basename.endswith(".pub") or lower_basename in _SSH_PUBLIC_BASENAMES
+    ):
+        return True
+    if _SSH_KEY_BASENAME.match(basename):
+        return True
+    lower_segments = tuple(s.lower() for s in segments)
+    if any(lower_segments[-len(suffix):] == suffix for suffix in _CREDENTIAL_PATH_SUFFIXES):
         return True
 
     # 2. Hard-secret extensions are always denied (covers .enc and reinforces
@@ -169,10 +204,11 @@ def is_credential_path(path_str: str) -> bool:
     ):
         return True
 
-    is_source_file = lower_basename.endswith(_SOURCE_EXTS)
+    is_source_only = lower_basename.endswith(_SOURCE_EXTS)
+    is_source_file = is_source_only or lower_basename.endswith(_DOC_EXTS)
 
     # 3. Basename pattern match (skipped for source files — credentials.py is a module)
-    if not is_source_file:
+    if not is_source_only:
         for pattern in _CREDENTIAL_BASENAME_PATTERNS:
             if pattern.match(basename):
                 return True
@@ -184,7 +220,7 @@ def is_credential_path(path_str: str) -> bool:
     check_segments = segments[:-1] if is_source_file else segments
     for seg in check_segments:
         for keyword in _CREDENTIAL_SEGMENT_KEYWORDS:
-            if _keyword_in_segment(keyword, seg):
+            if _keyword_in_segment(keyword, seg, allow_plural=not is_source_file):
                 return True
 
     # 5. Source-code files are code, not credential stores — final allow after

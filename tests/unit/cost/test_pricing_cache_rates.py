@@ -66,6 +66,14 @@ DECLARED_DEVIATIONS = {
             "its $8.00/MTok input rather than the 0.1x most GPT rows use."
         ),
     },
+    ("OpenAI", "GPT-6.3 Astra"): {
+        "rates": {"cache_read": 0.40},
+        "source": (
+            "https://developers.openai.com/api/docs/pricing (checked 2026-12-18): "
+            "GPT-6.3 Astra is published with a $0.40/MTok cached-input rate, 0.05x of "
+            "its $8.00/MTok input rather than the 0.1x most GPT rows use."
+        ),
+    },
     ("OpenAI", "GPT-6.2 Sol"): {
         "rates": {"cache_read": 0.10},
         "source": (
