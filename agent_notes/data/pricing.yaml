@@ -106,6 +106,12 @@ providers:
       # id at Claude rates. Add a row here when you have a published rate.
       #
       # OpenAI does not bill cache writes, so both write rates are 0.
+      # GPT-6.3 Astra has the same standard rates as GPT-6.2 Astra (cached input 0.05x).
+      # https://developers.openai.com/api/docs/pricing (standard tier), checked 2026-12-18.
+      - name: GPT-6.3 Astra
+        match: ["*gpt-6.3-astra", "*gpt-6.3-astra-202*", "*gpt-6-3-astra", "*gpt-6-3-astra-202*"]
+        price: {in: 8.00, out: 40.00, cache_read: 0.40, cache_write_5m: 0.00, cache_write_1h: 0.00}
+        updated_at: "2026-12"
       # GPT-6.2 cached input is 0.05x base input, not the 0.1x most GPT rows use.
       # https://developers.openai.com/api/docs/pricing (standard tier), checked 2026-12-02.
       - name: GPT-6.2 Astra
