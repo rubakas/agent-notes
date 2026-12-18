@@ -833,18 +833,13 @@ class TestGuardCredentialsHandler:
         assert stdout.strip() == ""  # no deny emitted — fail open
         assert stderr.strip() != ""  # error note on stderr
 
-    def test_known_tool_evaluation_error_fails_closed(self):
-        # Simulate an evaluation error on a guarded tool by passing a payload
-        # where tool_input is None (would cause attribute error in the guard).
-        # The handler should emit a deny rather than swallowing the error.
+    def test_a_none_tool_input_fails_closed(self):
+        # None.get() raises inside the guard; the handler turns that into a deny.
         payload = json.dumps({"tool_name": "Read", "tool_input": None})
         stdout, _ = self._run_handler(payload)
-        # None tool_input: _is_credential_path receives None for file_path →
-        # returns False (empty/None path) → allow. No error raised.
-        # If no error occurs, this verifies the handler doesn't spuriously deny.
-        # This test primarily ensures no exception escapes the handler.
-        # (The actual fail-closed test is below with a patched exception.)
-        pass
+        data = json.loads(stdout.strip())
+        assert data["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert "evaluation error" in data["hookSpecificOutput"]["permissionDecisionReason"]
 
     def test_guarded_tool_evaluation_exception_fails_closed(self):
         """If evaluate_credential_access raises for a guarded tool, emit deny."""
