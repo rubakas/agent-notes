@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -187,7 +188,7 @@ def test_verdict_comes_from_the_report_when_given_else_is_derived(tmp_path):
 def test_the_cli_prints_json(tmp_path):
     defect = expected("todo-auth-bypass")["defects"][0]
     path = write(tmp_path, [finding_for(defect)])
-    out = subprocess.run([str(SCRIPT), "score", "todo-auth-bypass", path], capture_output=True, text=True, check=True)
+    out = subprocess.run([sys.executable, str(SCRIPT), "score", "todo-auth-bypass", path], capture_output=True, text=True, check=True)
     assert json.loads(out.stdout)["found"] == ["A1"]
 
 
