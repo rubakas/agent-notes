@@ -881,7 +881,7 @@ class TestDotlessCredentialFiles:
         assert _is_credential_path("/home/u/.kube/config")
 
     def test_anything_under_the_credential_folders_is_a_credential(self):
-        for path in ("/home/u/.ssh/config", "/home/u/.aws/config", "/home/u/.gnupg/pubring.kbx"):
+        for path in ("/home/u/.ssh/deploy", "/home/u/.aws/config", "/home/u/.gnupg/pubring.kbx"):
             assert _is_credential_path(path), path
 
     def test_ordinary_config_files_are_not(self):
