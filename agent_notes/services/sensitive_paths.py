@@ -70,7 +70,7 @@ _CREDENTIAL_SEGMENT_KEYWORDS = (
 
 
 # `credentials` (no dot: the AWS file's name), shell-client password stores, and the folders that
-# hold keys and cloud logins.
+# hold cloud logins.
 _DOTLESS_CREDENTIAL_FILES = frozenset({"credentials", ".netrc", ".pgpass"})
 _CREDENTIAL_FOLDERS = frozenset({".aws", ".gnupg"})
 
@@ -117,11 +117,11 @@ def _is_template_file(basename: str) -> bool:
     return bool(set(lower.split(".")) & _TEMPLATE_MARKERS)
 
 
-def _keyword_in_segment(keyword: str, segment: str) -> bool:
+def _keyword_in_segment(keyword: str, segment: str, allow_plural: bool = False) -> bool:
     """Return True if keyword appears as a delimited word within segment.
 
     Boundaries are start/end of segment or a separator character (-, _, ., space).
-    An optional plural `s` may follow the keyword (credentials, secrets, tokens).
+    With allow_plural, a `s` may follow the keyword (credentials, secrets, tokens).
     Case-insensitive. Multi-word keywords like "auth-key" are matched as a unit.
     """
     seg_lower = segment.lower()
@@ -138,7 +138,7 @@ def _keyword_in_segment(keyword: str, segment: str) -> bool:
         left_ok = (idx == 0) or bool(_SEG_SEPS.match(seg_lower[idx - 1]))
         # Check right boundary
         right_idx = idx + kw_len
-        if right_idx < seg_len and seg_lower[right_idx] == "s":
+        if allow_plural and right_idx < seg_len and seg_lower[right_idx] == "s":
             right_idx += 1
         right_ok = (right_idx == seg_len) or bool(_SEG_SEPS.match(seg_lower[right_idx]))
         if left_ok and right_ok:
@@ -204,10 +204,11 @@ def is_credential_path(path_str: str) -> bool:
     ):
         return True
 
-    is_source_file = lower_basename.endswith(_SOURCE_EXTS + _DOC_EXTS)
+    is_source_only = lower_basename.endswith(_SOURCE_EXTS)
+    is_source_file = is_source_only or lower_basename.endswith(_DOC_EXTS)
 
     # 3. Basename pattern match (skipped for source files — credentials.py is a module)
-    if not is_source_file:
+    if not is_source_only:
         for pattern in _CREDENTIAL_BASENAME_PATTERNS:
             if pattern.match(basename):
                 return True
@@ -219,7 +220,7 @@ def is_credential_path(path_str: str) -> bool:
     check_segments = segments[:-1] if is_source_file else segments
     for seg in check_segments:
         for keyword in _CREDENTIAL_SEGMENT_KEYWORDS:
-            if _keyword_in_segment(keyword, seg):
+            if _keyword_in_segment(keyword, seg, allow_plural=not is_source_file):
                 return True
 
     # 5. Source-code files are code, not credential stores — final allow after

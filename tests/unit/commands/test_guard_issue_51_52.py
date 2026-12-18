@@ -118,6 +118,44 @@ def test_52_markdown_still_denied_by_directory_or_extension(path):
     assert evaluate_credential_access("Read", {"file_path": path}) is not None
 
 
+@pytest.mark.parametrize("command", [
+    'cat "secret key.txt"',
+    'cat "my token.json"',
+    'cat "/h/my credentials file/x"',
+])
+def test_52_spaced_paths_are_checked_whole(command):
+    assert _bash_reads_credential(command)
+
+
+@pytest.mark.parametrize("path", [".env.md", "notes/.env.local.md"])
+def test_52_dotenv_notes_stay_denied(path):
+    assert evaluate_credential_access("Read", {"file_path": path}) is not None
+
+
+@pytest.mark.parametrize("path", [
+    "node_modules/js-tokens/index.js",
+    "src/design-tokens/colors.ts",
+    "packages/tokens/src/index.ts",
+    "lib/secrets/manager.py",
+    "docs/secrets/README.md",
+    "src/tokenizer.py",
+    "PasswordResetToken.tsx",
+])
+def test_51_plural_keywords_do_not_deny_code_and_docs(path):
+    assert not is_credential_path(path)
+
+
+@pytest.mark.parametrize("path", [
+    "deploy/tokens/github.txt",
+    "config/secrets/prod.yml",
+    "deploy/github-tokens/x.txt",
+    "secret/config.py",
+    "src/design-tokens/colors.json",  # data file under a plural folder: accepted deny
+])
+def test_51_plural_keywords_deny_data_files(path):
+    assert is_credential_path(path)
+
+
 def test_a_file_named_like_a_dotenv_stays_denied_in_a_command():
     # `x.env` can be a real env file, so a bare `brain_env.env` token is denied.
     assert _bash_reads_credential("grep -n brain_env.env src/app.py")
