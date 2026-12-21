@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [3.0.2] - 2026-12-21
 
 ### Changed
 
@@ -11,6 +11,16 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **The review checks lock could let two runs overlap.** Taking the lock and removing a stale one now happen under the same mutex, so a run that took over a dead holder's lock can no longer be deleted by another run that judged the old holder stale.
+
+- **The brain Read permission is written in the absolute form Claude Code requires.** Install wrote `Read(/abs/brain/**)`, which Claude Code reads as relative to the settings file, so it granted nothing for the brain folder. It is now `Read(//abs/brain/**)`. The next `agent-notes install` replaces the old entry, and `agent-notes doctor` reports it until then.
+
+- **The credential guard blocks SSH private keys and other well-known secret files.** It denies SSH keys under their standard names (`id_rsa`, `id_ed25519` and the other `id_*` names, `ssh_host_*_key`) wherever they are, everything inside a `.ssh` folder except the public files (`*.pub`, `config`, `known_hosts`, `known_hosts.old`, `authorized_keys`, `allowed_signers`), PuTTY keys (`*.ppk`), and `.aws/credentials`, `.git-credentials`, `.netrc`, `.pgpass`, `.docker/config.json`, `.kube/config` and `.config/gh/hosts.yml` wherever they are copied. Plural folder names such as `secrets/` and `tokens/` count like the singular ones, except in the path of a code or docs file. The public `.ssh` files, which were blocked before, can now be read. The safety rules list the same files.
+
+- **The credential guard no longer blocks inline code and notes for naming a credential word.** A `python -c`, `bash -c` or `--jq` argument is checked by its parts instead of as one path, while a quoted path with spaces is still checked whole. A Markdown or reStructuredText file is no longer blocked by a keyword in its own name; a dotenv-style name such as `.env.md` still is.
+
+- **Cost reports price `gpt-6.3-astra`,** at the same standard rates as GPT-6.2 Astra. The catalog refresh had added it without a price, which failed CI.
+
+- **The "Update model catalog" workflow runs one job at a time,** so an older run can no longer mark a refresh pull request ready after a newer run marked it draft for a failing test.
 
 ## [3.0.1] - 2026-12-12
 
