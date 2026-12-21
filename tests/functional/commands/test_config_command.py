@@ -25,7 +25,7 @@ def _minimal_state_dict(role="orchestrator", model="claude-sonnet-4-6", cli="cla
             },
         },
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }
 
 

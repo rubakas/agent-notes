@@ -2,7 +2,6 @@
 // verdict derived by the rules. All content is invented (a todo-list app).
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +10,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "agent_notes", "data", "skills", "review", "scripts");
 const REPORT = join(scripts, "report.mjs");
-const { deriveVerdict, shapeFindings, renderReport, blocksMerge, SEVERITY_OF } = await import(pathToFileURL(REPORT).href);
+const { deriveVerdict, shapeFindings, renderReport, blocksMerge, SEVERITY_OF, main: reportMain } = await import(pathToFileURL(REPORT).href);
+const { main: checkMain } = await import(pathToFileURL(join(scripts, "check.mjs")).href);
+import { runMain } from "./inProcess.mjs";
 
 const ALL_AXES = ["falsifiability", "correctness", "security", "radius", "delivery", "standards", "spec"];
 const roots = [];
@@ -70,7 +71,7 @@ function decision(overrides = {}) {
 }
 
 function render(dir, args = ["--subject", "Add points to the todo list"]) {
-  const result = spawnSync(process.execPath, [REPORT, dir, ...args], { encoding: "utf8" });
+  const result = runMain(reportMain, [dir, ...args]);
   assert.equal(result.status, 0, result.stderr);
   return readFileSync(join(dir, "report.md"), "utf8");
 }
@@ -269,7 +270,7 @@ describe("the report layout", () => {
     const dir = runDir([entry()]);
     const previous = join(dir, "lonely.md");
     writeFileSync(previous, "# Review: x\n");
-    const result = spawnSync(process.execPath, [REPORT, dir, "--previous", previous], { encoding: "utf8" });
+    const result = runMain(reportMain, [dir, "--previous", previous]);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /no .*lonely\.ids\.json; numbering from 1 with no status words/);
     assert.match(readFileSync(join(dir, "report.md"), "utf8"), /### \u{1F7E0} F-01 · major · new · verified/u);
@@ -504,7 +505,6 @@ describe("the renderer", () => {
 // findings the writeup step produced for it.
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "real-run");
-const CHECK = join(scripts, "check.mjs");
 
 function fixtureRun({ report = true, mutate } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "review-real-"));
@@ -633,7 +633,7 @@ describe("the report drawn from merged findings (real data)", () => {
 
 function checkReport(mutate) {
   const dir = fixtureRun({ mutate });
-  const result = spawnSync(process.execPath, [CHECK, "report", dir], { encoding: "utf8" });
+  const result = runMain(checkMain, ["report", dir]);
   return { status: result.status, out: result.stdout.trim() };
 }
 

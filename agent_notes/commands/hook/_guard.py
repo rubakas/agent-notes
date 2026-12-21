@@ -128,7 +128,10 @@ def _command_contains_credential_path(command: str) -> bool:
         # Build the candidate list: the token itself, plus any pieces obtained by
         # splitting on shell metacharacters (covers bash -c '...' style args) and
         # the value half of key=value operands (covers dd if=...).
-        candidates = [cleaned]
+        # A token with whitespace AND another shell metacharacter is inline code: only its
+        # pieces are checked. A spaced path or name is still checked whole.
+        is_inline_code = bool(re.search(r"\s", cleaned) and re.search(r"[()'\"<>|;&`]", cleaned))
+        candidates = [] if is_inline_code else [cleaned]
         if _TOKEN_SPLIT.search(cleaned):
             candidates.extend(_TOKEN_SPLIT.split(cleaned))
         # Split on "=" unconditionally — this covers both plain key=value

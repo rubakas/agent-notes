@@ -9,12 +9,6 @@ import pytest
 
 from agent_notes.cli import main
 from agent_notes.commands.install import install
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 @pytest.fixture
@@ -221,7 +215,7 @@ class TestBareInstallWithoutATerminal:
         world.state_file.parent.mkdir(parents=True)
         world.state_file.write_text(
             '{"source_path": "", "source_commit": "", "global": {"mode": "symlink", '
-            '"clis": {"claude": {"installed": {}}}}, "local": {}, "memory": {"backend": "local"}}')
+            '"clis": {"claude": {"installed": {}}}}, "local": {}, "memory": {"backend": "builtin"}}')
 
     def test_refuses_on_an_existing_install(self, world, stubs, monkeypatch, capsys):
         self._global_install_exists(world)

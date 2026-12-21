@@ -8,20 +8,13 @@ ships it and installed over it: the reinstall cleanup (spec 007) must remove wha
 previous install placed and the new one drops, and nothing else."""
 import shutil
 
-import pytest
-
 import agent_notes.commands.build as build_module
 from agent_notes.commands.doctor import doctor
 from agent_notes.services.state_store import load_state
-from tests.functional.commands.cleanup_world import World, dangling
+from tests.functional.commands.cleanup_world import dangling
 
 OLD_COMMAND = "Review the current changes for correctness, safety, clarity, and consistency.\n"
 OLD_SKILL = "---\nname: code-review\ndescription: old\n---\n\n# Code review\n"
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _previous_release(world):

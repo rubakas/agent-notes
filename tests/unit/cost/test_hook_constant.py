@@ -18,13 +18,3 @@ class TestCostReportHookConstant:
     def test_cost_report_hook_string_starts_with_agent_notes(self):
         """Hooks.COST_REPORT is invoked via agent-notes, not a standalone script."""
         assert Hooks.COST_REPORT.startswith("agent-notes ")
-
-    def test_cost_report_subcommand_is_registered_in_argparse(self):
-        """The 'cost-report' subcommand is registered so Hooks.COST_REPORT dispatches correctly."""
-        import argparse
-        # cli.main() registers cost-report; verify by importing and checking the parser
-        # Parse just "cost-report" with no further args — if not registered, this fails.
-        import agent_notes.cli as cli_module
-        # The subcommand string in the constant must match the argparse subcommand name
-        subcommand = Hooks.COST_REPORT[len("agent-notes "):]
-        assert subcommand == "cost-report"

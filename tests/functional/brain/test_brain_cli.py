@@ -1,13 +1,8 @@
-import subprocess
-import sys
 from pathlib import Path
 
 
 def run(brain_env, *args, stdin=""):
-    return subprocess.run(
-        [sys.executable, "-m", "agent_notes", "brain", *args],
-        input=stdin, capture_output=True, text=True, env=brain_env.env, cwd=brain_env.repo,
-    )
+    return brain_env.process("brain", *args, stdin=stdin)
 
 
 def test_add_search_recall_round_trip(brain_env):

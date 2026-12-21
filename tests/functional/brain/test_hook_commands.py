@@ -1,8 +1,6 @@
 import json
 import os
 import shlex
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -17,8 +15,7 @@ BRAIN_COMMANDS = [value for name, value in vars(Hooks).items()
 
 
 def run(brain_env, *args, stdin="{}"):
-    return subprocess.run([sys.executable, "-m", "agent_notes", *args], input=stdin,
-                          capture_output=True, text=True, env=brain_env.env, cwd=brain_env.repo)
+    return brain_env.process(*args, stdin=stdin)
 
 
 @pytest.mark.parametrize("command", BRAIN_COMMANDS)
@@ -45,7 +42,7 @@ def test_a_brain_folder_with_a_space_works_from_install_to_search(brain_env):
     settings = installer._session_hook_paths(backend, "global")[0]
     init_brain(str(spaced))
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(spaced))
-    assert settings_writer.has_allow_entry(settings, f"Read({spaced}/**)")
+    assert settings_writer.has_allow_entry(settings, f"Read(/{spaced}/**)")
     assert settings_writer.has_hook(settings, "SessionStart", Hooks.fail_open(Hooks.BRAIN_SESSION_START))
 
     added = run(brain_env, "brain", "add", "Spaced note", "--body-file", "-", stdin="needle lives in a spaced folder")

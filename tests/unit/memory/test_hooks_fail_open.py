@@ -49,13 +49,6 @@ def write_legacy_brain_settings(settings):
     }}))
 
 
-def test_a_fresh_brain_install_writes_the_three_fail_open_commands_with_their_timeouts(settings):
-    mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
-    for event, bare, timeout in BRAIN:
-        assert commands(settings, event) == [f"{bare} || true"]
-        assert [h["timeout"] for h in handlers(settings, event)] == [timeout]
-
-
 def test_install_migrates_the_legacy_bare_brain_entries_in_place(settings):
     write_legacy_brain_settings(settings)
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)

@@ -87,7 +87,7 @@ def test_unavailable_fts5_is_one_issue(healthy, monkeypatch):
 
 def test_other_backends_get_no_brain_checks(healthy):
     state_file = Path(healthy.env["XDG_CONFIG_HOME"]) / "agent-notes" / "state.json"
-    state_file.write_text(json.dumps({"memory": {"backend": "local", "path": ""}}))
+    state_file.write_text(json.dumps({"memory": {"backend": "builtin", "path": ""}}))
     healthy.root.rename(healthy.root.parent / "moved")
     assert brain_issues(run_check()) == []
 
@@ -125,6 +125,22 @@ def test_old_write_and_edit_allow_entries_are_reported_and_removed(healthy):
     installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
     assert not settings_writer.has_allow_entry(healthy.settings, f"Write({healthy.root}/**)")
     assert not settings_writer.has_allow_entry(healthy.settings, f"Edit({healthy.root}/**)")
+
+
+def test_a_single_slash_brain_read_entry_is_an_issue_and_reinstall_fixes_it(healthy):
+    legacy = f"Read({healthy.root}/**)"
+    settings_writer.install_allow_entry(healthy.settings, legacy)
+    from agent_notes.services.state_store import load_state
+    state = load_state()
+    issues, fixes = [], []
+    doctor._check_brain(state, healthy.settings, issues, fixes)
+    found = [i for i in issues if "does not read as absolute" in i.message]
+    assert len(found) == 1 and legacy in found[0].message
+    assert [f.action for f in fixes] == ["_TRIGGER_INSTALL"]
+    backend = load_registry().get("claude")
+    installer._install_session_hook(backend, "global", memory_backend="brain", memory_path=str(healthy.root))
+    assert not settings_writer.has_allow_entry(healthy.settings, legacy)
+    assert settings_writer.has_allow_entry(healthy.settings, f"Read(/{healthy.root}/**)")
 
 
 def test_a_legacy_bare_brain_hook_is_an_issue_and_reinstall_rewrites_it(healthy):

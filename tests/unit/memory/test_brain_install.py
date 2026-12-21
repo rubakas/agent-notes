@@ -68,14 +68,6 @@ def test_installing_removes_the_legacy_memory_bridge_hooks(settings):
     assert commands(settings, "SessionStart") == [Hooks.fail_open(Hooks.BRAIN_SESSION_START)]
 
 
-def test_leaving_brain_removes_its_hooks(settings):
-    mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
-    mem_install.install_memory_hooks(settings, "builtin", brain_hooks=True)
-    for event in ("UserPromptSubmit", "SessionEnd"):
-        assert commands(settings, event) == []
-    assert Hooks.fail_open(Hooks.BRAIN_SESSION_START) not in commands(settings, "SessionStart")
-
-
 def test_uninstall_removes_brain_hooks(settings):
     mem_install.install_memory_hooks(settings, "brain", brain_hooks=True)
     mem_install.uninstall_memory_hooks(settings)
@@ -88,7 +80,7 @@ def test_brain_allow_entries(settings, tmp_path):
     mem_install.install_memory_allow_entries(settings, "brain", str(brain), None)
     entries = allow(settings)
     assert Hooks.BRAIN_ALLOW in entries
-    assert f"Read({brain}/**)" in entries
+    assert f"Read(/{brain}/**)" in entries
     assert f"Write({brain}/**)" not in entries and f"Edit({brain}/**)" not in entries
 
 

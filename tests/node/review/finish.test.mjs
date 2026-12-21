@@ -1,7 +1,7 @@
 // finish.mjs: everything after the engine as one command, on a real captured run directory and the live-run fixture.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -29,8 +29,10 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "review-finish-scratch-"
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const fixture = (name) => JSON.parse(readFileSync(join(FIXTURE, name), "utf8"));
 
-/** A repository holding the files the fixture's findings cite, captured on a feature branch. */
-function capturedRun() {
+let repoTemplate;
+
+/** A repository holding the files the fixture's findings cite, on a feature branch: built once, then copied. */
+function citedRepo() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "review-finish-")));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
@@ -47,6 +49,15 @@ function capturedRun() {
   }
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "add search");
+  return root;
+}
+
+/** The repository copied, then captured: the capture itself runs for every caller. */
+function capturedRun() {
+  repoTemplate ??= citedRepo();
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "review-finish-")));
+  roots.push(root);
+  cpSync(repoTemplate, root, { recursive: true, preserveTimestamps: true });
   const r = spawnSync(process.execPath, [CAPTURE, "--base", "main"], { cwd: root, encoding: "utf8", env: ENV });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const meta = JSON.parse(r.stdout);

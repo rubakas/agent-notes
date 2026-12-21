@@ -2,7 +2,8 @@
 
 Skipped unless pexpect is installed — run it with
 `uv run --with pexpect pytest tests/functional/test_install_review_pty.py`.
-It renders into the repo's git-ignored agent_notes/dist/, like any build.
+It runs a per-session copy of agent_notes/, so it renders into the copy's dist/,
+never into the repo's.
 """
 import io
 import os
@@ -17,12 +18,13 @@ pexpect = pytest.importorskip("pexpect")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
-def test_install_review_end_to_end(tmp_path):
+def test_install_review_end_to_end(tmp_path, package_copy_root):
     home = tmp_path / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
     env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
-               XDG_CACHE_HOME=str(home / ".cache"), TERM="xterm-256color")
+               XDG_CACHE_HOME=str(home / ".cache"), TERM="xterm-256color",
+               PYTHONPATH=str(package_copy_root))
     child = pexpect.spawn(sys.executable, ["-m", "agent_notes", "install"], env=env,
                           cwd=str(home), dimensions=(24, 80), timeout=120, encoding="utf-8")
     log = io.StringIO()

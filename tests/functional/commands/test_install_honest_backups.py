@@ -1,16 +1,9 @@
 """Reinstalling over our own files makes no backups, and the plan says so (spec 007 FR-A09)."""
-import pytest
 
 from agent_notes.commands.install import install
 from agent_notes.services.install_ownership import replacing
 from agent_notes.services.install_plan import plan_install, summarize_plan
 from agent_notes.services.state_store import load_state
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _baks(world):

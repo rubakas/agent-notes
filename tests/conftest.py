@@ -37,14 +37,30 @@ def pytest_unconfigure(config):
         _SESSION_CACHE_DIR = None
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session):
-    """Build dist before collection so module-level discovery in test files works."""
-    result = subprocess.run(
-        [sys.executable, "-m", "agent_notes", "build"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
+    """Build dist before collection so module-level discovery in test files works.
+
+    The build runs in a scratch HOME so the dist never depends on the developer's
+    memory choice, and only in the controller process when pytest-xdist is used.
+    """
+    if hasattr(session.config, "workerinput"):
+        return
+    scratch = Path(tempfile.mkdtemp(prefix="agent-notes-test-build-"))
+    try:
+        env = dict(os.environ, HOME=str(scratch), XDG_CONFIG_HOME=str(scratch / "xdg"),
+                   XDG_DATA_HOME=str(scratch / "data"))
+        for name in ("CLAUDE_CONFIG_DIR", "AGENTS_HOME"):
+            env.pop(name, None)
+        result = subprocess.run(
+            [sys.executable, "-m", "agent_notes", "build"],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     if result.returncode != 0:
         pytest.exit(
             f"agent-notes build failed during test session setup:\n"
@@ -61,6 +77,25 @@ def built_dist():
     consume it pay only the one-time build cost.
     """
     yield DIST_DIR
+
+
+@pytest.fixture(scope="session")
+def package_copy_root(tmp_path_factory):
+    """Parent folder of a copy of agent_notes/ (without dist/), for subprocess tests that build.
+
+    Put it on PYTHONPATH so `python -m agent_notes build` writes into the copy's dist,
+    never into the repo's agent_notes/dist."""
+    root = tmp_path_factory.mktemp("package_copy")
+    shutil.copytree(REPO_ROOT / "agent_notes", root / "agent_notes",
+                    ignore=shutil.ignore_patterns("dist", "__pycache__"))
+    return root
+
+
+@pytest.fixture(scope="session")
+def dist_template(tmp_path_factory):
+    """A dist rendered once, in a blank HOME, that tests copy instead of building their own."""
+    from tests.functional.commands.cleanup_world import build_dist_template
+    return build_dist_template(tmp_path_factory.mktemp("dist_template"))
 
 
 @pytest.fixture(autouse=True)
@@ -85,14 +120,31 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(config, "GITHUB_HOME", home / ".github")
 
 
+@pytest.fixture(scope="session")
+def _repo_template(tmp_path_factory):
+    """One `git init` (and one `git remote add`) per distinct remote for the whole session."""
+    root = tmp_path_factory.mktemp("repo_templates")
+    env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "xdg"))
+    made: dict = {}
+
+    def template(remote):
+        if remote not in made:
+            path = root / f"repo-{len(made)}"
+            subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
+            if remote:
+                subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote],
+                               check=True, env=env)
+            made[remote] = path
+        return made[remote]
+
+    return template
+
+
 @pytest.fixture
-def make_repo():
-    """Create a git repository, with an origin remote when one is given."""
+def make_repo(_repo_template):
+    """Create a git repository, with an origin remote when one is given (a copy of a session template)."""
     def _make(path, remote=None):
-        path.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(path)], check=True)
-        if remote:
-            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+        shutil.copytree(_repo_template(remote), path)
         return path
     return _make
 

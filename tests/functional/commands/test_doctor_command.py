@@ -25,7 +25,7 @@ def _write_minimal_state(sf: Path, global_install: bool = True) -> None:
         "source_commit": "abc123",
         "global": scope_dict if global_install else None,
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text(json.dumps(data))
@@ -168,7 +168,7 @@ def _write_state_with_version(sf: Path, installed_version: str) -> None:
         "source_commit": "abc123",
         "global": scope_dict,
         "local": {},
-        "memory": {"backend": "local", "path": ""},
+        "memory": {"backend": "builtin", "path": ""},
     }
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text(json.dumps(data))
@@ -276,7 +276,7 @@ class TestCheckVersionDriftEmptyInstalledVersion:
             "source_commit": "abc123",
             "global": scope_dict,
             "local": {},
-            "memory": {"backend": "local", "path": ""},
+            "memory": {"backend": "builtin", "path": ""},
         }
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps(data))
@@ -335,7 +335,7 @@ class TestInstalledVersionSerializationRoundTrip:
             source_commit="abc123",
             global_install=scope,
             local_installs={},
-            memory=MemoryConfig(backend="local", path=""),
+            memory=MemoryConfig(backend="builtin", path=""),
         )
         save_state(state)
 
@@ -381,7 +381,7 @@ class TestInstalledVersionSerializationRoundTrip:
             source_commit="abc123",
             global_install=scope,
             local_installs={},
-            memory=MemoryConfig(backend="local", path=""),
+            memory=MemoryConfig(backend="builtin", path=""),
         )
         save_state(state)
 

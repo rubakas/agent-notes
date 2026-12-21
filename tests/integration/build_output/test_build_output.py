@@ -25,17 +25,9 @@ def _parse_frontmatter(text: str) -> dict:
 
 # --- Directory structure ---
 
-def test_claude_agents_dir_exists(built_dist):
-    assert (built_dist / "claude" / "agents").is_dir()
-
-
 def test_claude_agents_has_enough_files(built_dist):
     files = list((built_dist / "claude" / "agents").glob("*.md"))
     assert len(files) >= 15
-
-
-def test_opencode_agents_dir_exists(built_dist):
-    assert (built_dist / "opencode" / "agents").is_dir()
 
 
 def test_opencode_agents_has_files(built_dist):
@@ -43,17 +35,9 @@ def test_opencode_agents_has_files(built_dist):
     assert len(files) > 0
 
 
-def test_skills_dir_exists(built_dist):
-    assert (built_dist / "skills").is_dir()
-
-
 def test_skills_has_enough_subdirs(built_dist):
     subdirs = [p for p in (built_dist / "skills").iterdir() if p.is_dir()]
     assert len(subdirs) >= 15
-
-
-def test_rules_dir_exists(built_dist):
-    assert (built_dist / "rules").is_dir()
 
 
 def test_rules_has_markdown_files(built_dist):
@@ -62,10 +46,6 @@ def test_rules_has_markdown_files(built_dist):
 
 
 # --- Specific agent files ---
-
-def test_coder_md_exists(built_dist):
-    assert (built_dist / "claude" / "agents" / "coder.md").exists()
-
 
 def test_reviewer_md_exists(built_dist):
     assert (built_dist / "claude" / "agents" / "reviewer.md").exists()
@@ -96,10 +76,6 @@ def test_coder_frontmatter_tools(built_dist):
 
 
 # --- Global config file ---
-
-def test_claude_md_exists(built_dist):
-    assert (built_dist / "claude" / "CLAUDE.md").exists()
-
 
 def test_claude_md_is_non_empty(built_dist):
     content = (built_dist / "claude" / "CLAUDE.md").read_text()

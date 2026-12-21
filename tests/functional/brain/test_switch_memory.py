@@ -10,17 +10,16 @@ import pytest
 
 from agent_notes.constants import Hooks
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 BRAIN_COMMANDS = (Hooks.BRAIN_SESSION_START, Hooks.BRAIN_PROMPT, Hooks.BRAIN_SESSION_END)
 BRAIN_DOCTOR_WORDS = ("brain hooks", "Missing brain folder", "Brain path", "Brain index")
 
 
 class Sandbox:
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, package_root: Path):
         self.home = home
         self.env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "xdg"),
                         XDG_CACHE_HOME=str(home / "cache"), XDG_DATA_HOME=str(home / "data"),
-                        PYTHONPATH=str(REPO_ROOT))
+                        PYTHONPATH=str(package_root))
         for name in ("CLAUDE_CONFIG_DIR", "AGENTS_HOME"):
             self.env.pop(name, None)
 
@@ -47,8 +46,8 @@ class Sandbox:
 
 
 @pytest.fixture
-def box(tmp_path):
-    sandbox = Sandbox(tmp_path / "home")
+def box(tmp_path, package_copy_root):
+    sandbox = Sandbox(tmp_path / "home", package_copy_root)
     sandbox.home.mkdir()
     result = sandbox.run("install", "--yes")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -96,7 +95,7 @@ def test_brain_switch_on_survives_a_reinstall_and_switches_off(box):
     assert back.returncode == 0, back.stdout + back.stderr
     assert (box.memory["backend"], box.memory["path"]) == ("brain", str(brain))
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1]
-    assert f"Read({brain}/**)" in box.allow
+    assert f"Read(/{brain}/**)" in box.allow
 
 
 def test_an_obsidian_install_loads_as_builtin_and_the_next_install_strips_what_it_left(box):
@@ -142,12 +141,12 @@ def test_an_old_vault_path_never_becomes_the_brain_folder(box):
     assert result.returncode == 0, result.stdout + result.stderr
     default = (box.home / "Obsidian" / "agent-notes-brain").resolve()
     assert (box.memory["backend"], box.memory["path"]) == ("brain", str(default))
-    assert f"Read({default}/**)" in box.allow
-    assert [e for e in box.allow if e.startswith(("Read(", "Write(", "Edit("))] == [f"Read({default}/**)"]
+    assert f"Read(/{default}/**)" in box.allow
+    assert [e for e in box.allow if e.startswith(("Read(", "Write(", "Edit("))] == [f"Read(/{default}/**)"]
     assert sorted(p.relative_to(vault) for p in vault.rglob("*")) == before
 
 
-def test_regenerate_puts_back_brain_hooks_that_were_removed(box):
+def test_regenerate_and_doctor_fix_put_back_brain_hooks_that_were_removed(box):
     brain = box.home / "Obsidian Vault" / "Cortex"
     assert box.run("config", "memory", stdin=f"2\n{brain}\ny\n").returncode == 0
     path = box.home / ".claude" / "settings.json"
@@ -162,14 +161,10 @@ def test_regenerate_puts_back_brain_hooks_that_were_removed(box):
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1]
     assert Hooks.BRAIN_ALLOW in box.allow
 
-
-def test_doctor_fix_puts_back_brain_hooks_that_were_removed(box):
-    brain = box.home / "Obsidian Vault" / "Cortex"
-    assert box.run("config", "memory", stdin=f"2\n{brain}\ny\n").returncode == 0
-    path = box.home / ".claude" / "settings.json"
     data = json.loads(path.read_text())
     data["hooks"] = {}
     path.write_text(json.dumps(data))
+    assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [0, 0, 0]
 
     fixed = box.run("doctor", "--fix", stdin="y\n")
     assert [box.hook_count(c) for c in BRAIN_COMMANDS] == [1, 1, 1], fixed.stdout + fixed.stderr

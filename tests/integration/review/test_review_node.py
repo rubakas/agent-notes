@@ -4,6 +4,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.node
+
 ROOT = Path(__file__).resolve().parents[3]
 SKILL = ROOT / "agent_notes" / "data" / "skills" / "review"
 NODE_TESTS = ROOT / "tests" / "node" / "review"

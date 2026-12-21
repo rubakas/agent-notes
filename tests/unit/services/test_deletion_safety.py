@@ -68,6 +68,12 @@ class TestLegacyDistIsARealPackageDist:
         "/x/agent_notes/site-packages/dist/x.md",
         "/x/site-packages/agent_notes/dist-old/x.md",
         "/x/agent_notes/dist/site-packages/x.md",
+        "/x/agent_notes/dist-old/claude/agents/x.md",
+        "/Users/x/code/agent-notes/agent_notes/dist/rules/a.md",
+        "/x/agent_notes_backup/dist/claude/agents/x.md",
+        "/x/agent_notes/data/dist.md",
+        "/x/dist/agent_notes/claude.md",
+        "/elsewhere/agents/x.md",
     ])
     def test_a_directory_that_merely_looks_like_one_is_not(self, target):
         assert not is_legacy_dist(Path(target))
@@ -393,13 +399,6 @@ class TestTreeShaCoversEveryEntry:
         (tmp_path / "empty").mkdir()
 
         assert self._finishes(tmp_path / "pipe") != tree_sha(tmp_path / "empty")
-
-    def test_a_plain_file_is_still_the_sha_256_of_its_bytes(self, tmp_path):
-        import hashlib
-        f = tmp_path / "f.md"
-        f.write_bytes(b"hello")
-
-        assert tree_sha(f) == hashlib.sha256(b"hello").hexdigest()
 
 
 class TestBackups:

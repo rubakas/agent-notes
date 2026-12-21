@@ -1,16 +1,8 @@
 """Uninstall removes what is ours and nothing else, in both modes (spec 007 FR-A10, SC-003)."""
 import os
 
-import pytest
-
 from agent_notes.commands.install import install, uninstall
 from agent_notes.services.state_store import load_state
-from tests.functional.commands.cleanup_world import World
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _user_files(claude, mirror=None):

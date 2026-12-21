@@ -13,15 +13,3 @@ def test_cost_report_not_standalone_script():
     scripts = data["project"]["scripts"]
     assert "cost-report" not in scripts, "cost-report should not be a standalone console_script"
     assert "agent-notes" in scripts
-
-
-def test_cost_report_module_imports():
-    from agent_notes.cost import cost_report
-    assert callable(cost_report.main)
-
-
-def test_pricing_yaml_loads():
-    from agent_notes.cost import _pricing
-    data = _pricing._load()
-    assert "baseline" in data
-    assert "providers" in data

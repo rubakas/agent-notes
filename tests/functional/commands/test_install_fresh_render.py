@@ -12,7 +12,6 @@ from agent_notes.commands.wizard.review import InstallChoices
 from agent_notes.domain.state import MemoryConfig
 from agent_notes.services.state_store import load_state
 from agent_notes.services.tui.session import LineSession
-from tests.functional.commands.cleanup_world import World
 from tests.unit.tui.fakes import FakeLineInput
 
 from agent_notes.commands._install_helpers import recommended_pins
@@ -20,11 +19,6 @@ from agent_notes.commands._install_helpers import recommended_pins
 PINNED = "claude-haiku-4-5"
 RECOMMENDED = recommended_pins()[0]["claude"]["worker"]
 assert RECOMMENDED != PINNED
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    return World(tmp_path, monkeypatch)
 
 
 def _coder(world) -> str:
@@ -64,17 +58,6 @@ class TestUnmentionedPinsAreNotPreserved:
 
         assert _model(world) == f"model: {RECOMMENDED}"
 
-    def test_the_flags_path_records_the_pins_it_used(self, world):
-        world.use("main")
-        install(local=True)
-        _pin_worker_in_state(world, "local", None)
-
-        install(local=True, assume_yes=True)
-
-        pins = load_state().local_installs[str(world.project)].clis["claude"].role_models
-        assert pins["worker"] == RECOMMENDED
-        assert pins["reasoner"] == "claude-opus-5-5"
-
     def test_a_model_and_an_effort_pinned_earlier_are_gone_after_a_flags_reinstall(self, world):
         world.use("main")
         install(local=True)
@@ -92,6 +75,7 @@ class TestUnmentionedPinsAreNotPreserved:
         assert "claude-opus-5-5" not in rendered and "effort: high" not in rendered
         saved = load_state().local_installs[str(world.project)].clis["claude"]
         assert (saved.role_models["worker"], saved.role_efforts["worker"]) == (RECOMMENDED, "medium")
+        assert saved.role_models.get("reasoner"), "the pins of the roles the run did not mention are recorded too"
 
     def test_a_pin_the_run_did_not_mention_is_not_preserved_either(self, world, monkeypatch):
         """The recommended pins cover every role today, so only a CLI the run leaves out shows
