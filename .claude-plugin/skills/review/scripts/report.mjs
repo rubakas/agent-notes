@@ -900,7 +900,7 @@ function parseUsage(text) {
   return { agents, tokens, seconds };
 }
 
-function main(argv) {
+export function main(argv) {
   const [runDirArg, ...args] = argv;
   // --overwrite: write the report to the --out name even when it exists (finish.mjs, rendering the same run again).
   const overwrite = args.includes("--overwrite");
