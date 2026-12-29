@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from functools import lru_cache
 
 # Template markers denoting non-secret scaffolding files. A basename is a
 # template when one of these is a dotted component (.env.example,
@@ -40,7 +42,7 @@ _DOC_EXTS = (".md", ".markdown", ".rst")
 
 # Filename-level patterns: matched against the basename of the path.
 # Order: most specific first; the .env allowlist check runs BEFORE these.
-_DOTENV_PREFIX = re.compile(r"^\.env(\.|$)", re.IGNORECASE)
+_DOTENV_PREFIX = re.compile(r"^\.env(?:[.-]|rc$|$)", re.IGNORECASE)
 _KEYSTORE_RULE = "private key or keystore file"
 _CREDENTIAL_BASENAME_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^service-account.*\.json$", re.IGNORECASE), "credentials file"),
@@ -89,7 +91,8 @@ _SSH_PUBLIC_BASENAMES = frozenset({
 
 # Standard SSH private key names, wherever a copy or backup lives.
 _SSH_KEY_BASENAME = re.compile(
-    r"^(id_(rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk|xmss)|ssh_host_\w+_key)$", re.IGNORECASE
+    r"^(id_(rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk|xmss)|ssh_host_\w+_key)(\.(?!pub$)[\w.-]+)?$",
+    re.IGNORECASE,
 )
 
 # Well-known secret files matched as path suffixes, so copies under any home or backup folder match.
@@ -114,10 +117,15 @@ def _is_template_file(basename: str) -> bool:
     A marker appearing BEFORE a `.env` suffix does not make the file a template:
     `.env.example` is scaffolding (marker is the suffix), but `example.env` and
     `prod.template.env` are live credential stores (`.env` is the suffix).
+
+    A dotenv name is a template only when the marker is its LAST component: `.env.sample.local`
+    is a live file.
     """
     lower = basename.lower()
     if lower.endswith(_HARD_SECRET_EXTS):
         return False
+    if lower.startswith(".env"):
+        return lower.rsplit(".", 1)[-1] in _TEMPLATE_MARKERS
     # Marker before .env does not exempt — example.env / prod.template.env are real.
     if lower.endswith(".env"):
         return False
@@ -168,12 +176,22 @@ class CredentialMatch:
 # Backslashes are separators only in a path that is Windows-shaped as a whole; elsewhere they are
 # plain characters (`Rails\.env` is one odd name, not a folder and a dotenv file).
 _WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\)")
+# A path given to a tool (Read, --body-file) is judged more strictly: relative Windows forms and
+# any path with two backslashes count too. Shell tokens use the narrow form.
+_WINDOWS_PATH_STRICT = re.compile(r"^(?:[A-Za-z]:\\|\\\\|~\\|\.{1,2}\\|[^\\]*\\[^\\]*\\)")
 
 
-def _path_segments(path_str: str) -> list[str]:
-    if _WINDOWS_PATH.match(path_str):
+def _path_segments(path_str: str, strict: bool = True) -> list[str]:
+    if (_WINDOWS_PATH_STRICT if strict else _WINDOWS_PATH).match(path_str):
         path_str = path_str.replace("\\", "/")
-    return [s for s in path_str.split("/") if s]
+    segments: list[str] = []
+    for part in path_str.split("/"):
+        if part == "..":
+            if segments:
+                segments.pop()
+        elif part and part != ".":
+            segments.append(part)
+    return segments
 
 
 def _folder_or_key_rule(segments: list[str], basename: str) -> str | None:
@@ -225,8 +243,12 @@ def _keyword_match(segments: list[str], is_source_file: bool, name: str) -> Cred
     return folder_hit
 
 
-def credential_match(path_str: str) -> CredentialMatch | None:
+@lru_cache(maxsize=4096)
+def credential_match(path_str: str, strict: bool = True) -> CredentialMatch | None:
     """Return the rule that makes path_str a credential, or None.
+
+    `strict` is for paths given to a tool: relative Windows forms also count as Windows paths.
+    Shell tokens pass strict=False.
 
     Checks (in order):
     1. Credential folders and SSH private keys. A path ending in `.ssh`, `.aws` or `.gnupg` is
@@ -242,7 +264,7 @@ def credential_match(path_str: str) -> CredentialMatch | None:
     """
     if not path_str:
         return None
-    segments = _path_segments(path_str)
+    segments = _path_segments(path_str, strict)
     if not segments:
         return None
 
@@ -291,3 +313,58 @@ def credential_match(path_str: str) -> CredentialMatch | None:
 def is_credential_path(path_str: str) -> bool:
     """Return True if path_str refers to a credential file. See credential_match."""
     return credential_match(path_str) is not None
+
+
+GLOB_CHARS = "*?[{"
+_MAX_GLOB_LENGTH = 512
+_MAX_GLOB_EXPANSIONS = 64
+_INNERMOST_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+# Names a glob must not be able to match. Short on purpose: one sample per kind of secret file.
+_SECRET_SAMPLES = (
+    ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "x.pem", "x.key", "x.p12",
+    "credentials", "credentials.json", "secrets.yml", ".netrc", ".npmrc", ".pypirc", ".pgpass",
+)
+# `*.json`, `*.yml` and the like are everyday globs; only the key and keystore extensions count.
+_PLAIN_EXTENSION_GLOB = re.compile(r"^[*?]+(\.\w+)$")
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    done: list[str] = []
+    todo = [pattern]
+    while todo and len(done) < _MAX_GLOB_EXPANSIONS:
+        current = todo.pop()
+        match = _INNERMOST_BRACES.search(current)
+        if match is None:
+            done.append(current)
+            continue
+        head, tail = current[:match.start()], current[match.end():]
+        todo.extend(head + alt + tail for alt in match.group(1).split(","))
+    return done
+
+
+def _glob_can_match_secret(base: str) -> bool:
+    if sum(1 for ch in base if ch not in "*?[]{}.") < 2:
+        return False
+    plain = _PLAIN_EXTENSION_GLOB.match(base)
+    if plain and plain.group(1).lower() not in _HARD_SECRET_EXTS:
+        return False
+    return any(
+        fnmatchcase(sample, base)
+        for sample in _SECRET_SAMPLES
+        if not (sample.startswith(".") and base[0] in "*?[")  # a shell `*` does not match a leading dot
+    )
+
+
+def glob_credential_match(pattern: str) -> CredentialMatch | None:
+    """Return a match when a glob (braces included) could name a credential file, or None.
+
+    Only the last path part is tested, against a short list of sample secret names. A glob with
+    fewer than two literal characters (`*`, `*.*`) never matches.
+    """
+    if not pattern or len(pattern) > _MAX_GLOB_LENGTH or not any(ch in pattern for ch in GLOB_CHARS):
+        return None
+    for expanded in _expand_braces(pattern):
+        base = expanded.rsplit("/", 1)[-1]
+        if base and _glob_can_match_secret(base):
+            return CredentialMatch("glob can match a secret file", "named", base)
+    return None
