@@ -95,6 +95,14 @@ def _guard_credentials() -> None:
         print(f"credential-guard: stdin parse error ({exc})", file=sys.stderr)
         return
 
+    if not isinstance(payload, dict):
+        # Valid JSON that is not an object: the tool cannot be known, so fail closed.
+        print(json.dumps(_deny_payload(
+            "Credential guard: evaluation error — denying as a precaution; "
+            "remove the guard hook from settings.json to override."
+        )))
+        return
+
     tool_name = payload.get("tool_name", "")
     tool_input = payload.get("tool_input", {})
     permission_mode = payload.get("permission_mode")

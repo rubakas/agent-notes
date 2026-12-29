@@ -19,6 +19,7 @@ import re
 import shlex
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from typing import Optional
 
 from ...services.sensitive_paths import (  # noqa: F401 — re-exported for the hook package and its tests
@@ -33,6 +34,7 @@ from ...services.sensitive_paths import (  # noqa: F401 — re-exported for the 
     _is_template_file,
     _keyword_in_segment,
     credential_match,
+    glob_credential_match,
     is_credential_path,
 )
 from ._shell import Segment, command_words, split_heredocs, split_segments
@@ -90,12 +92,33 @@ def _strip_token_punctuation(token: str) -> str:
     return token.strip("<>()'\"`")
 
 
+# A name with none of these cannot be a credential path: it has no dot or slash and holds no keyword
+# or key name. Checked first because most candidates of a long line are plain words.
+_NAME_HINTS = ("credential", "secret", "token", "apikey", "auth-key", "private-key", "id_", "ssh_host")
+
+
+def _may_be_credential(c: str) -> bool:
+    if "." in c or "/" in c or "\\" in c:
+        return True
+    lower = c.lower()
+    return any(hint in lower for hint in _NAME_HINTS)
+
+
 def _candidate_finding(candidate: str, from_assignment: bool = False) -> Optional[Finding]:
     c = _strip_token_punctuation(candidate)
-    if not c or not _is_path_shaped(c):
+    if not c:
         return None
-    match = credential_match(c)
+    glob = glob_credential_match(c)
+    if glob is not None:
+        return Finding(glob, from_assignment or "=" in c)
+    if not _may_be_credential(c):
+        return None
+    match = credential_match(c, strict=False)
     if match is None:
+        return None
+    # A bare name that is a credential by name (secrets.staging, app.keystore) is a path whatever
+    # its extension looks like; a keyword guess needs the shape of a path.
+    if match.kind != "named" and not _is_path_shaped(c):
         return None
     return Finding(match, from_assignment or "=" in c)
 
@@ -130,17 +153,19 @@ def _scan_token(token: str, in_code: bool = False) -> list[Finding]:
     if _TOKEN_SPLIT.search(cleaned):
         bases.extend(_TOKEN_SPLIT.split(cleaned))
 
-    candidates: list[tuple[str, bool]] = []
+    # Every candidate of a key=value token may hold part of the value, so none may be shown.
+    assigned = "=" in cleaned
+    candidates: list[str] = []
     for base in bases:
-        candidates.append((base, False))
+        candidates.append(base)
         if ":" in base:
-            candidates.extend((part, False) for part in base.split(":"))
-    if "=" in cleaned and not inline and not in_code:
+            candidates.extend(base.split(":"))
+    if assigned and not inline and not in_code:
         value = cleaned.partition("=")[2]
         if not re.search(r"\s", value):
-            candidates.append((value, True))
+            candidates.append(value)
 
-    found = (_candidate_finding(c, assigned) for c, assigned in candidates)
+    found = (_candidate_finding(c, assigned) for c in dict.fromkeys(candidates))
     return [f for f in found if f is not None]
 
 
@@ -175,7 +200,7 @@ def _command_contains_credential_path(command: str) -> bool:
 def _windows_findings(command: str) -> list[Finding]:
     found = []
     for hit in _WINDOWS_PATH_IN_TEXT.findall(command):
-        match = credential_match(hit)
+        match = credential_match(hit, strict=False)
         if match is not None:
             found.append(Finding(match))
     return found
@@ -185,7 +210,22 @@ def _windows_findings(command: str) -> list[Finding]:
 # Code rule: inline code and heredoc bodies of interpreters, jq, sed, awk
 # ---------------------------------------------------------------------------
 
-_STRING_LITERAL = re.compile(r"""'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)\"""")
+def _string_literals(code: str) -> list[str]:
+    """The text inside '…' and "…" in one pass. An unterminated literal runs to the end."""
+    literals: list[str] = []
+    i = 0
+    n = len(code)
+    while i < n:
+        quote = code[i]
+        if quote not in "'\"":
+            i += 1
+            continue
+        j = i + 1
+        while j < n and code[j] != quote:
+            j += 2 if code[j] == "\\" else 1
+        literals.append(code[i + 1:min(j, n)])
+        i = j + 1
+    return literals
 
 
 def _code_findings(code: str) -> list[Finding]:
@@ -194,8 +234,7 @@ def _code_findings(code: str) -> list[Finding]:
     So `open('.env')` and `x.pem` are caught while `user.token` and `/token|password/i` are not.
     """
     found: list[Finding] = []
-    for m in _STRING_LITERAL.finditer(code):
-        literal = m.group(1) if m.group(1) is not None else m.group(2)
+    for literal in _string_literals(code):
         for piece in literal.split():
             found.extend(_scan_token(piece, in_code=True))
     for piece in _TOKEN_SPLIT.split(code):
@@ -270,7 +309,7 @@ _AWK = _ScriptSpec(
 _SCRIPT_TOOLS = {"jq": _JQ, "sed": _SED, "awk": _AWK, "gawk": _AWK, "mawk": _AWK}
 
 _INTERPRETER = re.compile(r"^(python[\d.]*|ruby|node|perl|php|deno|bun)$")
-_CODE_FLAGS = frozenset({"-c", "-e", "-E", "-r", "--eval"})
+_CODE_FLAGS = frozenset({"-c", "-e", "-r", "--eval"})
 _CLUSTER_WITH_E = re.compile(r"^-[A-Za-z]*e$")
 
 
@@ -283,7 +322,11 @@ def _inline_code(name: str, args: list[str]) -> tuple[list[str], list[str]]:
     while i < n:
         tok = args[i]
         i += 1
-        is_flag = tok in _CODE_FLAGS or (name in ("perl", "ruby") and _CLUSTER_WITH_E.match(tok))
+        is_flag = (
+            tok in _CODE_FLAGS
+            or (name == "perl" and tok == "-E")
+            or (name in ("perl", "ruby") and _CLUSTER_WITH_E.match(tok))
+        )
         if is_flag and i < n:
             codes.append(args[i])
             i += 1
@@ -573,35 +616,59 @@ def _echo_checks(args: list[str]) -> list[tuple[str, str]]:
     return []
 
 
-_METADATA_COMMANDS = frozenset({"test", "[", "[[", "ls", "stat", "file", "find"})
+_METADATA_COMMANDS = frozenset({"test", "[", "[[", "ls", "stat"})
 _FIND_ACTIONS = frozenset({
     "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+    "-files0-from",
 })
+# `file` reads file names or magic rules from files with -f and -m: both echo lines in errors.
+_FILE_SHORT_FLAGS = frozenset("biILhnNprszZkE")
+_FILE_LONG_FLAGS = frozenset({
+    "--brief", "--mime", "--mime-type", "--mime-encoding", "--dereference", "--no-dereference",
+    "--keep-going", "--special-files", "--uncompress", "--preserve-date",
+})
+
+
+def _is_file_metadata(args: list[str]) -> bool:
+    for tok in args:
+        if tok == "--":
+            return True
+        if tok.startswith("--"):
+            if tok not in _FILE_LONG_FLAGS:
+                return False
+        elif tok.startswith("-") and len(tok) > 1 and not set(tok[1:]) <= _FILE_SHORT_FLAGS:
+            return False
+    return True
 
 
 def _is_metadata(name: str, args: list[str]) -> bool:
     """Commands that report existence or names but never file contents."""
     if name == "find":
         return not _FIND_ACTIONS.intersection(args)
+    if name == "file":
+        return _is_file_metadata(args)
     return name in _METADATA_COMMANDS or _is_git_metadata(name, args)
 
 
-_CREDENTIAL_DIR_NAMES = frozenset({".ssh", ".aws", ".gnupg"})
+_CREDENTIAL_DIR_NAMES = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".docker"})
 
 
 def _credential_dir_in(args: list[str]) -> str:
     """Return the credential folder named in a cd target, or ''."""
     for arg in args:
-        for part in re.split(r"[\\/]", arg):
-            if part.lower() in _CREDENTIAL_DIR_NAMES:
+        parts = [p.lower() for p in re.split(r"[\\/]", arg)]
+        for i, part in enumerate(parts):
+            if part in _CREDENTIAL_DIR_NAMES:
                 return part
+            if part == ".config" and parts[i + 1:i + 2] == ["gh"]:
+                return ".config/gh"
     return ""
 
 
 def _segment_checks(name: str, args: list[str], data_ok: bool, piped_out: bool) -> list[tuple[str, str]]:
     """What to check in one segment: ("arg", token) is scanned as a file operand and
     ("code", text) by the code rule. Whatever is left out is exempt."""
-    if name in ("echo", "printf") and data_ok and not piped_out:
+    if name in ("echo", "printf") and data_ok and not piped_out and not _stores_into_variable(name, args):
         return _echo_checks(args)
     if name in _GREP_SPECS:
         return _grep_checks(_GREP_SPECS[name], args)
@@ -614,7 +681,21 @@ def _segment_checks(name: str, args: list[str], data_ok: bool, piped_out: bool) 
         codes, args = _inline_code(name, args)
     elif name in _SCRIPT_TOOLS:
         codes, args = _split_program(_SCRIPT_TOOLS[name], args)
-    return [("code", c) for c in codes] + _arg_checks(_drop_excludes(args))
+    operands = [o for c in codes for o in _sed_file_operands(c)] if name == "sed" else []
+    return [("code", c) for c in codes] + _arg_checks(operands + _drop_excludes(args))
+
+
+# sed commands that read or write a named file: r, R, w, W and e (which runs a command).
+_SED_FILE_COMMAND = re.compile(r"(?:^|[\s;{}!])\d*[rRwWe]\s*([^\s;}]+)")
+
+
+def _sed_file_operands(script: str) -> list[str]:
+    return _SED_FILE_COMMAND.findall(script)
+
+
+def _stores_into_variable(name: str, args: list[str]) -> bool:
+    """`printf -v var text` keeps its text for a later command to use as a file name."""
+    return name == "printf" and bool(args) and args[0].startswith("-v")
 
 
 def _git_checks(args: list[str], data_ok: bool) -> list[tuple[str, str]]:
@@ -638,7 +719,7 @@ _EVALUATORS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "so
 # Commands that only store or print the text of a heredoc.
 _HEREDOC_SINKS = frozenset({
     "cat", "tee", "git", "gh", "glab", "wc", "sort", "uniq", "head", "tail", "tr", "base64",
-    "echo", "printf", "cd", "mail", "mailx",
+    "echo", "printf", "cd", "mkdir", "touch", "mail", "mailx",
 })
 _SUBSTITUTION_MARKERS = ("$(", "`", "<(", ">(")
 
@@ -646,20 +727,64 @@ _SUBSTITUTION_MARKERS = ("$(", "`", "<(", ">(")
 @dataclass(frozen=True)
 class _ParsedSegment:
     segment: Segment
-    tokens: list[str]
+    tokens: list[str]          # without redirects
+    raw: list[str]             # as the shell split them
     name: str
     args: list[str]
+    word: str                  # the command word as written (may hold a path)
+    targets: list[str]         # redirect targets
+    herestrings: list[str]
+    writes: bool
+    unsure: bool               # a quoted `<` or `>`: redirects cannot be told from text
+
+
+_REDIRECT_TOKEN = re.compile(r"^(?:\d*|&)(<<<|<<-?|<>|>>|>\||>&|<&|>|<)(.*)$", re.DOTALL)
+
+
+def _split_redirects(tokens: list[str]) -> tuple[list[str], list[str], list[str], bool]:
+    """Pull redirects out of a token list: (other tokens, targets, here-string words, writes)."""
+    kept: list[str] = []
+    targets: list[str] = []
+    herestrings: list[str] = []
+    writes = False
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        i += 1
+        match = _REDIRECT_TOKEN.match(tok)
+        if match is None:
+            kept.append(tok)
+            continue
+        op, target = match.groups()
+        if not target and i < n:
+            target = tokens[i]
+            i += 1
+        if op in ("<&", ">&") and (target.isdigit() or target == "-"):
+            continue  # fd duplication, not a file
+        if op == "<<<":
+            herestrings.append(target)
+        elif not op.startswith("<<"):
+            targets.append(target)
+            writes = writes or op != "<"
+    return kept, targets, herestrings, writes
 
 
 def _parse_segments(segments: list[Segment]) -> Optional[list[_ParsedSegment]]:
     parsed = []
     for seg in segments:
         try:
-            tokens = shlex.split(seg.text)
+            raw = shlex.split(seg.text)
         except ValueError:
             return None
+        unsure = any("<" in lit or ">" in lit for lit in _string_literals(seg.text))
+        if unsure:
+            tokens, targets, herestrings, writes = raw, [], [], ">" in seg.text
+        else:
+            tokens, targets, herestrings, writes = _split_redirects(raw)
         name, args = command_words(tokens)
-        parsed.append(_ParsedSegment(seg, tokens, name, args))
+        word = tokens[len(tokens) - len(args) - 1] if name else ""
+        parsed.append(_ParsedSegment(seg, tokens, raw, name, args, word, targets, herestrings, writes, unsure))
     return parsed
 
 
@@ -673,34 +798,44 @@ def _run_checks(checks: list[tuple[str, str]]) -> list[Finding]:
 def _substitution_texts(body: str) -> list[str]:
     """The commands inside `$(…)` and backticks: all an unquoted heredoc can run."""
     texts = re.findall(r"`([^`]*)`", body)
-    start = body.find("$(")
-    while start != -1:
-        depth = 1
-        end = start + 2
-        while end < len(body) and depth:
-            depth += (body[end] == "(") - (body[end] == ")")
-            end += 1
-        texts.append(body[start + 2:end - 1 if depth == 0 else end])
-        start = body.find("$(", start + 2)
+    depth = 0
+    start = 0
+    # One pass; only the outermost substitutions are kept, since scanning one covers those inside.
+    for m in re.finditer(r"\$\(|\)", body):
+        if m.group() == "$(":
+            if depth == 0:
+                start = m.end()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                texts.append(body[start:m.start()])
+    if depth:
+        texts.append(body[start:])
     return texts
 
 
-def _owner_commands(text: str, line: int) -> Optional[list[str]]:
-    """Names of the commands on the line that holds a heredoc operator, or None if unsure."""
-    lines = text.split("\n")
-    if line >= len(lines):
+@lru_cache(maxsize=256)
+def _owner_commands(line: Optional[str]) -> Optional[tuple[str, ...]]:
+    """Names of the commands on the line that holds a heredoc operator, or None if unsure.
+
+    A line that goes on (ends in a pipe, `&&`, `||` or a backslash) hands the body to a command
+    on a later line, so it is not understood.
+    """
+    if line is None or line.rstrip().endswith(("|", "&&", "\\")):
         return None
-    segments = split_segments(lines[line])
+    segments = split_segments(line)
     parsed = _parse_segments(segments) if segments else None
     if parsed is None:
         return None
-    return [p.name for p in parsed]
+    return tuple(p.name for p in parsed)
 
 
 def _heredoc_findings(text: str, heredocs: list, evaluator: bool, data_ok: bool) -> list[Finding]:
     found: list[Finding] = []
+    lines = text.split("\n")
     for heredoc in heredocs:
-        owners = _owner_commands(text, heredoc.owner_line)
+        owners = _owner_commands(lines[heredoc.owner_line] if heredoc.owner_line < len(lines) else None)
         if owners is None or evaluator or _EVALUATORS.intersection(owners):
             found.extend(_conservative_findings(heredoc.body))
         elif any(_INTERPRETER.match(o) for o in owners):
@@ -715,45 +850,93 @@ def _heredoc_findings(text: str, heredocs: list, evaluator: bool, data_ok: bool)
     return found
 
 
-def _assess_segments(parsed: list[_ParsedSegment], data_ok: bool) -> list[Finding]:
+@dataclass(frozen=True)
+class _Line:
+    """What is true of the whole line, and so limits what a segment may be exempt from."""
+
+    data_ok: bool      # text is data: no evaluator, no substitution, nothing written then run
+    skip_ok: bool      # metadata commands may be skipped
+    group_piped: bool  # a `( … ) |` or `{ … } |` makes every segment piped
+
+
+def _assess_segments(parsed: list[_ParsedSegment], line: _Line) -> list[Finding]:
     found: list[Finding] = []
     cd_folder = ""
     cd_count = 0
     metadata_count = 0
     for p in parsed:
         seg = p.segment
-        if seg.uncertain:
-            found.extend(_scan_tokens(p.tokens))
+        if seg.uncertain or p.unsure:
+            found.extend(_scan_tokens(p.raw))
             continue
-        if not seg.piped_out and _is_metadata(p.name, p.args):
+        piped = seg.piped_out or line.group_piped
+        if line.skip_ok and not piped and not p.writes and _is_metadata(p.name, p.args):
             metadata_count += 1
             continue
+        found.extend(_run_checks(_arg_checks(p.targets)))
         if p.name in ("cd", "pushd") and _credential_dir_in(p.args):
             cd_folder = cd_folder or _credential_dir_in(p.args)
             cd_count += 1
             continue
         found.extend(_scan_tokens(p.tokens[:len(p.tokens) - len(p.args)]))
-        found.extend(_run_checks(_segment_checks(p.name, p.args, data_ok, seg.piped_out)))
+        found.extend(_run_checks(_segment_checks(p.name, p.args, line.data_ok, piped)))
     if cd_folder and len(parsed) > cd_count + metadata_count:
         found.append(Finding(CredentialMatch("cd into credential folder", "named", cd_folder)))
     return found
+
+
+_MAX_COMMAND_LENGTH = 65536
+_TOO_LONG = Finding(CredentialMatch("command too long to check", "named", ""), conservative=True)
+# `name()` and `function name` redefine a command; `alias` too. Nothing on such a line can be trusted.
+_FUNCTION_OR_ALIAS = re.compile(r"(?:^|[\s;&|(){}])(?:[\w.:-]+\s*\(\s*\)|(?:function|alias)\s)")
+_GROUP_PIPE = re.compile(r"[)}]\s*\|(?!\|)")
+_ENV_SPLIT_OPTION = re.compile(r"^(?:--split-string|-[A-Za-z]*S)")
+
+
+def _env_splits_string(tokens: list[str]) -> bool:
+    """`env -S 'text'` runs text as a command line."""
+    seen_env = False
+    for tok in tokens:
+        if tok.rsplit("/", 1)[-1] == "env":
+            seen_env = True
+        elif seen_env and _ENV_SPLIT_OPTION.match(tok):
+            return True
+    return False
+
+
+def _conservative_line(command: str, found: list[Finding]) -> list[Finding]:
+    return [replace(f, conservative=True) for f in found] + _conservative_findings(command)
 
 
 def _assess_command(command: str) -> list[Finding]:
     """Every credential a Bash line may expose, judged command by command."""
     if not command:
         return []
+    if len(command) > _MAX_COMMAND_LENGTH:
+        return [_TOO_LONG]
     found = _windows_findings(command)
+    # `$'…'` quoting and redefined commands are not understood: the whole line is scanned.
+    if "$'" in command or _FUNCTION_OR_ALIAS.search(command):
+        return _conservative_line(command, found)
     split = split_heredocs(command)
     segments = split_segments(split[0]) if split is not None else None
     parsed = _parse_segments(segments) if segments is not None else None
-    if split is None or parsed is None:
-        return found + _conservative_findings(command)
+    if split is None or parsed is None or any(_env_splits_string(p.raw) for p in parsed):
+        return _conservative_line(command, found)
 
     text, heredocs = split
-    evaluator = bool(_EVALUATORS.intersection(p.name for p in parsed)) or "env -S" in text
-    data_ok = not evaluator and not any(m in text for m in _SUBSTITUTION_MARKERS)
-    found.extend(_assess_segments(parsed, data_ok))
+    evaluator = bool(_EVALUATORS.intersection(p.name for p in parsed))
+    last_argument = "$_" in text or "${_}" in text
+    stores_then_runs = any(p.writes or p.name == "tee" for p in parsed) and any("/" in p.word for p in parsed)
+    data_ok = not (
+        evaluator or last_argument or stores_then_runs or any(m in text for m in _SUBSTITUTION_MARKERS)
+    )
+    line = _Line(data_ok, not (evaluator or last_argument), bool(_GROUP_PIPE.search(text)))
+    found.extend(_assess_segments(parsed, line))
+    if evaluator:
+        for p in parsed:
+            for word in p.herestrings:
+                found.extend(_conservative_findings(word))
     found.extend(_heredoc_findings(text, heredocs, evaluator, data_ok))
     return found
 
@@ -809,11 +992,24 @@ def _decide(findings: list[Finding], advice: str, permission_mode: Optional[str]
         return None
     strong = [f for f in findings if not _is_weak(f)]
     shown = (strong or findings)[0]
-    what = "an assignment value" if shown.from_assignment else f'"{shown.match.name}"'
-    reason = f"Credential guard: matched {what} ({shown.match.rule}). {advice}"
+    if shown.match.name:
+        what = "an assignment value" if shown.from_assignment else f'"{shown.match.name}"'
+        reason = f"Credential guard: matched {what} ({shown.match.rule}). {advice}"
+    else:
+        reason = f"Credential guard: {shown.match.rule}. Split it into smaller commands."
     if strong or permission_mode not in _ASK_MODES:
         return _deny_payload(reason)
     return _ask_payload(reason)
+
+
+def _grep_tool_findings(path: str, glob: str) -> list[Finding]:
+    """The Grep tool names a folder and a glob apart: check each, and the two joined
+    (`.docker` + `config.json` is `.docker/config.json`)."""
+    candidates = [path, glob]
+    if path and glob:
+        candidates.append(f"{path.rstrip('/')}/{glob}")
+    matches = [credential_match(c) or glob_credential_match(c) for c in candidates]
+    return [Finding(m) for m in matches if m]
 
 
 def evaluate_credential_access(
@@ -830,6 +1026,12 @@ def evaluate_credential_access(
     The reason names the matched file name and rule, never a full path, a command or a code body.
 
     Deny cases:
+      - Read tool: file_path matches a credential pattern
+      - Bash tool: a command on the line may expose a credential path
+      - Grep tool: path or glob (alone or joined) targets a credential path, or the glob could
+        match a credential file
+
+    Allow cases:
       - Read of non-credential paths (and .env.example/.env.sample templates)
       - Bash with no credential path in a position that reads it
       - Grep on non-credential paths
@@ -858,9 +1060,8 @@ def evaluate_credential_access(
     if tool_name == "Grep":
         # Grep can surface file contents; deny when path/glob targets a credential.
         # tool_input fields used by Claude Code's Grep: "path" and/or "glob".
-        matches = [credential_match(tool_input.get(field, "")) for field in ("path", "glob")]
         return _decide(
-            [Finding(m) for m in matches if m],
+            _grep_tool_findings(tool_input.get("path") or "", tool_input.get("glob") or ""),
             "Credential file contents must not be surfaced.",
             permission_mode,
         )
