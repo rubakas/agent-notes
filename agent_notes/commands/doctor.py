@@ -105,7 +105,7 @@ def _check_wip_components() -> None:
 def _check_session_hook(scope: str, issues: list, fix_actions: list | None = None) -> None:
     """Check that the Claude Code SessionStart hook is registered in settings.json."""
     from ..services.settings_writer import has_hook
-    from ..services.installer import _session_hook_paths
+    from ..services.installer import _session_hook_paths, _legacy_hook_command
     from ..domain.diagnostics import Issue
 
     try:
@@ -130,7 +130,9 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
         settings_path, _context_file, hook_command = _session_hook_paths(backend, scope)
         if not settings_path.exists():
             continue
-        if not has_hook(settings_path, "SessionStart", hook_command):
+        legacy = _legacy_hook_command(backend, scope)
+        if not (has_hook(settings_path, "SessionStart", hook_command)
+                or legacy and has_hook(settings_path, "SessionStart", legacy)):
             issues.append(Issue(
                 "missing_hook",
                 str(settings_path),

@@ -43,6 +43,7 @@ from .install_plan import (
     _plan_component,
     _hooks_filename,
     _session_hook_paths,
+    _legacy_hook_command,
     _plan_session_hook,
     plan_install,
 )
@@ -287,7 +288,7 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
         print(f"Installing {backend.label} SessionStart hook ...")
     write_context(context_file, agents, version, skills,
                   root=Path.cwd() if scope == "local" else None)
-    install_hook(settings_path, "SessionStart", hook_command)
+    install_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
 
     # Memory hooks — backends that support stop_hook
     if backend.supports("stop_hook"):
@@ -344,7 +345,7 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
 
     print(f"Removing {backend.label} SessionStart hook ...")
     context_file.unlink(missing_ok=True)
-    remove_hook(settings_path, "SessionStart", hook_command)
+    remove_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
 
     if backend.supports("stop_hook"):
         uninstall_memory_hooks(settings_path)

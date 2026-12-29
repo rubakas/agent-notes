@@ -22,7 +22,7 @@ def _session_discover() -> None:
             for cli_name, backend_state in scope_state.clis.items():
                 local_dir = backend_state.local_dir_override or default_local_dirs.get(cli_name, ".claude")
                 context_file = Path(local_dir) / "agent-notes-context.md"
-                if context_file.exists():
+                if context_file.is_file() and not context_file.is_symlink():
                     label = scope_state.profile_label or "default"
                     print(f"<!-- agent-notes profile: {label} -->")
                     print(context_file.read_text(encoding="utf-8"))
