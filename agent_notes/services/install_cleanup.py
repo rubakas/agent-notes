@@ -9,6 +9,7 @@ Anything doubtful is kept: removal re-checks ownership at the moment it deletes.
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -231,9 +232,12 @@ def stale_placements(old: Optional[ScopeState], scope: str, project_path: Option
     """The paths to remove. Reads the disk, writes nothing."""
     if old is None:
         return []
-    kept = {_key(Path(t)) for t in new_targets}
+    targets = [Path(t) for t in new_targets]
+    kept = {_key(t) for t in targets}
+    placed = _entry_ids(targets)   # the same entry under another spelling of its folder
     return [stale for key, (cli, stale) in sorted(_owned(old, scope, project_path, registry).items())
-            if key not in kept and not is_claimed(stale.path, cli, claims)]
+            if key not in kept and not _entry_ids([stale.path]) & placed
+            and not is_claimed(stale.path, cli, claims)]
 
 
 def planned_stale(snapshot: Optional[State], scope: str, project_path: Optional[Path], label: str,
@@ -320,7 +324,32 @@ def deletion_guard(state: Optional[State], registry, cwd: Path) -> Callable[[Pat
 
 def home_claimed(backend, scope: str, project_path: Optional[Path], claims: Claims) -> bool:
     """True when another install lists this CLI under the same home: the hook there is theirs too."""
-    return _key(_home(backend, scope, project_path)) in claims.homes.get(backend.name, set())
+    home = _home(backend, scope, project_path)
+    return any(_same_directory(home, Path(other)) for other in claims.homes.get(backend.name, set()))
+
+
+def _same_directory(a: Path, b: Path) -> bool:
+    """True when *a* and *b* are one directory, however they are spelled: through a symlink,
+    or in another case on a filesystem that ignores it."""
+    try:
+        if os.path.samefile(a, b):
+            return True
+    except (OSError, ValueError):
+        pass
+    return _key(a) == _key(b)
+
+
+def _entry_ids(paths: Iterable[Path]) -> set[tuple[int, int]]:
+    """(device, inode) of the directory entries themselves: a link is not followed, so two
+    links to one source stay two entries."""
+    ids = set()
+    for path in paths:
+        try:
+            info = os.lstat(path)
+        except (OSError, ValueError):
+            continue
+        ids.add((info.st_dev, info.st_ino))
+    return ids
 
 
 def dropped_hook_backends(old: Optional[ScopeState], new_clis: Iterable[str], scope: str,
@@ -343,7 +372,7 @@ def dropped_hook_backends(old: Optional[ScopeState], new_clis: Iterable[str], sc
             if new_states[cli] is None:
                 continue
             moved_to = with_recorded_overrides(registry.get(cli), new_states[cli])
-            if _key(_home(moved_to, scope, project_path)) == _key(_home(backend, scope, project_path)):
+            if _same_directory(_home(moved_to, scope, project_path), _home(backend, scope, project_path)):
                 continue
         if home_claimed(backend, scope, project_path, claims):
             continue
@@ -351,6 +380,31 @@ def dropped_hook_backends(old: Optional[ScopeState], new_clis: Iterable[str], sc
             backend = backend.with_local_dir(str(_home(backend, scope, project_path)))
         dropped.append(backend)
     return dropped
+
+
+def drop_old_hook_spellings(old: Optional[ScopeState], new: ScopeState, scope: str,
+                            project_path: Optional[Path], registry) -> None:
+    """A home that kept its directory but changed its spelling now holds two SessionStart
+    hooks, one per spelling: remove the old one. Everything else there is the new install's."""
+    from .install_plan import _session_hook_paths
+    from .settings_writer import remove_hook
+
+    for cli, bs in (old.clis.items() if old is not None else ()):
+        if cli not in new.clis:
+            continue
+        try:
+            before = _effective(registry.get(cli), bs, scope, project_path)
+        except KeyError:
+            continue
+        if before is None or not before.supports("session_hook"):
+            continue
+        after = with_recorded_overrides(registry.get(cli), new.clis[cli])
+        if not _same_directory(_home(before, scope, project_path), _home(after, scope, project_path)):
+            continue
+        settings_path, _context, command = _session_hook_paths(after, scope)
+        old_command = _session_hook_paths(before, scope)[2]
+        if old_command != command and settings_path.exists():
+            remove_hook(settings_path, "SessionStart", old_command)
 
 
 def remove_dropped_hooks(backends: Iterable, scope: str, old: Optional[ScopeState] = None) -> None:

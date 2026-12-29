@@ -146,6 +146,7 @@ def commit_install(new_state, snapshot, scope: str, project_path, profile_label:
         removed = cleanup.remove_stale(stale)
         cleanup.remove_dropped_hooks(
             cleanup.dropped_hook_backends(old, new.clis, scope, project_path, claims, registry), scope, old)
+        cleanup.drop_old_hook_spellings(old, new, scope, project_path, registry)
         cleanup.prune_empty(cleanup.prunable_dirs(old, scope, project_path, registry))
     except OSError as e:
         print(f"Error: the install was placed but could not remove the old install's files "
