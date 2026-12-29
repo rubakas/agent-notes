@@ -325,21 +325,26 @@ def home_claimed(backend, scope: str, project_path: Optional[Path], claims: Clai
 
 def dropped_hook_backends(old: Optional[ScopeState], new_clis: Iterable[str], scope: str,
                           project_path: Optional[Path], claims: Claims, registry) -> list:
-    """The CLIs the new install no longer covers whose session hook (and context
-    file) is ours to remove: not when another install still uses the same home."""
+    """The CLIs whose session hook (and context file) is ours to remove from the old home: those
+    the new install no longer covers, and those whose home moved (*new_clis* is then the new
+    install's {cli: BackendState}). Not when another install still uses that home."""
     if old is None:
         return []
-    kept = set(new_clis)
+    new_states = new_clis if isinstance(new_clis, dict) else dict.fromkeys(new_clis)
     dropped = []
     for cli, bs in old.clis.items():
-        if cli in kept:
-            continue
         try:
             backend = _effective(registry.get(cli), bs, scope, project_path)
         except KeyError:
             continue
         if backend is None or not backend.supports("session_hook"):
             continue
+        if cli in new_states:
+            if new_states[cli] is None:
+                continue
+            moved_to = with_recorded_overrides(registry.get(cli), new_states[cli])
+            if _key(_home(moved_to, scope, project_path)) == _key(_home(backend, scope, project_path)):
+                continue
         if home_claimed(backend, scope, project_path, claims):
             continue
         if scope == "local":
