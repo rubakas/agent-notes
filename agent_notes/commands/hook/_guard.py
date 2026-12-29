@@ -48,7 +48,7 @@ from ._shell import (
 
 # Shell/quote/paren punctuation used to decompose compound tokens (e.g. the
 # single shlex token "cat credentials.toml" inside a -c argument).
-_TOKEN_SPLIT = re.compile(r"""[\s()'"<>|;&`]+""")
+_TOKEN_SPLIT = re.compile(r"""[\s()'"<>|;&`,]+""")
 _SHELL_META = re.compile(r"""[()'"<>|;&`]""")
 _FILE_EXTENSION = re.compile(r"\.\w{1,6}$")
 # Suffixes longer than six characters that still name a secret file (secrets.staging, app.keystore).
@@ -674,6 +674,9 @@ def _segment_checks(name: str, args: list[str], data_ok: bool, piped_out: bool) 
     ("code", text) by the code rule. Whatever is left out is exempt."""
     if name in ("echo", "printf") and data_ok and not piped_out and not _stores_into_variable(name, args):
         return _echo_checks(args)
+    if name in ("echo", "printf"):
+        # printf and `echo -e` turn `\\0` and `\\n` into separators: `.env\\0` is the name `.env`.
+        args = args + [piece for a in args for piece in re.split(r"\\[0-9a-z]*", a) if piece and piece != a]
     if name in _GREP_SPECS:
         return _grep_checks(_GREP_SPECS[name], args)
     if name == "git":
@@ -970,8 +973,8 @@ _NAME_READERS = frozenset({"read", "mapfile", "readarray"})
 # Commands that show, create or move a file without taking names out of it: naming a written
 # file in one of them does not make the file a list of names to use.
 _FILE_HANDLERS = frozenset({
-    "touch", "mkdir", "ls", "stat", "test", "[", "[[", "file", "chmod", "rm", "cd", "wc", "head",
-    "tail", "cat", "less", "more", "git", "mv", "cp", "echo", "printf",
+    "touch", "mkdir", "ls", "stat", "test", "[", "[[", "file", "chmod", "chown", "rm", "cd", "wc",
+    "head", "tail", "diff", "cmp", "cat", "less", "more", "git", "echo", "printf", "grep", "rg", "sed",
 })
 _MAX_EVALUATION_DEPTH = 2
 _ENV_SPLIT_OPTION = re.compile(r"^(?:--split-string|-[A-Za-z]*S)")
@@ -1075,20 +1078,31 @@ def _writes_then_uses(parsed: list[_ParsedSegment]) -> bool:
     names_written = set().union(*written)
     if any(_runs_programs(p, names_written) for p in parsed):
         return True
-    # Who names each file: as an argument, or as the source of a redirect (`done < l`).
-    by_argument: dict[str, set[int]] = {}
-    by_redirect: dict[str, set[int]] = {}
-    for j, p in enumerate(parsed):
-        if p.name in _FILE_HANDLERS:
-            continue
-        for name in _basenames([a for a in p.args if a not in p.written]):
-            by_argument.setdefault(name, set()).add(j)
-        for name in _basenames([a for a in p.targets if a not in p.written]):
-            by_redirect.setdefault(name, set()).add(j)
     for i, names in enumerate(written):
-        # `cat > f <<'E'` writes plain text; handing it to a command is item for the runner rule above.
-        sources = (by_redirect,) if parsed[i].name == "cat" else (by_argument, by_redirect)
-        if any(users.get(name, set()) - {i} for name in names for users in sources):
+        for j, p in enumerate(parsed):
+            if j != i and not _is_harmless_handler(p) and any(_mentions(p, name) for name in names):
+                return True
+    return False
+
+
+def _is_harmless_handler(p: _ParsedSegment) -> bool:
+    """A command that shows, creates or edits a file in place, without taking names or code out of it."""
+    if p.name not in _FILE_HANDLERS:
+        return False
+    if p.name == "sed":
+        return not any(a in ("-f", "--file") or a.startswith("--file=") or (a[:1] == "-" and a[1:2] != "-" and "f" in a)
+                       for a in p.args if a != "-i")
+    return not any(a.startswith("--files0-from") for a in p.args)
+
+
+def _mentions(p: _ParsedSegment, name: str) -> bool:
+    """True when any word of the command names the file: plain, `--opt=name` or attached as in `-Tname`."""
+    words = [a for a in p.args + p.targets if a not in p.written]
+    for word in words:
+        value = word.split("=", 1)[-1]
+        if value.rsplit("/", 1)[-1] == name:
+            return True
+        if word[:1] == "-" and word[1:2] != "-" and word.endswith(name):
             return True
     return False
 
