@@ -1,5 +1,6 @@
 """A local install writes nothing outside the project, whatever links the repository commits."""
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -132,3 +133,36 @@ def test_global_settings_still_follow_a_dotfile_link(world, tmp_path):
     installer._install_session_hook(claude.with_global_home(home), "global")
 
     assert "SessionStart" in json.loads((outside / "settings.json").read_text())["hooks"]
+
+
+@pytest.mark.parametrize("linked", [".claude", ".claude/rules"])
+def test_skipped_targets_are_not_recorded_as_installed(world, monkeypatch, linked):
+    from agent_notes.services import install_state_builder
+    from agent_notes.config import PKG_DIR
+    project, outside, claude = world
+    link = project / linked
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(outside)
+    monkeypatch.setattr(install_state_builder, "load_state", lambda: None)
+
+    state = install_state_builder.build_install_state(
+        "symlink", "local", PKG_DIR.parent, project_path=project.resolve(), selected_clis={"claude"})
+
+    [scope] = state.local_installs.values()
+    recorded = scope.clis["claude"].installed if "claude" in scope.clis else {}
+    targets = [item.target for items in recorded.values() for item in items.values()]
+    link_text = str(project.resolve() / linked) + "/"
+    assert not [t for t in targets if t.startswith(link_text)]
+    if linked == ".claude/rules":
+        assert recorded["agents"] and "rules" not in recorded
+
+
+def test_each_skipped_path_is_warned_about_once(world, capsys):
+    from agent_notes.services.fs import leaves_project
+    project, outside, claude = world
+    (project / ".claude").symlink_to(outside)
+
+    assert leaves_project(project / ".claude", "local")
+    assert leaves_project(Path(".claude"), "local")
+
+    assert capsys.readouterr().err.count("SKIP") == 1

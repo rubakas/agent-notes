@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from ..domain.state import State, ScopeState, BackendState, InstalledItem
+from ..services.fs import resolves_outside
 from ..services.install_ownership import tree_sha
 from ..services.state_store import load_state, now_iso, sha256_of, set_scope, get_scope
 
@@ -227,6 +228,16 @@ def build_install_state(
         if effective_backend.supports("subagent_caps"):
             backend_state.settings_env = _owned_env(
                 effective_backend, scope, _prior_env(state, scope, project_path, profile_label, backend.name))
+
+        if scope == "local":
+            # A target the install skipped because it resolves outside the project is not ours:
+            # recording it would claim whatever is there, such as the global install.
+            root = project_path or Path.cwd()
+            inside = {component: {name: item for name, item in items.items()
+                                  if not resolves_outside(Path(item.target).parent, root)}
+                      for component, items in backend_state.installed.items()}
+            backend_state.installed = {component: items for component, items in inside.items() if items}
+            backend_has_content = bool(backend_state.installed)
 
         if backend_has_content:
             clis[backend.name] = backend_state

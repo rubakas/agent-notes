@@ -66,14 +66,23 @@ def _removed(path: str) -> None:
         print(f"  {_Color.GREEN}REMOVED{_Color.NC}  {_printable(path)}")
 
 
+_warned_outside: set[str] = set()   # one run is one process: say each skipped path once
+
+
+def resolves_outside(path: Path, root: Path) -> bool:
+    """True when *path* resolves outside *root*."""
+    return not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root))
+
+
 def leaves_root(path: Path, root: Path) -> bool:
-    """True, with a warning, when *path* resolves outside *root*: a write there would follow a
-    symlink out of the project."""
-    real = Path(os.path.realpath(path))
-    if real.is_relative_to(os.path.realpath(root)):
+    """resolves_outside, with a warning: a write there would follow a symlink out of the project."""
+    if not resolves_outside(path, root):
         return False
-    print(f"  {_Color.YELLOW}SKIP{_Color.NC}     {_printable(str(path))} "
-          f"(resolves to {_printable(str(real))}, outside the project)", file=sys.stderr)
+    key = os.path.abspath(path)
+    if key not in _warned_outside:
+        _warned_outside.add(key)
+        print(f"  {_Color.YELLOW}SKIP{_Color.NC}     {_printable(str(path))} "
+              f"(resolves to {_printable(os.path.realpath(path))}, outside the project)", file=sys.stderr)
     return True
 
 
