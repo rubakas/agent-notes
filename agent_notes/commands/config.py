@@ -22,28 +22,17 @@ def _load_state():
     return st
 
 
-def _get_scope_state(state, scope: Optional[str] = None, project_path: Optional[Path] = None):
-    """Return (scope, project_path, scope_state) from state."""
-    from ..services.state_store import get_scope
+def _get_scope_state(state, profile_label: str = ""):
+    """Return (install, scope_state): the install a role command changes, as regenerate's
+    arguments, and its state."""
+    from ..services.state_store import select_install
 
-    if scope is None:
-        if state.global_install is not None:
-            scope = "global"
-        elif state.local_installs:
-            scope = "local"
-        else:
-            print("No installation found in state.")
-            sys.exit(1)
-
-    if scope == "local" and project_path is None:
-        project_path = Path.cwd()
-
-    scope_state = get_scope(state, scope, project_path)
-    if scope_state is None:
-        print(f"No {scope} installation found.")
+    try:
+        scope, project_path, label, scope_state = select_install(state, profile_label=profile_label)
+    except LookupError as e:
+        print(e)
         sys.exit(1)
-
-    return scope, project_path, scope_state
+    return {"scope": scope, "project_path": project_path, "profile_label": label}, scope_state
 
 
 def _validate_model(model_id: str):
@@ -235,8 +224,12 @@ def _print_diff(before: str, after: str) -> None:
                 print(f"  + {al}")
 
 
-def _apply_and_regenerate(state, before: str) -> None:
-    """Show diff, prompt, then write + regenerate on Y."""
+def _apply_and_regenerate(state, before: str, install: Optional[dict] = None) -> None:
+    """Show diff, prompt, then write + regenerate on Y.
+
+    *install*: regenerate's arguments for the one install a role change belongs to. None: the
+    change is to a global setting, so every install is brought in line with it.
+    """
     from ..memory.install import init_brain_folder
     from ..services.state_store import record_install_state
     from ..config import Color
@@ -262,10 +255,33 @@ def _apply_and_regenerate(state, before: str) -> None:
 
     # Regenerate
     from .regenerate import regenerate as _regen
-    _regen()
+    if install is not None:
+        _regen(**install)
+    else:
+        _apply_global_setting(state, _regen)
     init_brain_folder(state.memory)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
+
+
+def _apply_global_setting(state, regenerate) -> None:
+    """Re-render one install (the default one, else the first recorded), then sync the session
+    hooks and settings of all of them."""
+    from ..services import installer
+    from ..services.state_store import iter_installs, select_install
+
+    try:
+        target = select_install(state)
+    except LookupError:
+        target = next((i for i in iter_installs(state) if i[1] is None or i[1].is_dir()), None)
+    if target is None:
+        return
+    scope, project_path, label, _ = target
+    regenerate(scope=scope, project_path=project_path, profile_label=label)
+    try:
+        installer.sync_recorded_installs(state)
+    except installer.HookInstallError as e:
+        sys.exit(f"Error: {e}.")
 
 
 # ── Scriptable (non-interactive) actions ────────────────────────────────────
@@ -307,7 +323,7 @@ def _target_clis(scope_state, cli_filter: Optional[str], scope: str) -> list:
 
 
 def role_model(role_name: str, model_id: Optional[str] = None,
-               cli_filter: Optional[str] = None) -> None:
+               cli_filter: Optional[str] = None, profile_label: str = "") -> None:
     """Set role→model for one or both CLIs. Validates, diffs, prompts, applies.
 
     `model_id` may be a model id or a 1-based index into the CLI's model list.
@@ -318,9 +334,9 @@ def role_model(role_name: str, model_id: Optional[str] = None,
 
     _validate_role(role_name)
 
-    scope, project_path, scope_state = _get_scope_state(state)
+    install, scope_state = _get_scope_state(state, profile_label)
 
-    target_clis = _target_clis(scope_state, cli_filter, scope)
+    target_clis = _target_clis(scope_state, cli_filter, install["scope"])
 
     if model_id is None:
         for cli_name in target_clis:
@@ -332,16 +348,26 @@ def role_model(role_name: str, model_id: Optional[str] = None,
     if re.fullmatch(r"\d+", model_id):
         model_id = _resolve_index(model_id, target_clis)
 
-    _validate_model(model_id)
+    model = _validate_model(model_id)
+
+    # A pin the CLI cannot serve would be silently ignored at render time
+    servable = [name for name in target_clis
+                if _backend_for(name).first_alias_for(model.aliases) is not None]
+    for cli_name in sorted(set(target_clis) - set(servable)):
+        print(f"Model {model_id} is not compatible with {_backend_for(cli_name).label}")
+    if not servable:
+        sys.exit(1)
+    target_clis = servable
 
     for cli_name in target_clis:
         scope_state.clis[cli_name].role_models[role_name] = model_id
         print(f"Set {cli_name}: {role_name} -> {model_id}")
 
-    _apply_and_regenerate(state, before)
+    _apply_and_regenerate(state, before, install)
 
 
-def role_effort(role_name: str, effort: str, cli_filter: Optional[str] = None) -> None:
+def role_effort(role_name: str, effort: str, cli_filter: Optional[str] = None,
+                profile_label: str = "") -> None:
     """Set role→effort for one or both CLIs. Validates against the role's current
     model's provider, diffs, prompts, applies."""
     state = _load_state()
@@ -349,9 +375,9 @@ def role_effort(role_name: str, effort: str, cli_filter: Optional[str] = None) -
 
     _validate_role(role_name)
 
-    scope, project_path, scope_state = _get_scope_state(state)
+    install, scope_state = _get_scope_state(state, profile_label)
 
-    target_clis = _target_clis(scope_state, cli_filter, scope)
+    target_clis = _target_clis(scope_state, cli_filter, install["scope"])
 
     for cli_name in target_clis:
         _validate_effort(scope_state, cli_name, role_name, effort)
@@ -360,7 +386,7 @@ def role_effort(role_name: str, effort: str, cli_filter: Optional[str] = None) -
         scope_state.clis[cli_name].role_efforts[role_name] = effort
         print(f"Set {cli_name}: {role_name} -> {effort}")
 
-    _apply_and_regenerate(state, before)
+    _apply_and_regenerate(state, before, install)
 
 
 def role_agent(role_name: str, agent_name: str, cli_filter: Optional[str] = None) -> None:
@@ -501,7 +527,8 @@ def cost_report_toggle(value: str) -> None:
 
 # ── Entry point ──────────────────────────────────────────────────────────────
 
-def config(action: str = "wizard", args: Optional[list] = None, cli_filter: Optional[str] = None) -> None:
+def config(action: str = "wizard", args: Optional[list] = None, cli_filter: Optional[str] = None,
+           profile_label: str = "") -> None:
     """Dispatch config subcommand."""
     if args is None:
         args = []
@@ -515,7 +542,8 @@ def config(action: str = "wizard", args: Optional[list] = None, cli_filter: Opti
         if not args:
             print("Usage: agent-notes config role-model [--cli <cli>] <role> [<index>|<model>]")
             sys.exit(1)
-        role_model(args[0], args[1] if len(args) > 1 else None, cli_filter=cli_filter)
+        role_model(args[0], args[1] if len(args) > 1 else None, cli_filter=cli_filter,
+                   profile_label=profile_label)
     elif action == "role-agent":
         if len(args) < 2:
             print("Usage: agent-notes config role-agent <role> <agent>")
@@ -526,7 +554,7 @@ def config(action: str = "wizard", args: Optional[list] = None, cli_filter: Opti
         if len(args) < 2:
             print("Usage: agent-notes config role-effort [--cli <cli>] <role> <effort>")
             sys.exit(1)
-        role_effort(args[0], args[1], cli_filter=cli_filter)
+        role_effort(args[0], args[1], cli_filter=cli_filter, profile_label=profile_label)
     elif action == "providers":
         _wizard_providers()
     elif action == "provider":

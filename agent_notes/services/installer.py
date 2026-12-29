@@ -12,6 +12,7 @@ Sub-modules:
 
 from __future__ import annotations
 
+import contextlib
 import shlex
 from pathlib import Path
 from typing import List, Optional
@@ -23,7 +24,7 @@ from . import fs as _fs
 from .ui import printable
 from .install_cleanup import claims_of_others, home_claimed, is_claimed
 from .install_ownership import home_is_valid, replacing
-from .state_store import load_state, get_scope
+from .state_store import load_state, get_scope, iter_installs
 
 # ---------------------------------------------------------------------------
 # Re-export: planning layer (install_plan.py)
@@ -34,6 +35,7 @@ from .install_plan import (
     summarize_plan,
     COMPONENT_TYPES,
     _apply_overrides,
+    with_recorded_overrides,
     _agent_glob,
     dist_source_for,
     legacy_skills_dir_for,
@@ -106,6 +108,24 @@ def sync_session_hook(backend, scope: str) -> None:
         _install_session_hook(backend, scope)
     except Exception as e:
         raise HookInstallError(backend.label, e) from e
+
+
+def sync_recorded_installs(state) -> None:
+    """sync_session_hook for every recorded install: what a change to a global setting
+    (memory, a plugin toggle) calls, so that no install is left with the old hooks."""
+    registry = load_registry()
+    for scope, project_path, _label, scope_state in iter_installs(state):
+        if project_path is not None and not project_path.is_dir():
+            continue
+        # A local install's paths are relative to its project.
+        with contextlib.chdir(project_path) if project_path else contextlib.nullcontext():
+            for cli, backend_state in scope_state.clis.items():
+                try:
+                    backend = with_recorded_overrides(registry.get(cli), backend_state)
+                except KeyError:
+                    continue
+                if _home_is_trusted(backend, scope, project_path):
+                    sync_session_hook(backend, scope)
 
 
 def _home_is_trusted(backend, scope: str, project_path) -> bool:

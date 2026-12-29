@@ -318,11 +318,15 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
     whatever regenerate would auto-detect (spec 005 Correction 3). A failure
     after the write raises RegenerateFailed: the settings are saved by then."""
     from ..memory.install import init_brain_folder
-    from ..services.state_store import record_install_state
+    from ..services import installer
+    from ..services.state_store import load_state, record_install_state
     from .plugins import disable_plugin, enable_plugin
     from .regenerate import regenerate
     from ..services.fs import quiet_output
     with quiet_output():
+        previous = load_state()
+        global_change = ((previous is not None and previous.memory != working.memory)
+                         or any(bool(plugins_after[n]) != bool(plugins_before.get(n)) for n in plugins_after))
         record_install_state(working)
         for name in sorted(plugins_after):
             if bool(plugins_after[name]) != bool(plugins_before.get(name)):
@@ -330,6 +334,8 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
         try:
             regenerate(scope=ref.scope, project_path=ref.project_path,
                        profile_label=ref.profile_label)
+            if global_change:
+                installer.sync_recorded_installs(working)
         except Exception as e:
             raise RegenerateFailed(str(e) or type(e).__name__) from e
         except SystemExit as e:
