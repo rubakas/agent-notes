@@ -16,6 +16,7 @@ from typing import List, NamedTuple, Optional
 from ..domain.cli_backend import CLIBackend
 from ..registries.cli_registry import CLIRegistry, load_registry
 from .. import config
+from .ui import printable
 
 
 class InstallAction(NamedTuple):

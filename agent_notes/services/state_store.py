@@ -204,33 +204,41 @@ def iter_installs(state: State) -> Iterator[tuple[str, Optional[Path], str, Scop
 
 def select_install(state: State, scope: Optional[str] = None,
                    profile_label: str = "") -> tuple[str, Optional[Path], str, ScopeState]:
-    """The install a command acts on: the named profile (global, else this folder's); else the
-    default global install, else this folder's default one; else the only install there is.
+    """The install a command acts on. A local install is only ever chosen from its own folder:
+    the named profile (global, else this folder's); else the default global install, else this
+    folder's default one; else the only global or this-folder install there is.
     A LookupError carries the message to show."""
     cwd = Path.cwd().resolve()
 
     def here(install) -> bool:
         return install[1] is None or install[1].resolve() == cwd
 
-    installs = [i for i in iter_installs(state) if scope in (None, i[0])]
+    recorded = [i for i in iter_installs(state) if scope in (None, i[0])]
+    candidates = [i for i in recorded if here(i)]
     hint = f" (profile={profile_label})" if profile_label else ""
-    for install in installs:
-        if install[2] == profile_label and here(install):
+    for install in candidates:
+        if install[2] == profile_label:
             return install
     if not profile_label:
-        pool = [i for i in installs if here(i)] if scope else installs
-        if len(pool) == 1 and (pool[0][1] is None or pool[0][1].is_dir()):
-            return pool[0]
-        if len(pool) > 1:
-            names = []
-            for o_scope, o_path, label, _ in pool:
-                where = o_scope if o_path is None else f"{o_scope} {o_path}"
-                names.append(f"  {where}" + (f" (profile {label})" if label else ""))
-            raise LookupError("Several installs are recorded:\n" + "\n".join(names) +
-                              "\nName one with --profile <label> (a local one from its own folder).")
-    if scope:
-        raise LookupError(f"No {scope} installation found{hint}.")
-    raise LookupError(f"No installation found in state{hint}.")
+        if len(candidates) == 1:
+            return candidates[0]
+        if candidates:
+            raise LookupError("Several installs are recorded:\n" + _listed(candidates) +
+                              "\nName one with --profile <label>.")
+    message = (f"No {scope} installation found{hint}." if scope
+               else f"No installation found in state{hint}.")
+    elsewhere = [i for i in recorded if not here(i)]
+    if elsewhere:
+        message += "\nLocal installs are changed from their own folder:\n" + _listed(elsewhere)
+    raise LookupError(message)
+
+
+def _listed(installs) -> str:
+    lines = []
+    for scope, path, label, _ in installs:
+        where = scope if path is None else f"{scope} {path}"
+        lines.append(f"  {where}" + (f" (profile {label})" if label else ""))
+    return "\n".join(lines)
 
 
 def default_state() -> State:

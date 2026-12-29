@@ -38,7 +38,7 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
     from ..services.state_store import load_state, get_scope, record_install_state, select_install
     from ..services.install_ownership import home_is_valid, replacing
     from ..services.install_plan import (
-        expanded_home, is_safe_local_dir, recorded_skills, with_recorded_overrides,
+        describe_target, expanded_home, is_safe_local_dir, recorded_skills, with_recorded_overrides,
     )
     from ..services.ui import printable
     from ..services.install_state_builder import build_install_state
@@ -59,14 +59,12 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
     explicit_project = project_path is not None
     if not explicit_project:
         try:
-            scope, found_path, profile_label, _ = select_install(current_state, scope, profile_label)
+            scope, _, profile_label, _ = select_install(current_state, scope, profile_label)
         except LookupError as e:
             print(e)
             sys.exit(1)
         if scope == 'local':
-            # The only install may be another folder's; this one is regenerated as written.
-            explicit_project = found_path.resolve() != Path.cwd().resolve()
-            project_path = found_path if explicit_project else Path.cwd()
+            project_path = Path.cwd()
     scope = scope or 'local'
 
     # Local targets (rules, CLAUDE.md, skills) resolve against the working
@@ -117,6 +115,7 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
             sys.exit(2)
 
     print(f"Regenerating {scope} installation...")
+    print(f"Acting on the {describe_target(scope, project_path, profile_label, scope_state)}.")
 
     total_files = 0
     copy_mode = scope_state.mode == "copy"

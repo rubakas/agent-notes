@@ -25,6 +25,7 @@ def _load_state():
 def _get_scope_state(state, profile_label: str = ""):
     """Return (install, scope_state): the install a role command changes, as regenerate's
     arguments, and its state."""
+    from ..services.install_plan import describe_target
     from ..services.state_store import select_install
 
     try:
@@ -32,6 +33,7 @@ def _get_scope_state(state, profile_label: str = ""):
     except LookupError as e:
         print(e)
         sys.exit(1)
+    print(f"Acting on the {describe_target(scope, project_path, label, scope_state)}.")
     return {"scope": scope, "project_path": project_path, "profile_label": label}, scope_state
 
 

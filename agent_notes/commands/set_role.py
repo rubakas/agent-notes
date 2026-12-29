@@ -24,6 +24,7 @@ def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Op
     from ..registries.role_registry import load_role_registry
     from ..registries.model_registry import load_model_registry
     from ..registries.cli_registry import load_registry
+    from ..services.install_plan import describe_target
 
     # Load state.json
     current_state = load_state()
@@ -39,6 +40,7 @@ def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Op
     except LookupError as e:
         print(e)
         sys.exit(1)
+    print(f"Acting on the {describe_target(scope, project_path, profile_label, scope_state)}.")
     
     # Validate role exists
     role_registry = load_role_registry()
