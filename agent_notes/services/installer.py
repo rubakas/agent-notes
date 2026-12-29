@@ -229,6 +229,8 @@ def _one_settings_write(drop_empty: bool = False):
         def wrapper(backend, scope, *args, **kwargs):
             from .settings_writer import drop_if_empty, transaction
             settings_path = _session_hook_paths(backend, scope)[0]
+            if _fs.leaves_project(settings_path, scope):
+                return None
             with transaction(settings_path):
                 result = fn(backend, scope, *args, **kwargs)
             if drop_empty:

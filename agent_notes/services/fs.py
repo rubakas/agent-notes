@@ -77,6 +77,12 @@ def leaves_root(path: Path, root: Path) -> bool:
     return True
 
 
+def leaves_project(path: Path, scope: str) -> bool:
+    """A local-scope write stays in the project (the cwd). Global scope follows symlinks:
+    dotfile managers rely on that."""
+    return scope == "local" and leaves_root(path, Path.cwd())
+
+
 def files_identical(a: Path, b: Path) -> bool:
     """Check if two files or directories have identical content."""
     try:
