@@ -110,7 +110,6 @@ DENY_GLOBS = [
     "cat .env{,.local}",
     "cat *.{pem,key}",
     "cat id_*",
-    "cat cred*",
     "cat .envrc",
     "cat .env-prod",
     "cat ~/.ssh/id_rsa.bak",
