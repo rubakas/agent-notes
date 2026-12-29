@@ -313,7 +313,7 @@ class RegenerateFailed(Exception):
     """The settings were written; rendering them into the install failed."""
 
 
-def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after: dict) -> None:
+def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after: dict) -> list[str]:
     """One state write and one regenerate — of the edited install, not
     whatever regenerate would auto-detect (spec 005 Correction 3). A failure
     after the write raises RegenerateFailed: the settings are saved by then."""
@@ -343,6 +343,9 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
             raise RegenerateFailed(e.code if isinstance(e.code, str) and e.code
                                    else "regenerate exited") from e
     init_brain_folder(working.memory)
+    if not global_change:
+        return []
+    return installer.stale_text_notice(working, (ref.scope, ref.project_path, ref.profile_label))
 
 
 def interactive_config(session_factory=None, cwd: Optional[Path] = None) -> None:
@@ -407,7 +410,7 @@ def _config_review(ui, state, refs: list[InstallRef], cwd: Path) -> str:
         nonlocal state, plugins_before
         ui.progress(form, "Saving…")
         try:
-            apply_changes(working, ctx.ref, plugins_before, ctx.plugins)
+            notice = apply_changes(working, ctx.ref, plugins_before, ctx.plugins)
         except RegenerateFailed as e:
             # Written, so it is what is saved now: nothing left to stage or discard.
             state, plugins_before = copy.deepcopy(working), dict(ctx.plugins)
@@ -417,7 +420,8 @@ def _config_review(ui, state, refs: list[InstallRef], cwd: Path) -> str:
         except (Exception, SystemExit) as e:
             form.message = f"Save failed — {e}"
             return None
-        form.value = f"Saved {_changes_text(len(diff))}. Restart your AI CLI to pick up changes."
+        form.value = "\n".join(
+            [f"Saved {_changes_text(len(diff))}. Restart your AI CLI to pick up changes.", *notice])
         return DONE
 
     def quit_():

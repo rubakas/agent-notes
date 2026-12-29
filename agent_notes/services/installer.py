@@ -21,7 +21,7 @@ from ..domain.cli_backend import CLIBackend
 from ..registries.cli_registry import CLIRegistry, load_registry
 from .. import config
 from . import fs as _fs
-from .ui import printable
+from .ui import printable, regenerate_instruction
 from .install_cleanup import claims_of_others, home_claimed, is_claimed
 from .install_ownership import home_is_valid, replacing
 from .state_store import load_state, get_scope, iter_installs
@@ -126,6 +126,24 @@ def sync_recorded_installs(state) -> None:
                     continue
                 if _home_is_trusted(backend, scope, project_path):
                     sync_session_hook(backend, scope)
+
+
+def stale_text_notice(state, rendered: Optional[tuple]) -> list[str]:
+    """What to tell the user after a global setting changed: the installs whose files still hold
+    the old text. *rendered* is (scope, project_path, profile_label) of the one just
+    regenerated, or None. A linked install reads the shared dist/, so once anything was
+    rendered only copies are behind."""
+    commands = []
+    for scope, project_path, label, scope_state in iter_installs(state):
+        if project_path is not None and not project_path.is_dir():
+            continue
+        if rendered is not None:
+            same_path = (project_path is None) == (rendered[1] is None) and (
+                project_path is None or project_path.resolve() == Path(rendered[1]).resolve())
+            if scope_state.mode != "copy" or (scope, label) == (rendered[0], rendered[2]) and same_path:
+                continue
+        commands.append(f"  {regenerate_instruction(scope, project_path, label)}")
+    return ["These installs still hold the old text; apply it with:", *commands] if commands else []
 
 
 def _home_is_trusted(backend, scope: str, project_path) -> bool:

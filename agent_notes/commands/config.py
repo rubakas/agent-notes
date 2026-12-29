@@ -267,23 +267,25 @@ def _apply_and_regenerate(state, before: str, install: Optional[dict] = None) ->
 
 
 def _apply_global_setting(state, regenerate) -> None:
-    """Re-render one install (the default one, else the first recorded), then sync the session
-    hooks and settings of all of them."""
+    """Re-render one install (the one a command here would act on, else the first global one),
+    sync the session hooks and settings of all of them, and name those that keep old text."""
     from ..services import installer
     from ..services.state_store import iter_installs, select_install
 
     try:
         target = select_install(state)
     except LookupError:
-        target = next((i for i in iter_installs(state) if i[1] is None or i[1].is_dir()), None)
-    if target is None:
-        return
-    scope, project_path, label, _ = target
-    regenerate(scope=scope, project_path=project_path, profile_label=label)
+        # Never another project's: its files are only rewritten when its owner asks
+        target = next((i for i in iter_installs(state) if i[0] == "global"), None)
+    if target is not None:
+        scope, project_path, label, _ = target
+        regenerate(scope=scope, project_path=project_path, profile_label=label)
     try:
         installer.sync_recorded_installs(state)
     except installer.HookInstallError as e:
         sys.exit(f"Error: {e}.")
+    for line in installer.stale_text_notice(state, target[:3] if target else None):
+        print(line)
 
 
 # ── Scriptable (non-interactive) actions ────────────────────────────────────

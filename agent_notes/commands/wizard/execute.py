@@ -316,16 +316,30 @@ def _execute_install(
         print(_step_line("Cleanup", f"{removed} stale files removed", _label_w))
 
     # Persist enabled-plugins selections (cost-report and any future toggle)
+    toggled = False
     if enabled_plugins:
         try:
             from ...services.user_config import load_user_config as _load_user_config, save_user_config as _save_user_config
             _ucfg = _load_user_config()
+            from ...registries.plugin_registry import default_plugin_registry
+            _was_on = {p.name for p in default_plugin_registry().enabled(_ucfg)}
+            toggled = any(bool(on) != (name in _was_on) for name, on in enabled_plugins.items())
             _ucfg.setdefault("enabled_plugins", {}).update(
                 {name: bool(on) for name, on in enabled_plugins.items()}
             )
             _save_user_config(_ucfg)
         except Exception as e:
             print(f"{Color.YELLOW}Warning: failed to save plugin preferences: {e}{Color.NC}")
+
+    # Memory and plugin toggles are global: a change reaches every other install too
+    if snapshot is not None and (toggled or snapshot.memory != st.memory):
+        try:
+            with _fs.silent_ops(), _fs.quiet_output():
+                _installer.sync_recorded_installs(st)
+        except _installer.HookInstallError as e:
+            print(f"{Color.YELLOW}Warning: {e}; the other installs may keep the old settings.{Color.NC}")
+        for line in _installer.stale_text_notice(st, (scope, project_path, profile_label)):
+            print(line)
 
     # Create the brain folder and its index
     memory_label = _memory_line(memory_backend, memory_path)
