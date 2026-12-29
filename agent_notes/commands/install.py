@@ -208,6 +208,15 @@ def uninstall(local: bool = False, global_: bool = False,
     else:
         scopes = [("global", None), ("local", Path.cwd().resolve())]
 
+    # A project nothing was installed into keeps its own settings and files.
+    if any(scope == "local" for scope, _ in scopes):
+        state = load_state()
+        if state is None or not get_profiles_for_project(state, Path.cwd()):
+            scopes = [s for s in scopes if s[0] != "local"]
+            if not scopes:
+                print("No local install is recorded for this project; nothing was removed.")
+                return
+
     if all_profiles:
         state = load_state()
         if state is None:
