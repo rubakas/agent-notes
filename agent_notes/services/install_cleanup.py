@@ -244,7 +244,8 @@ def stale_placements(old: Optional[ScopeState], scope: str, project_path: Option
         return []
     kept = {_key(Path(t)) for t in new_targets}
     return [stale for key, (cli, stale) in sorted(_owned(old, scope, project_path, registry).items())
-            if key not in kept and not is_claimed(stale.path, cli, claims)]
+            if key not in kept and not is_claimed(stale.path, cli, claims)
+            and not (scope == "local" and _fs.leaves_root(stale.path.parent, project_path))]
 
 
 def planned_stale(snapshot: Optional[State], scope: str, project_path: Optional[Path], label: str,
