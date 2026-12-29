@@ -104,12 +104,12 @@ def split_heredocs(command: str) -> tuple[str, list[Heredoc]] | None:
             out.append("<<<")
             i += 3
             continue
-        elif command.startswith("${", i):
+        elif command.startswith(("${", "$["), i):
             brace += 1
-            out.append("${")
+            out.append(command[i:i + 2])
             i += 2
             continue
-        elif ch == "}" and brace:
+        elif ch in "}]" and brace:
             brace -= 1
         elif command.startswith("<<", i):
             if brace:

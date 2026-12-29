@@ -435,6 +435,8 @@ _GIT_GREP = _GrepSpec(
     }),
 )
 _GREP_SPECS = {"grep": _GREP, "egrep": _GREP, "fgrep": _GREP, "rg": _RG}
+_SELECTING_GLOB_OPTIONS = frozenset({"--include", "-g", "--glob", "--iglob"})
+_FIND_GLOB_TESTS = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename"})
 _PATTERN_OPTIONS = frozenset({"-e", "--regexp"})
 _PATTERN_FILE_OPTIONS = frozenset({"-f", "--file"})
 
@@ -498,6 +500,11 @@ def _grep_checks(spec: _GrepSpec, args: list[str]) -> list[tuple[str, str]]:
     checks = [
         ("arg", value) for opt, value in pairs
         if opt not in _PATTERN_OPTIONS and not _is_exempt_value(opt, value)
+    ]
+    # The program expands these globs itself, so quoting does not hide them.
+    checks += [
+        ("glob", value) for opt, value in pairs
+        if opt in _SELECTING_GLOB_OPTIONS and not value.startswith("!")
     ]
     if not options & (_PATTERN_OPTIONS | _PATTERN_FILE_OPTIONS):
         positionals = positionals[1:]
@@ -679,7 +686,8 @@ def _segment_checks(name: str, args: list[str], data_ok: bool, piped_out: bool) 
     elif name in _SCRIPT_TOOLS:
         codes, args = _split_program(_SCRIPT_TOOLS[name], args)
     operands = [o for c in codes for o in _sed_file_operands(c)] if name == "sed" else []
-    return [("code", c) for c in codes] + _arg_checks(operands + _drop_excludes(args))
+    globs = [("glob", args[i + 1]) for i, a in enumerate(args[:-1]) if name == "find" and a in _FIND_GLOB_TESTS]
+    return [("code", c) for c in codes] + globs + _arg_checks(operands + _drop_excludes(args))
 
 
 # sed commands that read or write a named file: r, R, w, W and e (which runs a command).
@@ -700,11 +708,13 @@ def _git_checks(args: list[str], data_ok: bool) -> list[tuple[str, str]]:
     if parsed is None:
         return _arg_checks(_drop_excludes(args))
     sub, rest, head = parsed
+    # Git expands pathspecs itself, quoted or not.
+    pathspecs = [("glob", t) for t in rest[rest.index("--") + 1:] if not _is_exclude_pathspec(t)] if "--" in rest else []
     if sub == "grep":
-        return _arg_checks(head) + _grep_checks(_GIT_GREP, rest)
+        return _arg_checks(head) + _grep_checks(_GIT_GREP, rest) + pathspecs
     if data_ok and sub in _GIT_TEXT_SUBCOMMANDS:
         rest = _drop_message_values(rest, frozenset({"-m", "--message"}), cluster=True)
-    return _arg_checks(head) + _arg_checks(_drop_excludes(rest))
+    return _arg_checks(head) + _arg_checks(_drop_excludes(rest)) + pathspecs
 
 
 # ---------------------------------------------------------------------------
@@ -740,6 +750,7 @@ class _ParsedSegment:
 
 
 _REDIRECT_TOKEN = re.compile(r"^(?P<fd>\d*|&)(?P<op><<<|<<-?|<>|>>|>\||>&|<&|>|<)(?P<rest>.*)$", re.DOTALL)
+_REDIRECT_OPERATOR = re.compile(r"(?:(?<![\w.-])\d+|&)?(?:<<<|<<-?|<>|>>|>\||>&|<&|>|<)")
 _WRITE_OPERATORS = frozenset({">", ">>", ">|", ">&"})
 _GLOB_CHARACTER = re.compile(r"[*?\[{]")
 _ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_]\w*\+?=")
@@ -781,8 +792,12 @@ def _split_redirects(tokens: list[str]) -> tuple[list[str], list[str], list[str]
 def _parse_segments(segments: list[Segment]) -> Optional[list[_ParsedSegment]]:
     parsed = []
     for seg in segments:
+        text = mask_quoted(seg.text)
+        if not seg.uncertain:
+            # Every unquoted redirect operator becomes a word of its own, so `grep .<.env` has a target.
+            text = _REDIRECT_OPERATOR.sub(lambda m: f" {m.group()} ", text)
         try:
-            masked = shlex.split(mask_quoted(seg.text))
+            masked = shlex.split(text)
         except ValueError:
             return None
         glob_words = frozenset(unmask(t) for t in masked if _GLOB_CHARACTER.search(t))
@@ -804,6 +819,11 @@ def _run_checks(checks: list[tuple[str, str]], glob_words: frozenset = frozenset
     for kind, text in checks:
         if kind == "code":
             found.extend(_code_findings(text))
+            continue
+        if kind == "glob":
+            glob = glob_credential_match(text)
+            if glob is not None:
+                found.append(Finding(glob))
             continue
         found.extend(_scan_token(text))
         if text in glob_words and not _ASSIGNMENT_WORD.match(text):
@@ -891,9 +911,21 @@ def _feeds_only_inert(parsed: list[_ParsedSegment], index: int) -> bool:
     j = index
     while j < len(parsed) and parsed[j].segment.piped_out:
         j += 1
-        if j >= len(parsed) or parsed[j].name not in _INERT_SINKS:
+        if j >= len(parsed) or not _is_inert(parsed[j]):
             return False
     return True
+
+
+# Options with which a sort or wc reads the named files, or runs a program.
+_FILE_READING_OPTIONS = ("--files0-from", "--compress-program")
+
+
+def _is_inert(p: _ParsedSegment) -> bool:
+    return (
+        p.name in _INERT_SINKS
+        and not p.written
+        and not any(arg.startswith(_FILE_READING_OPTIONS) for arg in p.args)
+    )
 
 
 def _assess_segments(parsed: list[_ParsedSegment], line: _Line) -> list[Finding]:
@@ -927,7 +959,21 @@ _MAX_COMMAND_LENGTH = 65536
 _TOO_LONG = Finding(CredentialMatch("command too long to check", "named", ""), conservative=True)
 # `name()` and `function name` redefine a command; `alias` too. Nothing on such a line can be trusted.
 _FUNCTION_OR_ALIAS = re.compile(r"(?:^|[\s;&|(){}])(?:[\w.:-]+\s*\(\s*\)|(?:function|alias)\s)")
-_GROUP_PIPE = re.compile(r"[)}]\s*\|(?!\|)")
+# A pipe after the end of a compound command (`done`, `fi`, `esac`, `)`, `}`), redirects allowed
+# in between: the whole compound command feeds the pipe.
+_GROUP_PIPE = re.compile(r"(?:\bdone|\bfi|\besac|[)}])(?:\s*(?:\d*|&)[<>]+&?[^\s|;&()<>]*)*\s*\|(?!\|)")
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_SUBSTITUTED_WORD = re.compile(r"^[<>$]?\(+(.*)")
+# Programs that run a file or a script: a file written on the same line may be what they run.
+_RUNNER = re.compile(r"^(?:python[\d.]*|node|ruby|perl|php|deno|bun|tsx|ts-node|sh|bash|zsh|dash|ksh|awk|gawk|mawk|make)$")
+_NAME_READERS = frozenset({"read", "mapfile", "readarray"})
+# Commands that show, create or move a file without taking names out of it: naming a written
+# file in one of them does not make the file a list of names to use.
+_FILE_HANDLERS = frozenset({
+    "touch", "mkdir", "ls", "stat", "test", "[", "[[", "file", "chmod", "rm", "cd", "wc", "head",
+    "tail", "cat", "less", "more", "git", "mv", "cp", "echo", "printf",
+})
+_MAX_EVALUATION_DEPTH = 2
 _ENV_SPLIT_OPTION = re.compile(r"^(?:--split-string|-[A-Za-z]*S)")
 
 
@@ -946,8 +992,11 @@ def _conservative_line(command: str, found: list[Finding]) -> list[Finding]:
     return [replace(f, conservative=True) for f in found] + _conservative_findings(command)
 
 
-def _assess_command(command: str) -> list[Finding]:
-    """Every credential a Bash line may expose, judged command by command."""
+def _assess_command(command: str, depth: int = 0) -> list[Finding]:
+    """Every credential a Bash line may expose, judged command by command.
+
+    The string given to `sh -c` or `eval` is assessed as a line of its own, to a depth of two.
+    """
     if not command:
         return []
     if len(command) > _MAX_COMMAND_LENGTH:
@@ -966,29 +1015,94 @@ def _assess_command(command: str) -> list[Finding]:
     if parsed is None or any(_env_splits_string(p.raw) for p in parsed):
         return _conservative_line(command, found)
 
-    evaluator = bool(_LINE_EVALUATORS.intersection(p.name for p in parsed))
+    evaluator = any(_LINE_EVALUATORS.intersection(_segment_names(p)) for p in parsed)
     last_argument = "$_" in text or "${_}" in text
     data_ok = not (
-        evaluator or last_argument or _runs_what_it_writes(parsed)
+        evaluator or last_argument or _writes_then_uses(parsed)
         or any(m in text for m in _SUBSTITUTION_MARKERS)
     )
-    line = _Line(data_ok, not (evaluator or last_argument), bool(_GROUP_PIPE.search(unquoted(text))))
+    skip_ok = not (evaluator or last_argument or any(_execs_with_redirect(p) for p in parsed))
+    line = _Line(data_ok, skip_ok, bool(_GROUP_PIPE.search(unquoted(text))))
     found.extend(_assess_segments(parsed, line))
     for p in parsed:
-        if evaluator or p.name in _EVALUATORS:
+        if evaluator or p.name in _EVALUATORS or p.name in _NAME_READERS:
             for word in p.herestrings:
                 found.extend(_conservative_findings(word))
+        for string in _evaluated_strings(p):
+            found.extend(_assess_command(string, depth + 1) if depth < _MAX_EVALUATION_DEPTH
+                         else _conservative_findings(string))
     found.extend(_heredoc_findings(text, heredocs, evaluator, data_ok))
     return found
 
 
-def _runs_what_it_writes(parsed: list[_ParsedSegment]) -> bool:
-    """True when the line writes a file and then runs or sources a file of that name."""
-    written = {w.rsplit("/", 1)[-1] for p in parsed for w in p.written}
-    written.update(a.rsplit("/", 1)[-1] for p in parsed if p.name == "tee" for a in p.args if not a.startswith("-"))
-    ran = {p.word.rsplit("/", 1)[-1] for p in parsed if "/" in p.word}
-    ran.update(p.args[0].rsplit("/", 1)[-1] for p in parsed if p.name in (".", "source") and p.args)
-    return bool(written & ran)
+def _segment_names(p: _ParsedSegment) -> set[str]:
+    """The command of a segment, and the commands inside its `>( … )` and `<( … )` words."""
+    names = {p.name}
+    if p.segment.uncertain:
+        for token in p.raw:
+            match = _SUBSTITUTED_WORD.match(token)
+            if match:
+                names.add(match.group(1).rsplit("/", 1)[-1])
+    return names
+
+
+def _execs_with_redirect(p: _ParsedSegment) -> bool:
+    """`exec > >(cmd)` redirects every later command: nothing after it can be trusted."""
+    return bool(p.raw) and p.raw[0] == "exec" and any("<" in t or ">" in t for t in p.raw[1:])
+
+
+def _evaluated_strings(p: _ParsedSegment) -> list[str]:
+    """The command line given to `eval` or to `sh -c`."""
+    if p.name == "eval":
+        return [" ".join(p.args)] if p.args else []
+    if p.name in _SHELLS:
+        for i, arg in enumerate(p.args):
+            if arg == "-c" or (arg.startswith("-") and not arg.startswith("--") and arg.endswith("c")):
+                return p.args[i + 1:i + 2]
+    return []
+
+
+def _basenames(words: list[str]) -> set[str]:
+    return {w.rsplit("/", 1)[-1] for w in words if w and not w.startswith("-")}
+
+
+def _writes_then_uses(parsed: list[_ParsedSegment]) -> bool:
+    """True when the line writes a file and also runs a program that could run it, or uses the
+    file's name in another command (`echo .env > l; … < l`): text written there is then not data."""
+    written = [_basenames(p.written + (p.args if p.name == "tee" else [])) for p in parsed]
+    if not any(written):
+        return False
+    names_written = set().union(*written)
+    if any(_runs_programs(p, names_written) for p in parsed):
+        return True
+    # Who names each file: as an argument, or as the source of a redirect (`done < l`).
+    by_argument: dict[str, set[int]] = {}
+    by_redirect: dict[str, set[int]] = {}
+    for j, p in enumerate(parsed):
+        if p.name in _FILE_HANDLERS:
+            continue
+        for name in _basenames([a for a in p.args if a not in p.written]):
+            by_argument.setdefault(name, set()).add(j)
+        for name in _basenames([a for a in p.targets if a not in p.written]):
+            by_redirect.setdefault(name, set()).add(j)
+    for i, names in enumerate(written):
+        # `cat > f <<'E'` writes plain text; handing it to a command is item for the runner rule above.
+        sources = (by_redirect,) if parsed[i].name == "cat" else (by_argument, by_redirect)
+        if any(users.get(name, set()) - {i} for name in names for users in sources):
+            return True
+    return False
+
+
+def _runs_programs(p: _ParsedSegment, written: set[str]) -> bool:
+    if any(t.startswith("PATH=") for t in p.raw):
+        return True
+    if "/" in p.word and p.word.rsplit("/", 1)[-1] in written:
+        return True
+    if not (_RUNNER.match(p.name) or "/" in p.word or p.name in (".", "source")):
+        return False
+    # A runner is only a risk when it is given a file this line wrote (`python3 x.py`, `make -f x.mk`).
+    stems = {w.split(".")[0] for w in written}
+    return any(b in written or b.split(".")[0] in stems for b in _basenames(p.args))
 
 
 def _bash_reads_credential(command: str) -> bool:
@@ -1052,12 +1166,29 @@ def _decide(findings: list[Finding], advice: str, permission_mode: Optional[str]
     return _ask_payload(reason)
 
 
+def _split_glob_list(glob: str) -> list[str]:
+    """A Grep `glob` may hold several globs, split by spaces or by commas outside braces."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for ch in glob:
+        depth += (ch == "{") - (ch == "}" and depth > 0)
+        if ch.isspace() or (ch == "," and depth == 0):
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    parts.append("".join(current))
+    return [p for p in parts if p]
+
+
 def _grep_tool_findings(path: str, glob: str) -> list[Finding]:
     """The Grep tool names a folder and a glob apart: check each, and the two joined
     (`.docker` + `config.json` is `.docker/config.json`)."""
-    candidates = [path, glob]
-    if path and glob:
-        candidates.append(f"{path.rstrip('/')}/{glob}")
+    globs = _split_glob_list(glob)
+    candidates = [path, *globs]
+    if path:
+        candidates.extend(f"{path.rstrip('/')}/{g}" for g in globs)
     matches = [credential_match(c) or glob_credential_match(c) for c in candidates]
     return [Finding(m) for m in matches if m]
 

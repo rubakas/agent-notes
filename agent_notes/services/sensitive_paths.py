@@ -316,7 +316,8 @@ def is_credential_path(path_str: str) -> bool:
 
 
 GLOB_CHARS = "*?[{"
-_MAX_GLOB_LENGTH = 512
+_MAX_GLOB_LENGTH = 512        # of the last path part
+_MAX_GLOB_PATH_LENGTH = 4096  # of the whole glob, braces and folders included
 _MAX_GLOB_EXPANSIONS = 64
 _INNERMOST_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 # Names a glob must not be able to match. Short on purpose: one sample per kind of secret file.
@@ -333,7 +334,8 @@ _SECRET_MARKERS = (
 _BRACKET_EXPRESSION = re.compile(r"\[[^\]]*\]?")
 
 
-def _expand_braces(pattern: str) -> list[str]:
+def _expand_braces(pattern: str) -> tuple[list[str], bool]:
+    """Brace-expand a glob. The flag says the expansion was cut short at the cap."""
     done: list[str] = []
     todo = [pattern]
     while todo and len(done) < _MAX_GLOB_EXPANSIONS:
@@ -344,7 +346,12 @@ def _expand_braces(pattern: str) -> list[str]:
             continue
         head, tail = current[:match.start()], current[match.end():]
         todo.extend(head + alt + tail for alt in match.group(1).split(","))
-    return done
+    return done, bool(todo)
+
+
+def _has_secret_marker(text: str) -> bool:
+    lower = text.lower()
+    return ".env" in lower or any(marker in lower for marker in _SECRET_MARKERS)
 
 
 def _glob_can_match_secret(base: str) -> bool:
@@ -366,10 +373,21 @@ def glob_credential_match(pattern: str) -> CredentialMatch | None:
     its literal text holds a secret marker. The caller decides whether the text is a glob at all:
     quoted text and patterns are not.
     """
-    if not pattern or len(pattern) > _MAX_GLOB_LENGTH or not any(ch in pattern for ch in GLOB_CHARS):
+    if not pattern or not any(ch in pattern for ch in GLOB_CHARS):
         return None
-    for expanded in _expand_braces(pattern):
-        base = expanded.rsplit("/", 1)[-1]
-        if base and _glob_can_match_secret(base):
-            return CredentialMatch("glob can match a secret file", "named", base)
+    base = pattern.rsplit("/", 1)[-1]
+    # Too long or too branching to expand: fail closed when it holds a secret marker.
+    if len(base) > _MAX_GLOB_LENGTH or len(pattern) > _MAX_GLOB_PATH_LENGTH:
+        return _glob_match(base) if _has_secret_marker(base) else None
+    expansions, truncated = _expand_braces(pattern)
+    for expanded in expansions:
+        name = expanded.rsplit("/", 1)[-1]
+        if name and (_glob_can_match_secret(name) or (len(name) > _MAX_GLOB_LENGTH and _has_secret_marker(name))):
+            return _glob_match(name)
+    if truncated and _has_secret_marker(pattern):
+        return _glob_match(base)
     return None
+
+
+def _glob_match(name: str) -> CredentialMatch:
+    return CredentialMatch("glob can match a secret file", "named", name[:_MAX_GLOB_LENGTH])
