@@ -297,7 +297,7 @@ def diagnose(scope: str, fix: bool = False) -> bool:
         # (commands layer, avoiding a services→commands dependency). Not `install`: that
         # would reset the install's pins and always targets the global scope.
         if result and any(a.action == "_TRIGGER_INSTALL" for a in fix_actions):
-            _regenerate_installs(scope)
+            result = _regenerate_installs(scope)
         return result
     else:
         return False  # Issues found but not fixed
@@ -316,8 +316,8 @@ def _installs_here(state, scope: str) -> list:
     return sorted(found, key=lambda entry: not entry[0])
 
 
-def _regenerate_installs(scope: str) -> None:
-    """Regenerate the install(s) doctor just checked."""
+def _regenerate_installs(scope: str) -> bool:
+    """Regenerate the install(s) doctor just checked. False when any of them could not be."""
     from ..services.state_store import load_current_state
     from .regenerate import regenerate, regenerate_instruction
 
@@ -325,12 +325,15 @@ def _regenerate_installs(scope: str) -> None:
     labels = [label for label, _ in _installs_here(load_current_state(), scope)]
     if not labels:
         print("Nothing to regenerate: no install found. Run `agent-notes install` first.")
-        return
+        return False
+    done = True
     for label in labels:
         try:
             regenerate(scope=scope, profile_label=label)
         except SystemExit as e:
             print(f"Regenerate failed ({e.code}); run {regenerate_instruction(scope, project, label)}")
+            done = False
+    return done
 
 
 # Alias for backward compatibility with CLI

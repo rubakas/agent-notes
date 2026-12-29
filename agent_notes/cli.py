@@ -417,7 +417,8 @@ def _main():
                   all_profiles=all_profiles)
     elif args.command == "doctor":
         from .commands.doctor import doctor
-        doctor(local=args.local, fix=args.fix)
+        if not doctor(local=args.local, fix=args.fix) and args.fix:
+            sys.exit(1)
     elif args.command == "info":
         from .commands.info import show_info
         show_info()
