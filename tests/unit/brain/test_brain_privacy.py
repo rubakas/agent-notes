@@ -210,3 +210,14 @@ def test_remote_is_parsed_before_it_is_shown(brain_env, url, shown):
 
     assert remote_of(brain_env.repo) == shown
     assert project_slug(brain_env.repo) == slug
+
+
+@pytest.mark.parametrize("url,shown", [
+    ("git::https://u:fake-value@h.example/a", "git::https://h.example/a"),
+    ("hg::https://fake-value@h.example/a?private_q=1", "hg::https://h.example/a"),
+    ("ssh://[::1]/a", "ssh://[::1]/a"),
+])
+def test_userinfo_after_a_transport_prefix_is_not_shown(brain_env, url, shown):
+    set_remote(brain_env.repo, url)
+
+    assert remote_of(brain_env.repo) == shown

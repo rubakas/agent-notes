@@ -14,6 +14,7 @@ _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://")
 _USERINFO_RE = re.compile(r"^[^@/]*@")
 # The scp form's userinfo; "git@" is the conventional ssh account, not something to hide.
 _SCP_USERINFO_RE = re.compile(r"^(?!git@)[^/]*@")
+_TRANSPORT_RE = re.compile(r"^[A-Za-z0-9+.-]+::")
 _UNSAFE_RE = re.compile(r"[^a-z0-9.-]")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,79}")
 _RESERVED = frozenset({"review", "_global"})
@@ -63,6 +64,9 @@ def _fit(name: str, suffix_source: str) -> str:
 
 def _shown_remote(url: str) -> str:
     """*url* without userinfo, query or fragment."""
+    helper = _TRANSPORT_RE.match(url)
+    if helper:   # <transport>::<address>
+        return helper.group(0) + _shown_remote(url[helper.end():])
     if "://" not in url:   # the scp form, or a path
         return _SCP_USERINFO_RE.sub("", url.partition("?")[0])
     try:
