@@ -173,6 +173,9 @@ def _execute_install(
             print(f"Error: the {name} {printable(value)} {problem}. Nothing was installed.", file=sys.stderr)
             sys.exit(2)
 
+    from ...services.install_plan import absolute_home
+    global_home_override = absolute_home(global_home_override) if global_home_override else ""
+
     label_msg = f", profile={profile_label}" if profile_label else ""
     print(f"\nInstalling ({scope}, {'copy' if copy_mode else 'symlink'}{label_msg}) ...\n")
 

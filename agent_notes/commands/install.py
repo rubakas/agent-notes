@@ -6,6 +6,7 @@ from pathlib import Path
 from ..config import Color, PKG_DIR
 from ..domain.state import MemoryConfig
 from ..services.install_ownership import replacing
+from ..services.install_plan import absolute_home
 from ..services.install_state_builder import build_install_state
 from ..services.ui import printable
 from ..services.state_store import (
@@ -52,6 +53,8 @@ def install(local: bool = False, copy: bool = False, reconfigure: bool = False,
     global_home_flag = global_home
     if profile_label and not global_home:
         global_home = f"~/.claude-{profile_label}"
+    if global_home:
+        global_home = absolute_home(global_home)
 
     # Read-only snapshot: nothing below changes state until the final write.
     snapshot = load_current_state()

@@ -56,6 +56,15 @@ def expanded_home(value: str) -> Optional[Path]:
         return None
 
 
+def absolute_home(value: str) -> str:
+    """A --global-home as it is recorded: a relative one is made absolute (not resolved), so that a
+    command run from another folder finds the same directory. A ~ form is kept as written."""
+    path = expanded_home(value)
+    if path is None or path.is_absolute():
+        return value
+    return os.path.abspath(path)
+
+
 def is_safe_local_dir(value: str) -> bool:
     """A local_dir override must stay a relative, non-traversing project subpath.
 
