@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [3.1.0] - 2026-12-29
 
 ### Changed
 
@@ -17,6 +17,8 @@ All notable changes to this project will be documented in this file.
 - **A memory or plugin change reaches every recorded install.** The install wizard and `agent-notes config` re-sync the session hooks and settings of every recorded install when a memory or plugin toggle changes. Copy installs that still hold the old text are listed with their `agent-notes regenerate` command. A sync failure does not stop the others: each failing install is reported, the rest are still synced, and the command exits 1 (`config memory`, the config screen and the wizard). A reinstall starts its plugin toggles from the saved ones.
 
 - **`doctor --fix` exits 1 when it cannot regenerate.** When a fix needs a regenerate, it runs one for each install it checked. For each one that fails, it prints the `agent-notes regenerate` command to run.
+
+- **The model catalog moves to Claude Opus 5.6 and Claude Sonnet 5.6.** The catalog lists them as the current Opus and Sonnet, and the Claude Code plugin's agents now use them in place of Opus 5.5 and Sonnet 5.5. Cost reports price both models; their cache reads cost 0.05x of input, not the 0.1x of earlier models. Opus 5.5 and Sonnet 5.5 stay in the catalog.
 
 ### Fixed
 
