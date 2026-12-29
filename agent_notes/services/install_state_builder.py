@@ -151,6 +151,8 @@ def build_install_state(
         # Check skills
         if effective_backend.supports("skills"):
             # Skills are in dist/skills/, not dist/<backend>/skills/
+            # present even when empty: "chose none" is an answer, not a missing record
+            backend_state.installed.setdefault("skills", {})
             for skill_dir in placed_skills:
                 try:
                     target = _get_target_path(skill_dir, effective_backend, "skills", scope, project_path)
@@ -236,8 +238,10 @@ def build_install_state(
             inside = {component: {name: item for name, item in items.items()
                                   if not resolves_outside(Path(item.target).parent, root)}
                       for component, items in backend_state.installed.items()}
-            backend_state.installed = {component: items for component, items in inside.items() if items}
-            backend_has_content = bool(backend_state.installed)
+            # A component that was empty to begin with stays: "chose no skills" is an answer.
+            backend_state.installed = {component: items for component, items in inside.items()
+                                       if items or not backend_state.installed[component]}
+            backend_has_content = any(backend_state.installed.values())
 
         if backend_has_content:
             clis[backend.name] = backend_state

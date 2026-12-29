@@ -6,34 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..config import Color
-
-
-def regenerate_instruction(scope: str, project_path: Optional[Path], profile_label: str = "") -> str:
-    """The shell command that re-renders one install (what to run after a
-    regenerate failed): plain `agent-notes regenerate` only fits a global,
-    profile-less one."""
-    import shlex
-    from ._install_helpers import _shell_word
-    command = "agent-notes regenerate"
-    if scope == "local":
-        command += " --local"
-    if profile_label:
-        command += f" --profile={_shell_word(profile_label)}"
-    if scope == "local":
-        command = f"cd {shlex.quote(str(project_path))} && {command}"
-    return command
-
-
-def _with_state_overrides(backend, backend_state):
-    """The backend pointed where state.json's profile overrides say. A local folder that is not
-    safe (see is_safe_local_dir) is not followed; regenerate refuses it before this runs."""
-    from ..services.install_plan import expanded_home, is_safe_local_dir
-    if backend_state:
-        if is_safe_local_dir(backend_state.local_dir_override):
-            backend = backend.with_local_dir(backend_state.local_dir_override)
-        if backend_state.global_home_override and expanded_home(backend_state.global_home_override):
-            backend = backend.with_global_home(expanded_home(backend_state.global_home_override))
-    return backend
+from ..services.ui import regenerate_instruction  # noqa: F401 (also imported from here)
 
 
 def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bool = False,
@@ -47,9 +20,11 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
         project_path: Explicit project path for local scope
         profile_label: Named profile to regenerate
     """
-    from ..services.state_store import load_state, get_scope, record_install_state
-    from ..services.install_ownership import home_is_valid
-    from ..services.install_plan import expanded_home, is_safe_local_dir
+    from ..services.state_store import load_state, get_scope, record_install_state, select_install
+    from ..services.install_ownership import home_is_valid, replacing
+    from ..services.install_plan import (
+        describe_target, expanded_home, is_safe_local_dir, recorded_skills, with_recorded_overrides,
+    )
     from ..services.ui import printable
     from ..services.install_state_builder import build_install_state
     from .build import build
@@ -63,40 +38,34 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
         print("No state.json found. Nothing to regenerate.")
         sys.exit(1)
 
-    # Determine scope
+    # Determine scope and install
     if local:
         scope = 'local'
-    elif scope is None:
-        if profile_label:
-            if profile_label in current_state.global_installs:
-                scope = 'global'
-            else:
-                scope = 'local'
-        elif current_state.global_install:
-            scope = 'global'
-        elif current_state.local_installs:
-            scope = 'local'
-        else:
-            print("No installation found in state")
+    explicit_project = project_path is not None
+    if not explicit_project:
+        try:
+            scope, _, profile_label, _ = select_install(current_state, scope, profile_label)
+        except LookupError as e:
+            print(e)
             sys.exit(1)
+        if scope == 'local':
+            project_path = Path.cwd()
+    scope = scope or 'local'
 
     # Local targets (rules, CLAUDE.md, skills) resolve against the working
     # directory. An explicit project is placed from inside that project, so
     # regenerating it from another folder never writes into that folder.
     placement_dir = contextlib.nullcontext()
-    if scope == 'local':
-        if project_path is None:
-            project_path = Path.cwd()
-        else:
-            project_path = Path(project_path).resolve()
-            placement_dir = contextlib.chdir(project_path)
+    if scope == 'local' and explicit_project:
+        project_path = Path(project_path).resolve()
+        placement_dir = contextlib.chdir(project_path)
 
     scope_state = get_scope(current_state, scope, project_path, profile_label=profile_label)
     if scope_state is None:
         hint = f" (profile={profile_label})" if profile_label else ""
         print(f"No {scope} installation found{hint}")
         sys.exit(1)
-    
+
     # Determine target CLIs
     if cli:
         if cli not in scope_state.clis:
@@ -123,7 +92,7 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
             print(f"Error: the {registry.get(cli_name).label} home {printable(override)} in state.json "
                   "has no home directory: the user after '~' does not exist.")
             sys.exit(2)
-        backend = _with_state_overrides(registry.get(cli_name), backend_state)
+        backend = with_recorded_overrides(registry.get(cli_name), backend_state)
         home = backend.global_home if scope == 'global' else Path(project_path) / backend.local_dir
         if not home_is_valid(home, project_path):
             print(f"Error: the {backend.label} home {printable(home)} in state.json is not a CLI directory of "
@@ -131,17 +100,20 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
             sys.exit(2)
 
     print(f"Regenerating {scope} installation...")
+    print(f"Acting on the {describe_target(scope, project_path, profile_label, scope_state)}.")
 
     total_files = 0
     copy_mode = scope_state.mode == "copy"
+    # What the install chose; skills shipped since are added by `install`, not here.
+    skills = recorded_skills(scope_state)
 
-    with placement_dir:
+    with placement_dir, replacing(scope_state):
         # The package ships no dist/ (a reinstall leaves it empty), and the
         # placed links point into it: render it first, exactly as install does.
         build(scope=scope, project_path=project_path, profile_label=profile_label)
 
         for cli_name in target_clis:
-            backend = _with_state_overrides(registry.get(cli_name), scope_state.clis.get(cli_name))
+            backend = with_recorded_overrides(registry.get(cli_name), scope_state.clis.get(cli_name))
             print(f"\n{backend.label}:")
 
             for component in installer.COMPONENT_TYPES:
@@ -153,7 +125,10 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
                     sys.exit(f"Error: nothing was rendered for {backend.label} {component}; "
                              f"its links would dangle.")
                 planned = installer._plan_component(backend, component, scope, copy_mode)
-                installer.install_component_for_backend(backend, component, scope, copy_mode)
+                if component == "skills" and skills is not None:
+                    planned = [action for action in planned if action.dst.name in skills]
+                installer.install_component_for_backend(backend, component, scope, copy_mode,
+                                                        skills=skills)
                 placed = [action for action in planned if action.dst.exists()]
                 if not placed:
                     continue
@@ -167,6 +142,9 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
                 installer.sync_session_hook(backend, scope)
             except installer.HookInstallError as e:
                 sys.exit(f"Error: {e}.")
+
+        if scope == "global":
+            installer._install_universal_skills(copy_mode, registry, skills)
 
     # Update installed manifest to reflect current state
     try:
@@ -195,7 +173,14 @@ def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bo
             selected_clis=set(scope_state.clis),
             folder_overrides=folder_overrides or None,
             global_home_override=global_home_override,
+            selected_skills=skills,
         )
+
+        # A CLI this run did not place keeps the record of the copies it has on disk.
+        if copy_mode:
+            placed_state = get_scope(new_state, scope, project_path, profile_label=profile_label)
+            for cli_name in set(scope_state.clis) - set(target_clis):
+                placed_state.clis[cli_name] = scope_state.clis[cli_name]
 
         # Merge back into current_state preserving other scopes
         from ..services.state_store import _local_key

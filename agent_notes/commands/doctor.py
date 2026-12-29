@@ -10,7 +10,7 @@ from ..domain.diagnostics import Issue, FixAction  # noqa: F401
 # Re-export config constants that tests mock  
 from ..config import (
     ROOT, DIST_CLAUDE_DIR, DIST_OPENCODE_DIR, DIST_GITHUB_DIR, DIST_RULES_DIR,
-    DIST_SKILLS_DIR, BIN_HOME,
+    DIST_SKILLS_DIR,
     CLAUDE_HOME, OPENCODE_HOME, GITHUB_HOME, AGENTS_HOME,
     Color, info, issue, ok, warn, fail
 )
@@ -28,20 +28,12 @@ from ..services.diagnostics import (
     print_issues,
     do_fix,
     _check_role_models,
-    _find_dist_source,
     _count_agents,
     _count_skills,
     _count_rules,
     _check_config,
     _cli_base_dir,
     _print_status
-)
-
-# Re-export filesystem utilities from services/fs for backward compatibility
-from ..services.fs import (
-    resolve_symlink, 
-    symlink_target_exists, 
-    files_differ
 )
 
 # Canonical group vocabulary for skill frontmatter.
@@ -103,7 +95,7 @@ def _check_wip_components() -> None:
 
 
 def _check_session_hook(scope: str, issues: list, fix_actions: list | None = None) -> None:
-    """Check that the Claude Code SessionStart hook is registered in settings.json."""
+    """Check that the Claude Code SessionStart hook is registered in every install's settings.json."""
     from ..services.settings_writer import has_hook
     from ..services.installer import _session_hook_paths, _legacy_hook_command
     from ..domain.diagnostics import Issue, FixAction
@@ -115,41 +107,38 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
     except KeyError:
         return
 
-    from ..services.state_store import load_state, get_profiles_for_project
+    from ..services.install_plan import with_recorded_overrides
+    from ..services.state_store import load_state
     state = load_state()
 
-    # Check all profiles for the current project (local scope) or default (global)
-    backends_to_check = [claude_backend]
-    if state and scope == "local":
-        for _key, ss in get_profiles_for_project(state, Path.cwd()):
-            bs = ss.clis.get("claude")
-            if bs and bs.local_dir_override:
-                backends_to_check.append(claude_backend.with_local_dir(bs.local_dir_override))
+    backends_to_check = []
+    for _label, scope_state in _installs_here(state, scope):
+        bs = scope_state.clis.get("claude")
+        if bs:
+            backends_to_check.append(with_recorded_overrides(claude_backend, bs))
+    backends_to_check = backends_to_check or [claude_backend]
 
     for backend in backends_to_check:
         settings_path, _context_file, hook_command = _session_hook_paths(backend, scope)
-        if not settings_path.exists():
-            continue
-        legacy = _legacy_hook_command(backend, scope)
-        if legacy and has_hook(settings_path, "SessionStart", legacy):
-            issues.append(Issue(
-                "outdated_hook",
-                str(settings_path),
-                "SessionStart hook prints the context file even when it is a link — "
-                "run: agent-notes doctor --local --fix",
-            ))
-            if fix_actions is not None:
-                fix_actions.append(FixAction("_TRIGGER_INSTALL", str(settings_path), "rewrite the SessionStart hook"))
-        elif not has_hook(settings_path, "SessionStart", hook_command):
-            issues.append(Issue(
-                "missing_hook",
-                str(settings_path),
-                "SessionStart hook not found — run: agent-notes install to re-add the hook",
-            ))
-
-    settings_path, _, _ = _session_hook_paths(claude_backend, scope)
-    if state and state.memory.backend == "brain":
-        _check_brain(state, settings_path, issues, fix_actions if fix_actions is not None else [])
+        if settings_path.exists():
+            legacy = _legacy_hook_command(backend, scope)
+            if legacy and has_hook(settings_path, "SessionStart", legacy):
+                issues.append(Issue(
+                    "outdated_hook",
+                    str(settings_path),
+                    "SessionStart hook prints the context file even when it is a link — "
+                    "run: agent-notes doctor --local --fix",
+                ))
+                if fix_actions is not None:
+                    fix_actions.append(FixAction("_TRIGGER_INSTALL", str(settings_path), "rewrite the SessionStart hook"))
+            elif not has_hook(settings_path, "SessionStart", hook_command):
+                issues.append(Issue(
+                    "missing_hook",
+                    str(settings_path),
+                    "SessionStart hook not found — run: agent-notes install to re-add the hook",
+                ))
+        if state and state.memory.backend == "brain":
+            _check_brain(state, settings_path, issues, fix_actions if fix_actions is not None else [])
 
 
 def _check_brain(state, settings_path, issues: list, fix_actions: list) -> None:
@@ -233,7 +222,7 @@ def _brain_index_problem(root) -> str:
     return ""
 
 
-def check_version_drift(scope: str, issues: list, fix_actions: list) -> None:
+def check_version_drift(scope: str, issues: list, fix_actions: list, profile_label: str = "") -> None:
     """Check if the installed package version matches the current running version."""
     from ..services.state_store import load_current_state, get_scope
     from ..config import get_version
@@ -245,7 +234,7 @@ def check_version_drift(scope: str, issues: list, fix_actions: list) -> None:
         return
 
     project_path = Path.cwd() if scope == "local" else None
-    scope_state = get_scope(state, scope, project_path)
+    scope_state = get_scope(state, scope, project_path, profile_label=profile_label)
     if scope_state is None:
         return
 
@@ -273,40 +262,30 @@ def diagnose(scope: str, fix: bool = False) -> bool:
     issues = []
     fix_actions = []
 
-    from ..services.state_store import load_current_state, get_profiles_for_project
-    from ..services.state_store import label_from_key
+    from ..services.state_store import load_current_state
 
-    # For local scope, run checks against each installed profile
-    if scope == "local":
-        state = load_current_state()
-        profiles = []
-        if state:
-            profiles = get_profiles_for_project(state, Path.cwd().resolve())
-        # Fall back to default profile if none recorded
-        if not profiles:
-            profiles = [("", None)]
-        for key, _ss in profiles:
-            label = label_from_key(key, Path.cwd())
-            check_stale_files(scope, issues, fix_actions, profile_label=label)
-            check_broken_symlinks(scope, issues, fix_actions, profile_label=label)
-            check_shadowed_files(scope, issues, fix_actions, profile_label=label)
-            check_missing_files(scope, issues, fix_actions, profile_label=label)
-            check_content_drift(scope, issues, fix_actions, profile_label=label)
-    else:
-        check_stale_files(scope, issues, fix_actions)
-        check_broken_symlinks(scope, issues, fix_actions)
-        check_shadowed_files(scope, issues, fix_actions)
-        check_missing_files(scope, issues, fix_actions)
-        check_content_drift(scope, issues, fix_actions)
+    # Every recorded install of this scope; the default paths when none is recorded
+    labels = [label for label, _ in _installs_here(load_current_state(), scope)] or [""]
+    for label in labels:
+        check_stale_files(scope, issues, fix_actions, profile_label=label)
+        check_broken_symlinks(scope, issues, fix_actions, profile_label=label)
+        check_shadowed_files(scope, issues, fix_actions, profile_label=label)
+        check_missing_files(scope, issues, fix_actions, profile_label=label)
+        check_content_drift(scope, issues, fix_actions, profile_label=label)
 
     # Build freshness check (scope-independent)
     check_build_freshness(issues, fix_actions)
 
     # Version drift check
-    check_version_drift(scope, issues, fix_actions)
+    for label in labels:
+        check_version_drift(scope, issues, fix_actions, profile_label=label)
 
     # SessionStart hook check (Claude Code only)
     _check_session_hook(scope, issues, fix_actions)
+
+    # Installs share the mirror, state.json and the brain: report each finding once
+    issues = list({(i.type, i.file, i.message): i for i in issues}.values())
+    fix_actions = list({(a.action, a.file, a.details): a for a in fix_actions}.values())
 
     # Skill frontmatter advisory check (warn-only, non-fatal)
     check_skill_frontmatter(scope, issues, fix_actions)
@@ -329,33 +308,43 @@ def diagnose(scope: str, fix: bool = False) -> bool:
         # (commands layer, avoiding a services→commands dependency). Not `install`: that
         # would reset the install's pins and always targets the global scope.
         if result and any(a.action == "_TRIGGER_INSTALL" for a in fix_actions):
-            _regenerate_installs(scope)
+            result = _regenerate_installs(scope)
         return result
     else:
         return False  # Issues found but not fixed
 
-def _regenerate_installs(scope: str) -> None:
-    """Regenerate the install(s) doctor just checked: the global default, or every profile of
-    this project."""
-    from ..services.state_store import get_profiles_for_project, label_from_key, load_current_state
+def _installs_here(state, scope: str) -> list:
+    """(profile_label, ScopeState) of the recorded installs doctor looks at: every global one,
+    or every one of this project. The default profile comes last, so that when they are
+    regenerated in this order the shared dist/ ends up rendered for it."""
+    from ..services.state_store import iter_installs
+
+    if state is None:
+        return []
+    project = Path.cwd().resolve()
+    found = [(label, scope_state) for o_scope, o_path, label, scope_state in iter_installs(state)
+             if o_scope == scope and (o_path is None or o_path.resolve() == project)]
+    return sorted(found, key=lambda entry: not entry[0])
+
+
+def _regenerate_installs(scope: str) -> bool:
+    """Regenerate the install(s) doctor just checked. False when any of them could not be."""
+    from ..services.state_store import load_current_state
     from .regenerate import regenerate, regenerate_instruction
 
-    state = load_current_state()
     project = Path.cwd().resolve()
-    if state is None:
-        labels = []
-    elif scope == "global":
-        labels = [""] if state.global_install else []
-    else:
-        labels = [label_from_key(key, project) for key, _ in get_profiles_for_project(state, project)]
+    labels = [label for label, _ in _installs_here(load_current_state(), scope)]
     if not labels:
         print("Nothing to regenerate: no install found. Run `agent-notes install` first.")
-        return
+        return False
+    done = True
     for label in labels:
         try:
             regenerate(scope=scope, profile_label=label)
         except SystemExit as e:
             print(f"Regenerate failed ({e.code}); run {regenerate_instruction(scope, project, label)}")
+            done = False
+    return done
 
 
 # Alias for backward compatibility with CLI

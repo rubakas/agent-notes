@@ -12,6 +12,7 @@ Sub-modules:
 
 from __future__ import annotations
 
+import contextlib
 import shlex
 from pathlib import Path
 from typing import List, Optional
@@ -20,10 +21,12 @@ from ..domain.cli_backend import CLIBackend
 from ..registries.cli_registry import CLIRegistry, load_registry
 from .. import config
 from . import fs as _fs
-from .ui import printable
-from .install_cleanup import claims_of_others, home_claimed, is_claimed
+from .ui import printable, regenerate_instruction
+from .install_cleanup import (
+    claims_of_others, context_in_use, directory_claimed, home_claimed, is_claimed, release_own_hook,
+)
 from .install_ownership import home_is_valid, replacing
-from .state_store import load_state, get_scope
+from .state_store import load_state, get_scope, iter_installs
 
 # ---------------------------------------------------------------------------
 # Re-export: planning layer (install_plan.py)
@@ -34,6 +37,7 @@ from .install_plan import (
     summarize_plan,
     COMPONENT_TYPES,
     _apply_overrides,
+    with_recorded_overrides,
     _agent_glob,
     dist_source_for,
     legacy_skills_dir_for,
@@ -109,6 +113,73 @@ def sync_session_hook(backend, scope: str) -> None:
         raise HookInstallError(backend.label, e) from e
 
 
+class SyncError(HookInstallError):
+    """Some recorded installs could not be synced; the others were."""
+
+    def __init__(self, failures: list):
+        Exception.__init__(self, "these installs could not be synced:\n"
+                           + "\n".join(f"  {failure}" for failure in failures))
+
+
+def sync_recorded_installs(state) -> None:
+    """sync_session_hook for every recorded install: what a change to a global setting
+    (memory, a plugin toggle) calls, so that no install is left with the old hooks."""
+    registry = load_registry()
+    failures: list = []
+    for scope, project_path, _label, scope_state in iter_installs(state):
+        try:
+            if project_path is not None and not project_path.is_dir():
+                continue
+            # A local install's paths are relative to its project.
+            with contextlib.chdir(project_path) if project_path else contextlib.nullcontext():
+                for cli, backend_state in scope_state.clis.items():
+                    try:
+                        backend = with_recorded_overrides(registry.get(cli), backend_state)
+                    except KeyError:
+                        continue
+                    settings = _session_hook_paths(backend, scope)[0]
+                    try:
+                        if _home_is_trusted(backend, scope, project_path):
+                            sync_session_hook(backend, scope)
+                    except (HookInstallError, OSError) as e:
+                        where = project_path / settings if project_path else settings
+                        failures.append(printable(f"{where}: {getattr(e, 'cause', e)}"))
+        except OSError as e:
+            failures.append(printable(f"{project_path}: {e}"))
+    if failures:
+        raise SyncError(failures)
+
+
+def regenerate_commands(installs) -> list[str]:
+    """One `regenerate` command for each (scope, project_path, label) whose folder is there."""
+    lines = []
+    for scope, project_path, label in installs:
+        try:
+            if project_path is not None and not project_path.is_dir():
+                continue
+        except OSError:
+            continue
+        lines.append(f"  {printable(regenerate_instruction(scope, project_path, label))}")
+    return lines
+
+
+def stale_text_notice(state, rendered: Optional[tuple]) -> list[str]:
+    """What to tell the user after a global setting changed: the installs whose files still hold
+    the old text. *rendered* is (scope, project_path, profile_label) of the one just
+    regenerated, or None. A linked install reads the shared dist/, so once anything was
+    rendered only copies are behind."""
+    behind = []
+    for scope, project_path, label, scope_state in iter_installs(state):
+        if rendered is not None:
+            same_path = (project_path is None) == (rendered[1] is None) and (
+                project_path is None or project_path.resolve() == Path(rendered[1]).resolve())
+            if scope_state.mode != "copy" or (scope, label) == (rendered[0], rendered[2]) and same_path:
+                continue
+        behind.append((scope, project_path, label))
+    commands = regenerate_commands(behind)
+    return ["These installs still hold the old text; apply it with:", *commands] if commands else []
+
+
 def _home_is_trusted(backend, scope: str, project_path) -> bool:
     """Uninstall sweeps a CLI's home only when state.json's override did not point it at "/",
     at HOME or at a directory above it."""
@@ -168,14 +239,20 @@ def uninstall_all(scope: str, registry: Optional[CLIRegistry] = None,
     # Remove SessionStart hooks — for every backend with features.session_hook == true
     for _hook_backend in registry.with_feature("session_hook"):
         _hook_backend = _apply_overrides(_hook_backend, folder_overrides, global_home_override)
-        if not _home_is_trusted(_hook_backend, scope, project_path) \
-                or home_claimed(_hook_backend, scope, project_path, claims):
+        if not _home_is_trusted(_hook_backend, scope, project_path):
+            continue
+        if home_claimed(_hook_backend, scope, project_path, claims):
+            # Only the settings file is shared (a link): our own hook still goes from it
+            if scope_state is not None and _hook_backend.name in scope_state.clis \
+                    and not directory_claimed(_hook_backend, scope, project_path, claims):
+                release_own_hook(_hook_backend, scope, claims.contexts)
             continue
         if scope_state is not None and _hook_backend.name not in scope_state.clis:
             with _fs.quiet_output():   # never installed by this install: nothing to announce
-                _uninstall_session_hook(_hook_backend, scope)
+                _uninstall_session_hook(_hook_backend, scope, keep_contexts=claims.contexts)
         else:
-            _uninstall_session_hook(_hook_backend, scope, env=_recorded_env(scope_state, _hook_backend.name))
+            _uninstall_session_hook(_hook_backend, scope, env=_recorded_env(scope_state, _hook_backend.name),
+                                    keep_contexts=claims.contexts)
         _fs.remove_dir_if_empty(
             _hook_backend.global_home if scope == "global" else Path(project_path) / _hook_backend.local_dir)
 
@@ -326,7 +403,7 @@ def _recorded_env(scope_state, cli: str) -> dict:
 
 @_one_settings_write(drop_empty=True)
 def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memory_path: str = "",
-                            env: Optional[dict] = None) -> None:
+                            env: Optional[dict] = None, keep_contexts: tuple = ()) -> None:
     """Remove the SessionStart hook and context file.
 
     env: the settings.json env keys (and values) the install recorded; only those that are
@@ -344,8 +421,16 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
     settings_path, context_file, hook_command = _session_hook_paths(backend, scope)
 
     print(f"Removing {backend.label} SessionStart hook ...")
-    context_file.unlink(missing_ok=True)
+    if not context_in_use(context_file, keep_contexts):
+        context_file.unlink(missing_ok=True)
     remove_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
+    # Cleanup of a dropped or moved install names its folder absolutely (dropped_hook_backends);
+    # install writes the command with the folder relative to the project.
+    folder = Path(backend.local_dir)
+    if scope == "local" and folder.is_absolute() and folder.is_relative_to(Path.cwd()):
+        written = backend.with_local_dir(str(folder.relative_to(Path.cwd())))
+        remove_hook(settings_path, "SessionStart", _session_hook_paths(written, scope)[2],
+                    legacy=_legacy_hook_command(written, scope))
 
     if backend.supports("stop_hook"):
         uninstall_memory_hooks(settings_path)

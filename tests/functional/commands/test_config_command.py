@@ -87,7 +87,7 @@ def test_role_model_updates_state_file(state_file):
 
     with _patch_state_file(state_file):
         # Intercept apply to avoid full regenerate, but DO write state
-        def _fake_apply(state, before):
+        def _fake_apply(state, before, install=None):
             from agent_notes.services.state_store import record_install_state
             record_install_state(state)
 
@@ -131,7 +131,7 @@ def test_role_model_per_cli(tmp_path):
     from agent_notes.services import state_store
 
     with patch.object(state_store, "state_file", return_value=sf):
-        def _fake_apply(state, before):
+        def _fake_apply(state, before, install=None):
             from agent_notes.services.state_store import record_install_state
             record_install_state(state)
 
@@ -164,7 +164,7 @@ def test_role_effort_updates_state_file(state_file):
     from agent_notes.commands.config import role_effort
 
     with _patch_state_file(state_file):
-        def _fake_apply(state, before):
+        def _fake_apply(state, before, install=None):
             from agent_notes.services.state_store import record_install_state
             record_install_state(state)
 

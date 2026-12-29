@@ -13,6 +13,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..services.state_store import atomic_write_text
 from ..registries import vendor_docs
 from ..registries.catalog_loader import SCHEMA_VERSION, _apply_tier, _get_cache_path, _load_seed, _normalize_openai_id, models_from_seed
 
@@ -258,7 +259,7 @@ def refresh(dry_run: bool = False) -> None:
 
     cache_path = _get_cache_path()
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    cache_path.write_text(json.dumps(new_catalog, indent=2))
+    atomic_write_text(cache_path, json.dumps(new_catalog, indent=2))
     print(f"\nWrote {cache_path}")
 
 
@@ -284,5 +285,5 @@ def freeze() -> None:
         sys.exit(1)
 
     seed_path = _get_seed_path()
-    seed_path.write_text(json.dumps(data, indent=2) + "\n")
+    atomic_write_text(seed_path, json.dumps(data, indent=2) + "\n")
     print(f"Froze cache to {seed_path}")

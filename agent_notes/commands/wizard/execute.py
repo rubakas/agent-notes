@@ -164,14 +164,18 @@ def _execute_install(
     folder_overrides: dict = None,
     global_home_override: str = "",
     enabled_plugins: dict = None,
-) -> None:
-    """Run all installation steps after parameters have been collected and the build is done."""
+) -> bool:
+    """Run all installation steps after parameters have been collected and the build is done.
+    False when the install is placed but another install could not be synced."""
     for name, kind, value in (("local folder", "folder", (folder_overrides or {}).get("claude", "")),
                               ("global home", "home", global_home_override)):
         problem = override_problem(kind, value, Path.cwd()) if value else ""
         if problem:   # the review refuses these; this is the last look before anything is placed
             print(f"Error: the {name} {printable(value)} {problem}. Nothing was installed.", file=sys.stderr)
             sys.exit(2)
+
+    from ...services.install_plan import absolute_home
+    global_home_override = absolute_home(global_home_override) if global_home_override else ""
 
     label_msg = f", profile={profile_label}" if profile_label else ""
     print(f"\nInstalling ({scope}, {'copy' if copy_mode else 'symlink'}{label_msg}) ...\n")
@@ -319,16 +323,32 @@ def _execute_install(
         print(_step_line("Cleanup", f"{removed} stale files removed", _label_w))
 
     # Persist enabled-plugins selections (cost-report and any future toggle)
+    toggled = False
     if enabled_plugins:
         try:
             from ...services.user_config import load_user_config as _load_user_config, save_user_config as _save_user_config
             _ucfg = _load_user_config()
+            from ...registries.plugin_registry import default_plugin_registry
+            _was_on = {p.name for p in default_plugin_registry().enabled(_ucfg)}
+            toggled = any(bool(on) != (name in _was_on) for name, on in enabled_plugins.items())
             _ucfg.setdefault("enabled_plugins", {}).update(
                 {name: bool(on) for name, on in enabled_plugins.items()}
             )
             _save_user_config(_ucfg)
         except Exception as e:
             print(f"{Color.YELLOW}Warning: failed to save plugin preferences: {e}{Color.NC}")
+
+    # Memory and plugin toggles are global: a change reaches every other install too
+    synced = True
+    if snapshot is not None and (toggled or snapshot.memory != st.memory):
+        try:
+            with _fs.silent_ops(), _fs.quiet_output():
+                _installer.sync_recorded_installs(st)
+        except _installer.HookInstallError as e:
+            synced = False
+            print(f"{Color.YELLOW}Warning: {e}{Color.NC}")
+        for line in _installer.stale_text_notice(st, (scope, project_path, profile_label)):
+            print(line)
 
     # Create the brain folder and its index
     memory_label = _memory_line(memory_backend, memory_path)
@@ -343,3 +363,4 @@ def _execute_install(
     _render_configuration(role_models, role_efforts)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart Claude Code / OpenCode to pick up changes.")
+    return synced

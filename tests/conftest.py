@@ -11,6 +11,19 @@ from agent_notes.config import DIST_DIR
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# What `git rev-parse --local-env-vars` lists, and what else can point git at a repository.
+# A hook or `git rebase -x` exports them, and a test's `git init` would then write into the
+# developer's repository. Dropped at import, before anything can start a subprocess.
+GIT_REPO_VARIABLES = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_INTERNAL_SUPER_PREFIX", "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+)
+for _name in GIT_REPO_VARIABLES:
+    os.environ.pop(_name, None)
+
 # Session-scoped temp dir used for cache isolation.  Set in pytest_configure
 # (before pytest_sessionstart) so the shelled-out `agent-notes build` subprocess
 # inherits XDG_CACHE_HOME and never reads the developer's personal cache.
@@ -104,7 +117,7 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     real install, and read their agent-notes config. A test that forgets to pin one would delete
     from there, so every test gets a scratch HOME and XDG_CONFIG_HOME, and the config constants
     that were derived from the real HOME at import time (AGENTS_HOME,
-    BIN_HOME, CLAUDE_HOME, OPENCODE_HOME, GITHUB_HOME) point into the scratch directory too.
+    CLAUDE_HOME, OPENCODE_HOME, GITHUB_HOME) point into the scratch directory too.
     A test that needs its own values sets them after this fixture ran. Modules that did
     `from config import X` keep their import-time copy: such a module has to read it
     through `config` to be isolated."""
@@ -114,7 +127,6 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(scratch / "xdg"))
     monkeypatch.setattr(config, "AGENTS_HOME", scratch / "agents_home")
-    monkeypatch.setattr(config, "BIN_HOME", home / ".local" / "bin")
     monkeypatch.setattr(config, "CLAUDE_HOME", home / ".claude")
     monkeypatch.setattr(config, "OPENCODE_HOME", home / ".config" / "opencode")
     monkeypatch.setattr(config, "GITHUB_HOME", home / ".github")

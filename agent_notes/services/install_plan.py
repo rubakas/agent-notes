@@ -16,6 +16,7 @@ from typing import List, NamedTuple, Optional
 from ..domain.cli_backend import CLIBackend
 from ..registries.cli_registry import CLIRegistry, load_registry
 from .. import config
+from .ui import printable
 
 
 class InstallAction(NamedTuple):
@@ -53,6 +54,15 @@ def expanded_home(value: str) -> Optional[Path]:
         return Path(value).expanduser()
     except RuntimeError:
         return None
+
+
+def absolute_home(value: str) -> str:
+    """A --global-home as it is recorded: a relative one is made absolute (not resolved), so that a
+    command run from another folder finds the same directory. A ~ form is kept as written."""
+    path = expanded_home(value)
+    if path is None or path.is_absolute():
+        return value
+    return os.path.abspath(path)
 
 
 def is_safe_local_dir(value: str) -> bool:
@@ -104,6 +114,42 @@ def _apply_overrides(
                 f"Using default {backend.global_home}."
             )
     return effective
+
+
+def with_recorded_overrides(backend: CLIBackend, backend_state) -> CLIBackend:
+    """The backend pointed where the recorded install put it (state.json's overrides)."""
+    if backend_state is None:
+        return backend
+    folder = backend_state.local_dir_override
+    return _apply_overrides(backend, {backend.name: folder} if folder else None,
+                            backend_state.global_home_override or None)
+
+
+def recorded_skills(scope_state) -> Optional[set]:
+    """The names of the skills an install recorded. None when its manifest has no skill record
+    at all (an older one, or one that records nothing): there is then no selection to keep."""
+    records = [bs.installed[component] for bs in scope_state.clis.values()
+               for component in ("skills", "skills_mirror") if component in bs.installed]
+    if not records:
+        return None
+    return {name for record in records for name in record}
+
+
+def describe_target(scope: str, project_path: Optional[Path], profile_label: str,
+                    scope_state) -> str:
+    """'global install (profile work) at /home/.claude-work': which install a command acts on."""
+    where = str(project_path)
+    if scope == "global":
+        registry = load_registry()
+        homes = []
+        for cli, bs in scope_state.clis.items():
+            try:
+                homes.append(str(with_recorded_overrides(registry.get(cli), bs).global_home))
+            except KeyError:
+                continue
+        where = ", ".join(homes)
+    label = f" (profile {profile_label})" if profile_label else ""
+    return printable(f"{scope} install{label} at {where}")
 
 
 def _agent_glob(backend: CLIBackend) -> str:
@@ -332,40 +378,38 @@ def plan_install(
             continue
         effective = _apply_overrides(backend, folder_overrides, global_home_override)
         for component in COMPONENT_TYPES:
-            if component == "skills" and selected_skills is not None:
-                # Skills are filtered — plan them separately below
-                continue
+            if component == "skills":
+                continue  # planned below, filtered by the selection
             actions.extend(_plan_component(effective, component, scope, copy_mode))
 
     # Skills: respect the selected_skills filter (mirrors wizard's install_skills_filtered)
-    if scope == "global" or selected_skills is not None:
-        dist_skills_dir = config.DIST_SKILLS_DIR
-        if dist_skills_dir.exists():
-            skill_dirs = {d.name: d for d in config.placeable_skill_dirs(dist_skills_dir)}
-            names_to_plan = selected_skills if selected_skills is not None else list(skill_dirs.keys())
+    dist_skills_dir = config.DIST_SKILLS_DIR
+    if dist_skills_dir.exists():
+        skill_dirs = {d.name: d for d in config.placeable_skill_dirs(dist_skills_dir)}
+        names_to_plan = selected_skills if selected_skills is not None else list(skill_dirs.keys())
 
-            # Per-backend skill targets
-            for backend in registry.all():
-                if selected_clis is not None and backend.name not in selected_clis:
-                    continue
-                if not backend.supports("skills"):
-                    continue
-                effective = _apply_overrides(backend, folder_overrides, global_home_override)
-                dst_dir = target_dir_for(effective, "skills", scope)
-                if dst_dir is None:
-                    continue
-                for name in sorted(names_to_plan):
-                    skill_dir = skill_dirs.get(name)
-                    if skill_dir:
-                        actions.append(_plan_file(skill_dir, dst_dir / name, copy_mode))
+        # Per-backend skill targets
+        for backend in registry.all():
+            if selected_clis is not None and backend.name not in selected_clis:
+                continue
+            if not backend.supports("skills"):
+                continue
+            effective = _apply_overrides(backend, folder_overrides, global_home_override)
+            dst_dir = target_dir_for(effective, "skills", scope)
+            if dst_dir is None:
+                continue
+            for name in sorted(names_to_plan):
+                skill_dir = skill_dirs.get(name)
+                if skill_dir:
+                    actions.append(_plan_file(skill_dir, dst_dir / name, copy_mode))
 
-            # Universal skills mirror (~/.agents/skills/)
-            if scope == "global":
-                target = config.AGENTS_HOME / "skills"
-                for name in sorted(names_to_plan):
-                    skill_dir = skill_dirs.get(name)
-                    if skill_dir:
-                        actions.append(_plan_file(skill_dir, target / name, copy_mode))
+        # Universal skills mirror (~/.agents/skills/)
+        if scope == "global":
+            target = config.AGENTS_HOME / "skills"
+            for name in sorted(names_to_plan):
+                skill_dir = skill_dirs.get(name)
+                if skill_dir:
+                    actions.append(_plan_file(skill_dir, target / name, copy_mode))
 
     # SessionStart hooks — planned for every backend with features.session_hook == true
     for _hook_backend in registry.with_feature("session_hook"):

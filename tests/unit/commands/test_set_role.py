@@ -31,5 +31,6 @@ def test_set_role_records_the_pin_and_calls_regenerate(tmp_path, monkeypatch):
     with patch("agent_notes.commands.regenerate.regenerate") as regenerate:
         set_role("worker", "claude-haiku-4-5", cli="claude", scope="global")
 
-    regenerate.assert_called_once_with(scope="global", cli="claude", project_path=None)
+    regenerate.assert_called_once_with(scope="global", cli="claude", project_path=None,
+                                       profile_label="")
     assert load_state().global_install.clis["claude"].role_models == {"worker": "claude-haiku-4-5"}

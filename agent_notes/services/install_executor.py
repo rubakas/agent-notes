@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from ..domain.cli_backend import CLIBackend
 from . import fs as _fs
@@ -39,8 +40,11 @@ def install_component_for_backend(
     component: str,
     scope: str,
     copy_mode: bool,
+    skills: Optional[set] = None,
 ) -> None:
-    """Install one component for one backend. No-op if unsupported or no source."""
+    """Install one component for one backend. No-op if unsupported or no source.
+
+    skills: for the skills component, place only these names (None = all)."""
     if component == "skills":
         _sweep_legacy_skills_dir(backend, scope)
     src = dist_source_for(backend, component)
@@ -75,7 +79,8 @@ def install_component_for_backend(
         # Only print if there are skills to install
         # Build already refuses reserved names; a stale one in dist must still never
         # reach ~/.claude/skills/synced or .../.trash.
-        skill_dirs = config.placeable_skill_dirs(src)
+        skill_dirs = [d for d in config.placeable_skill_dirs(src)
+                      if skills is None or d.name in skills]
         if not skill_dirs:
             return
         if not _fs.silent_file_ops:
@@ -240,7 +245,7 @@ def uninstall_component_for_backend(
 # Universal skills helpers
 # ---------------------------------------------------------------------------
 
-def _install_universal_skills(copy_mode: bool, registry) -> None:
+def _install_universal_skills(copy_mode: bool, registry, skills: Optional[set] = None) -> None:
     """Mirror skills to ~/.agents/skills/ for backwards compatibility."""
     dist_skills_dir = config.DIST_SKILLS_DIR
     if not dist_skills_dir.exists():
@@ -248,7 +253,8 @@ def _install_universal_skills(copy_mode: bool, registry) -> None:
 
     target = config.AGENTS_HOME / "skills"
     target.mkdir(parents=True, exist_ok=True)
-    skill_dirs = config.placeable_skill_dirs(dist_skills_dir)
+    skill_dirs = [d for d in config.placeable_skill_dirs(dist_skills_dir)
+                  if skills is None or d.name in skills]
     if not skill_dirs:
         return
     print(f"Installing universal skills to {target} ...")

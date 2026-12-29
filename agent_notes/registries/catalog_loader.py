@@ -11,11 +11,10 @@ from typing import Optional
 import yaml
 
 from ..domain.model import Model
-from ..config import DATA_DIR, cache_dir
+from ..config import DATA_DIR, cache_dir, config_dir
 
 
 CATALOG_DIR = DATA_DIR / "catalog"
-USER_OVERRIDES_PATH = Path.home() / ".config" / "agent-notes" / "models.yaml"
 
 
 # Shape of what `models refresh` writes and `models freeze` copies. A cache written
@@ -246,6 +245,14 @@ def models_from_seed(seed: dict, rules: dict) -> list[Model]:
     return models
 
 
+def user_overrides_path() -> Path:
+    """The user's models.yaml: in the config dir, else where it was before XDG_CONFIG_HOME
+    was honoured."""
+    path = config_dir() / "models.yaml"
+    legacy = Path.home() / ".config" / "agent-notes" / "models.yaml"
+    return legacy if not path.exists() and legacy.exists() else path
+
+
 def load_catalog(
     catalog_dir: Optional[Path] = None,
     overrides_path: Optional[Path] = None,
@@ -270,7 +277,7 @@ def load_catalog(
     rules = _load_yaml(rules_path)
 
     # Apply user overrides if present
-    _overrides_path = USER_OVERRIDES_PATH if overrides_path is None else overrides_path
+    _overrides_path = user_overrides_path() if overrides_path is None else overrides_path
     if _overrides_path.exists():
         user_rules = _load_yaml(_overrides_path)
         rules = _merge_rules(rules, user_rules)
