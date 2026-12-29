@@ -36,9 +36,21 @@ def note_folder(brain: Path, note: notemod.Note, foreign: bool = False) -> Path:
     return folder
 
 
+def _private_dirs(folder: Path) -> None:
+    """Create *folder* and its missing parents as 0700 whatever the umask; existing ones are
+    left as they are."""
+    missing = []
+    while not folder.exists():
+        missing.append(folder)
+        folder = folder.parent
+    for path in reversed(missing):
+        path.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(path, 0o700)
+
+
 def init_brain(brain: Path) -> None:
     for folder in (brain, brain / GLOBAL_DIR, brain / REVIEW_DIR):
-        folder.mkdir(parents=True, exist_ok=True)
+        _private_dirs(folder)
 
 
 def note_files(brain: Path) -> Iterator[Path]:
@@ -58,7 +70,8 @@ def note_files(brain: Path) -> Iterator[Path]:
 
 def _write_temp(folder: Path, text: str) -> Path:
     temp = folder / f".tmp-{secrets.token_hex(6)}"
-    with open(temp, "w", encoding="utf-8") as fh:
+    with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as fh:
+        os.chmod(temp, 0o600)
         fh.write(text)
         fh.flush()
         os.fsync(fh.fileno())
@@ -85,7 +98,7 @@ def _publish(temp: Path, final: Path) -> None:
 def create_note(brain: Path, note: notemod.Note, foreign: bool = False) -> Path:
     """Write a new note file. Retry once with a fresh id suffix on a name clash."""
     folder = note_folder(brain, note, foreign)
-    folder.mkdir(parents=True, exist_ok=True)
+    _private_dirs(folder)
     for attempt in range(2):
         temp = _write_temp(folder, notemod.render(note))
         final = folder / notemod.filename(note)
@@ -106,7 +119,7 @@ def create_note(brain: Path, note: notemod.Note, foreign: bool = False) -> Path:
 def rewrite_note(brain: Path, note: notemod.Note) -> Path:
     """Replace a note file in place (used for session notes)."""
     folder = note_folder(brain, note)
-    folder.mkdir(parents=True, exist_ok=True)
+    _private_dirs(folder)
     final = folder / notemod.filename(note)
     temp = _write_temp(folder, notemod.render(note))
     try:

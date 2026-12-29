@@ -35,3 +35,32 @@ def test_remote_is_shown_without_userinfo(brain_env, capsys, url, shown):
     assert remote_of(brain_env.repo) == shown
     cmd.brain(Namespace(action="status"))
     assert "fake-value" not in capsys.readouterr().out
+
+
+def mode(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture
+def umask():
+    previous = os.umask(0o022)
+    yield os.umask
+    os.umask(previous)
+
+
+@pytest.mark.parametrize("mask", [0o022, 0o000, 0o277])
+def test_folders_and_notes_are_private(tmp_path, umask, mask):
+    from agent_notes.brain import fs, note as notemod
+    umask(mask)
+    root = tmp_path / "parent" / "brain"
+    note = notemod.Note(id="20261208T101502Z-3fa9c1", created="2026-12-08T10:15:02Z", project="proj-a",
+                        scope="project", source="agent", type="context", title="t", body="b")
+
+    fs.init_brain(root)
+    path = fs.create_note(root, note)
+
+    for folder in (root, root / "_global", root / "Review", path.parent):
+        assert mode(folder) == 0o700
+    assert mode(path) == 0o600
+    path.chmod(0o644)
+    assert mode(fs.rewrite_note(root, note)) == 0o600
