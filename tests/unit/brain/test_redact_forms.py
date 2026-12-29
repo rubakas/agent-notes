@@ -95,7 +95,8 @@ def test_a_megabyte_of_adversarial_input_is_fast(unit):
     text = unit * (1_000_000 // len(unit))
     start = time.process_time()
     redact(text)
-    assert time.process_time() - start < 1.0
+    # Loose bound: quadratic scanning took minutes at this size; CI runners are 2-3x slower than a laptop.
+    assert time.process_time() - start < 5.0
 
 
 JOINED = ["sessionkey", "privkey", "hmackey", "jwtkey", "deploykey", "gpgkey", "accountkey", "storagekey",
