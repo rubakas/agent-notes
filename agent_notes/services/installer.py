@@ -384,6 +384,13 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
     print(f"Removing {backend.label} SessionStart hook ...")
     context_file.unlink(missing_ok=True)
     remove_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
+    # Cleanup of a dropped or moved install names its folder absolutely (dropped_hook_backends);
+    # install writes the command with the folder relative to the project.
+    folder = Path(backend.local_dir)
+    if scope == "local" and folder.is_absolute() and folder.is_relative_to(Path.cwd()):
+        written = backend.with_local_dir(str(folder.relative_to(Path.cwd())))
+        remove_hook(settings_path, "SessionStart", _session_hook_paths(written, scope)[2],
+                    legacy=_legacy_hook_command(written, scope))
 
     if backend.supports("stop_hook"):
         uninstall_memory_hooks(settings_path)
