@@ -11,6 +11,19 @@ from agent_notes.config import DIST_DIR
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# What `git rev-parse --local-env-vars` lists, and what else can point git at a repository.
+# A hook or `git rebase -x` exports them, and a test's `git init` would then write into the
+# developer's repository. Dropped at import, before anything can start a subprocess.
+GIT_REPO_VARIABLES = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_INTERNAL_SUPER_PREFIX", "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+)
+for _name in GIT_REPO_VARIABLES:
+    os.environ.pop(_name, None)
+
 # Session-scoped temp dir used for cache isolation.  Set in pytest_configure
 # (before pytest_sessionstart) so the shelled-out `agent-notes build` subprocess
 # inherits XDG_CACHE_HOME and never reads the developer's personal cache.
