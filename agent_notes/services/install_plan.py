@@ -116,13 +116,30 @@ def with_recorded_overrides(backend: CLIBackend, backend_state) -> CLIBackend:
 
 
 def recorded_skills(scope_state) -> Optional[set]:
-    """The names of the skills an install recorded, or None when its manifest records nothing
-    at all (then there is no selection to keep)."""
-    if not any(bs.installed for bs in scope_state.clis.values()):
+    """The names of the skills an install recorded. None when its manifest has no skill record
+    at all (an older one, or one that records nothing): there is then no selection to keep."""
+    records = [bs.installed[component] for bs in scope_state.clis.values()
+               for component in ("skills", "skills_mirror") if component in bs.installed]
+    if not records:
         return None
-    return {name for bs in scope_state.clis.values()
-            for component in ("skills", "skills_mirror")
-            for name in bs.installed.get(component, {})}
+    return {name for record in records for name in record}
+
+
+def describe_target(scope: str, project_path: Optional[Path], profile_label: str,
+                    scope_state) -> str:
+    """'global install (profile work) at /home/.claude-work': which install a command acts on."""
+    where = str(project_path)
+    if scope == "global":
+        registry = load_registry()
+        homes = []
+        for cli, bs in scope_state.clis.items():
+            try:
+                homes.append(str(with_recorded_overrides(registry.get(cli), bs).global_home))
+            except KeyError:
+                continue
+        where = ", ".join(homes)
+    label = f" (profile {profile_label})" if profile_label else ""
+    return printable(f"{scope} install{label} at {where}")
 
 
 def _agent_glob(backend: CLIBackend) -> str:

@@ -150,6 +150,8 @@ def build_install_state(
         # Check skills
         if effective_backend.supports("skills"):
             # Skills are in dist/skills/, not dist/<backend>/skills/
+            # present even when empty: "chose none" is an answer, not a missing record
+            backend_state.installed.setdefault("skills", {})
             for skill_dir in placed_skills:
                 try:
                     target = _get_target_path(skill_dir, effective_backend, "skills", scope, project_path)
