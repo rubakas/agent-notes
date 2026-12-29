@@ -231,7 +231,7 @@ def reinstall_row(ctx: ConfigContext) -> Row:
             except KeyError:
                 labels.append(name)
         return [f"{', '.join(labels)} · {scope_state.mode}",
-                "change with: agent-notes install --reconfigure"]
+                "change with: agent-notes install"]
 
     return Row("reinstall", "Install", lines, focusable=False)
 

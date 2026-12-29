@@ -245,7 +245,7 @@ def _main():
     p_install.add_argument("--local", action="store_true", help="Install to current project")
     p_install.add_argument("--copy", action="store_true", help="Copy instead of symlink (with --local)")
     p_install.add_argument("--reconfigure", action="store_true",
-        help="Accepted for compatibility: installing over an existing install always replaces it")
+        help=argparse.SUPPRESS)  # accepted for old scripts: a reinstall always replaces
     p_install.add_argument("--yes", "-y", action="store_true",
         help="Replace an existing install without asking (required without a terminal)")
     p_install.add_argument("--profile", metavar="LABEL",
