@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from ..registries.plugin_registry import default_plugin_registry
+from ..services.state_store import iter_installs, load_state
+from ..services.ui import regenerate_instruction
 from ..services.user_config import config_path, load_user_config, save_user_config
 
 
@@ -36,8 +38,20 @@ def _set_enabled(name: str, value: bool) -> None:
     cfg = load_user_config(path)
     cfg.setdefault("enabled_plugins", {})[name] = value
     save_user_config(cfg, path)
-    verb = "enabled" if value else "disabled"
-    print(f"Plugin {name!r} {verb}. Run 'agent-notes install' to apply.")
+    print(f"Plugin {name!r} {'enabled' if value else 'disabled'}.")
+    for line in _how_to_apply():
+        print(line)
+
+
+def _how_to_apply() -> list[str]:
+    """regenerate applies a toggle and keeps the pins and the skill selection; `install` would
+    reset the pins. One command per recorded install."""
+    state = load_state()
+    installs = list(iter_installs(state)) if state is not None else []
+    if not installs:
+        return ["Run 'agent-notes install' to apply."]
+    return ["Apply it with:", *(f"  {regenerate_instruction(scope, path, label)}"
+                                for scope, path, label, _ in installs)]
 
 
 def enable_plugin(name: str) -> None:
