@@ -316,7 +316,7 @@ def diagnose(scope: str, fix: bool = False) -> bool:
         return True  # No issues
     
     if fix:
-        result = do_fix(issues, fix_actions)
+        result = do_fix(issues, fix_actions, scope=scope)
         # Services layer flagged that the install needs re-placing — regenerate it here
         # (commands layer, avoiding a services→commands dependency). Not `install`: that
         # would reset the install's pins and always targets the global scope.

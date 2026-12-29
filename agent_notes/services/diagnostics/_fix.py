@@ -5,11 +5,12 @@ from typing import List
 
 from ... import config as _config
 from ...domain.diagnostics import Issue, FixAction
+from ..fs import leaves_project
 from ..install_ownership import is_ours, lexical_target
 from ..ui import printable
 
 
-def do_fix(issues: List[Issue], fix_actions: List[FixAction]) -> bool:
+def do_fix(issues: List[Issue], fix_actions: List[FixAction], scope: str = "global") -> bool:
     """Apply fixes with user confirmation and safety guards."""
     from ...services.state_store import load_current_state
     from ...config import Color
@@ -23,6 +24,10 @@ def do_fix(issues: List[Issue], fix_actions: List[FixAction]) -> bool:
         print(f"{Color.GREEN}No fixes needed.{Color.NC}")
         return True
 
+    # A local fix never changes what a committed symlink puts outside the project.
+    actions = [a for a in fix_actions if a.action not in ("DELETE", "RELINK")
+               or not leaves_project(Path(a.file).parent, scope)]
+
     print("The following changes will be made:")
     print("")
 
@@ -33,7 +38,7 @@ def do_fix(issues: List[Issue], fix_actions: List[FixAction]) -> bool:
     from ..fs import _move_aside
     is_safe_delete = deletion_guard(load_current_state(), load_registry(), Path.cwd())
 
-    for action in fix_actions:
+    for action in actions:
         if action.action == "DELETE":
             file_path = Path(action.file)
             if not is_safe_delete(file_path):
@@ -67,7 +72,7 @@ def do_fix(issues: List[Issue], fix_actions: List[FixAction]) -> bool:
     needs_install = False
     needs_build = False
 
-    for action in fix_actions:
+    for action in actions:
         if action.action == "DELETE":
             file_path = Path(action.file)
             # Recheck safety (same logic as above)

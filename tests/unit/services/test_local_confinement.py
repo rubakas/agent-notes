@@ -166,3 +166,32 @@ def test_each_skipped_path_is_warned_about_once(world, capsys):
     assert leaves_project(Path(".claude"), "local")
 
     assert capsys.readouterr().err.count("SKIP") == 1
+
+
+@pytest.mark.parametrize("action", ["RELINK", "DELETE"])
+@pytest.mark.parametrize("linked", [".claude/skills", ".claude"])
+def test_doctor_fix_leaves_entries_outside_the_project(world, monkeypatch, capsys, action, linked):
+    from agent_notes.config import DIST_SKILLS_DIR, placeable_skill_dirs
+    from agent_notes.domain.diagnostics import FixAction, Issue
+    from agent_notes.services.diagnostics._fix import do_fix
+    project, outside, claude = world
+    source = placeable_skill_dirs(DIST_SKILLS_DIR)[0]
+    link = project / linked
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(outside)
+    entry = project / ".claude" / "skills" / source.name
+    entry.parent.mkdir(exist_ok=True)
+    if action == "RELINK":
+        entry.mkdir()
+        (entry / "SKILL.md").write_text("the user's own")
+    else:
+        entry.symlink_to(source)
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+
+    do_fix([Issue("x", str(entry), "x")], [FixAction(action, str(entry), f"symlink to {source}")], scope="local")
+
+    if action == "RELINK":
+        assert not entry.is_symlink() and (entry / "SKILL.md").read_text() == "the user's own"
+    else:
+        assert entry.is_symlink()
+    assert "outside the project" in capsys.readouterr().err
