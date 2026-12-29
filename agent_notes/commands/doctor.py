@@ -106,7 +106,7 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
     """Check that the Claude Code SessionStart hook is registered in settings.json."""
     from ..services.settings_writer import has_hook
     from ..services.installer import _session_hook_paths, _legacy_hook_command
-    from ..domain.diagnostics import Issue
+    from ..domain.diagnostics import Issue, FixAction
 
     try:
         from ..registries.cli_registry import load_registry
@@ -131,8 +131,16 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
         if not settings_path.exists():
             continue
         legacy = _legacy_hook_command(backend, scope)
-        if not (has_hook(settings_path, "SessionStart", hook_command)
-                or legacy and has_hook(settings_path, "SessionStart", legacy)):
+        if legacy and has_hook(settings_path, "SessionStart", legacy):
+            issues.append(Issue(
+                "outdated_hook",
+                str(settings_path),
+                "SessionStart hook prints the context file even when it is a link — "
+                "run: agent-notes doctor --local --fix",
+            ))
+            if fix_actions is not None:
+                fix_actions.append(FixAction("_TRIGGER_INSTALL", str(settings_path), "rewrite the SessionStart hook"))
+        elif not has_hook(settings_path, "SessionStart", hook_command):
             issues.append(Issue(
                 "missing_hook",
                 str(settings_path),

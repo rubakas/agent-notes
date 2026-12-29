@@ -76,14 +76,21 @@ def test_uninstall_removes_the_old_hook(project):
     assert OLD not in commands(project)
 
 
-def test_doctor_recognises_the_old_hook(project, monkeypatch):
+def test_doctor_reports_the_old_hook_and_fix_rewrites_it(project, monkeypatch):
     from agent_notes.commands.doctor import _check_session_hook
+    from agent_notes.services.diagnostics._display import print_issues
     monkeypatch.setattr("agent_notes.services.state_store.load_state", lambda: None)
     seed_old_hook(project)
 
-    issues = []
-    _check_session_hook("local", issues)
+    issues, actions = [], []
+    _check_session_hook("local", issues, actions)
 
+    assert [i.type for i in issues] == ["outdated_hook"]
+    assert [a.action for a in actions] == ["_TRIGGER_INSTALL"]
+    assert print_issues(issues) is False
+    installer.sync_session_hook(claude(), "local")
+    issues = []
+    _check_session_hook("local", issues, [])
     assert issues == []
 
 
