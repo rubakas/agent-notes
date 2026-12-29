@@ -59,12 +59,20 @@ def test_only_local_installs_elsewhere_means_ask(tmp_path):
     assert default_install(refs, here) is None
 
 
-def test_a_single_install_is_chosen(tmp_path):
+def test_another_folders_only_install_means_ask(tmp_path):
     a, here = tmp_path / "a", tmp_path / "here"
     a.mkdir()
     here.mkdir()
     refs = list_installs(_state(tmp_path, locals_=[str(a)]))
-    assert default_install(refs, here) == InstallRef("local", a)
+    assert default_install(refs, here) is None
+
+
+def test_the_only_global_profile_is_chosen_past_a_foreign_local(tmp_path):
+    a, here = tmp_path / "a", tmp_path / "here"
+    a.mkdir()
+    here.mkdir()
+    refs = list_installs(_state(tmp_path, profiles=["work"], locals_=[str(a)]))
+    assert default_install(refs, here) == InstallRef("global", None, "work")
 
 
 def test_a_deleted_project_is_marked_missing_and_never_chosen(tmp_path):

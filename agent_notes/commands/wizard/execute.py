@@ -164,8 +164,9 @@ def _execute_install(
     folder_overrides: dict = None,
     global_home_override: str = "",
     enabled_plugins: dict = None,
-) -> None:
-    """Run all installation steps after parameters have been collected and the build is done."""
+) -> bool:
+    """Run all installation steps after parameters have been collected and the build is done.
+    False when the install is placed but another install could not be synced."""
     for name, kind, value in (("local folder", "folder", (folder_overrides or {}).get("claude", "")),
                               ("global home", "home", global_home_override)):
         problem = override_problem(kind, value, Path.cwd()) if value else ""
@@ -338,12 +339,14 @@ def _execute_install(
             print(f"{Color.YELLOW}Warning: failed to save plugin preferences: {e}{Color.NC}")
 
     # Memory and plugin toggles are global: a change reaches every other install too
+    synced = True
     if snapshot is not None and (toggled or snapshot.memory != st.memory):
         try:
             with _fs.silent_ops(), _fs.quiet_output():
                 _installer.sync_recorded_installs(st)
         except _installer.HookInstallError as e:
-            print(f"{Color.YELLOW}Warning: {e}; the other installs may keep the old settings.{Color.NC}")
+            synced = False
+            print(f"{Color.YELLOW}Warning: {e}{Color.NC}")
         for line in _installer.stale_text_notice(st, (scope, project_path, profile_label)):
             print(line)
 
@@ -360,3 +363,4 @@ def _execute_install(
     _render_configuration(role_models, role_efforts)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart Claude Code / OpenCode to pick up changes.")
+    return synced

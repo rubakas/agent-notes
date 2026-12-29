@@ -257,18 +257,22 @@ def _apply_and_regenerate(state, before: str, install: Optional[dict] = None) ->
 
     # Regenerate
     from .regenerate import regenerate as _regen
+    failure = None
     if install is not None:
         _regen(**install)
     else:
-        _apply_global_setting(state, _regen)
+        failure = _apply_global_setting(state, _regen)
     init_brain_folder(state.memory)
+    if failure:
+        sys.exit(f"Error: {failure}")
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
 
 
-def _apply_global_setting(state, regenerate) -> None:
+def _apply_global_setting(state, regenerate):
     """Re-render one install (the one a command here would act on, else the first global one),
-    sync the session hooks and settings of all of them, and name those that keep old text."""
+    sync the session hooks and settings of all of them, and name those that keep old text.
+    Returns what could not be synced, or None."""
     from ..services import installer
     from ..services.state_store import iter_installs, select_install
 
@@ -280,12 +284,14 @@ def _apply_global_setting(state, regenerate) -> None:
     if target is not None:
         scope, project_path, label, _ = target
         regenerate(scope=scope, project_path=project_path, profile_label=label)
+    failure = None
     try:
         installer.sync_recorded_installs(state)
     except installer.HookInstallError as e:
-        sys.exit(f"Error: {e}.")
+        failure = e
     for line in installer.stale_text_notice(state, target[:3] if target else None):
         print(line)
+    return failure
 
 
 # ── Scriptable (non-interactive) actions ────────────────────────────────────

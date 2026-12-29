@@ -209,6 +209,12 @@ def iter_installs(state: State) -> Iterator[tuple[str, Optional[Path], str, Scop
         yield "local", Path(path), label, scope_state
 
 
+def from_here(installs, path_of, cwd: Path) -> list:
+    """The installs a command run in *cwd* may act on without being told: every global one, and
+    the local ones of that folder. *path_of* gives an install's project path (None: global)."""
+    return [i for i in installs if path_of(i) is None or Path(path_of(i)).resolve() == cwd]
+
+
 def select_install(state: State, scope: Optional[str] = None,
                    profile_label: str = "") -> tuple[str, Optional[Path], str, ScopeState]:
     """The install a command acts on. A local install is only ever chosen from its own folder:
@@ -217,11 +223,8 @@ def select_install(state: State, scope: Optional[str] = None,
     A LookupError carries the message to show."""
     cwd = Path.cwd().resolve()
 
-    def here(install) -> bool:
-        return install[1] is None or install[1].resolve() == cwd
-
     recorded = [i for i in iter_installs(state) if scope in (None, i[0])]
-    candidates = [i for i in recorded if here(i)]
+    candidates = from_here(recorded, lambda i: i[1], cwd)
     hint = f" (profile={profile_label})" if profile_label else ""
     for install in candidates:
         if install[2] == profile_label:
@@ -234,7 +237,7 @@ def select_install(state: State, scope: Optional[str] = None,
                               "\nName one with --profile <label>.")
     message = (f"No {scope} installation found{hint}." if scope
                else f"No installation found in state{hint}.")
-    elsewhere = [i for i in recorded if not here(i)]
+    elsewhere = [i for i in recorded if i not in candidates]
     if elsewhere:
         message += "\nLocal installs are changed from their own folder:\n" + _listed(elsewhere)
     raise LookupError(message)

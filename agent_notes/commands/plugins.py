@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..registries.plugin_registry import default_plugin_registry
 from ..services.state_store import iter_installs, load_state
-from ..services.ui import regenerate_instruction
+from ..services.installer import regenerate_commands
 from ..services.user_config import config_path, load_user_config, save_user_config
 
 
@@ -48,10 +48,8 @@ def _how_to_apply() -> list[str]:
     reset the pins. One command per recorded install."""
     state = load_state()
     installs = list(iter_installs(state)) if state is not None else []
-    if not installs:
-        return ["Run 'agent-notes install' to apply."]
-    return ["Apply it with:", *(f"  {regenerate_instruction(scope, path, label)}"
-                                for scope, path, label, _ in installs)]
+    commands = regenerate_commands((scope, path, label) for scope, path, label, _ in installs)
+    return ["Apply it with:", *commands] if commands else ["Run 'agent-notes install' to apply."]
 
 
 def enable_plugin(name: str) -> None:

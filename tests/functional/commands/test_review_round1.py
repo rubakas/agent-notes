@@ -266,3 +266,190 @@ def test_config_memory_from_elsewhere_rewrites_no_project_files(world, monkeypat
     assert "Regenerating local" not in capsys.readouterr().out
     assert not has_hook(world.project / ".claude" / "settings.json", "SessionStart",
                         Hooks.fail_open(Hooks.BRAIN_SESSION_START))
+
+
+class TestOneSettingsFileUnderTwoHomes:
+    """settings.json itself is a link, so two homes share one file."""
+
+    BRAIN_HOOK = Hooks.fail_open(Hooks.BRAIN_SESSION_START)
+
+    def _link(self, home, target):
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "settings.json").symlink_to(target)
+
+    def _context_commands(self, settings):
+        return [h["command"] for group in json.loads(settings.read_text())["hooks"]["SessionStart"]
+                for h in group["hooks"] if "agent-notes-context" in h["command"]]
+
+    def _assert_keeps_the_install(self, settings, home):
+        data = json.loads(settings.read_text())
+        assert has_hook(settings, "PreToolUse", Hooks.GUARD_CREDENTIALS)
+        assert has_hook(settings, "SessionStart", self.BRAIN_HOOK)
+        assert data["permissions"]["allow"] and data["env"]
+        [command] = self._context_commands(settings)
+        assert str(home / "agent-notes-context.md") in command
+
+    def _brain(self, world):
+        return ("brain", str(world.root / "brain"))
+
+    def test_a_move_between_two_links_to_one_file(self, world):
+        shared = world.home / "dotfiles" / "settings.json"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("{}")
+        old, new = world.home / ".claude-a", world.home / ".claude-b"
+        self._link(old, shared)
+        self._link(new, shared)
+        world.wizard(global_home=str(old), memory=self._brain(world))
+
+        world.wizard(global_home=str(new), memory=self._brain(world))
+
+        self._assert_keeps_the_install(shared, new)
+        assert not (old / "agent-notes-context.md").exists()
+
+    def test_a_move_out_of_another_installs_file(self, world):
+        world.wizard(memory=self._brain(world))
+        default = world.home / ".claude"
+        self._link(world.home / ".claude-x", default / "settings.json")
+        world.wizard(memory=self._brain(world), profile="x", global_home="~/.claude-x")
+
+        world.wizard(memory=self._brain(world), profile="x", global_home="~/.claude-new")
+
+        self._assert_keeps_the_install(default / "settings.json", default)
+        assert not (world.home / ".claude-x" / "agent-notes-context.md").exists()
+
+    def test_uninstalling_the_owner_of_the_file(self, world):
+        from agent_notes.commands.install import uninstall
+        a, b = world.home / ".claude-a", world.home / ".claude-b"
+        world.wizard(memory=self._brain(world), profile="a", global_home="~/.claude-a")
+        self._link(b, a / "settings.json")
+        world.wizard(memory=self._brain(world), profile="b", global_home="~/.claude-b")
+
+        uninstall(global_=True, profile_label="a")
+
+        self._assert_keeps_the_install(a / "settings.json", b)
+        assert not (a / "agent-notes-context.md").exists()
+
+    def test_a_context_file_another_install_links_to_stays(self, world):
+        from agent_notes.commands.install import uninstall
+        a, b = world.home / ".claude-a", world.home / ".claude-b"
+        world.wizard(profile="a", global_home="~/.claude-a")
+        b.mkdir()
+        (b / "agent-notes-context.md").symlink_to(a / "agent-notes-context.md")
+        world.wizard(profile="b", global_home="~/.claude-b")
+
+        uninstall(global_=True, profile_label="a")
+
+        assert (b / "agent-notes-context.md").is_file()
+
+
+def test_another_case_of_a_claimed_home_keeps_its_links(world):
+    from agent_notes.commands.install import uninstall
+    (world.home / "probe").mkdir()
+    if not (world.home / "PROBE").exists():
+        pytest.skip("case-sensitive filesystem")
+    world.wizard(profile="p", global_home="~/.claude-case")
+    world.wizard(profile="q", global_home="~/.CLAUDE-CASE")
+    agents = sorted((world.home / ".claude-case" / "agents").iterdir())
+
+    uninstall(global_=True, profile_label="q")
+
+    assert agents and all(path.exists() for path in agents)
+
+
+def test_a_relative_global_home_is_recorded_as_absolute(world, monkeypatch):
+    install(global_home="rel-home", assume_yes=True)
+
+    recorded = load_state().global_install.clis["claude"].global_home_override
+
+    assert recorded == os.path.abspath(world.project / "rel-home")
+
+
+def test_the_wizard_records_a_relative_global_home_as_absolute(world):
+    world.wizard(global_home="rel-home")
+
+    recorded = load_state().global_install.clis["claude"].global_home_override
+
+    assert recorded == os.path.abspath(world.project / "rel-home")
+
+
+class TestSyncPastAFailedInstall:
+    BRAIN_HOOK = Hooks.fail_open(Hooks.BRAIN_SESSION_START)
+
+    @pytest.fixture
+    def installs(self, world):
+        brain = ("brain", str(world.root / "brain"))
+        world.wizard(memory=brain)
+        world.wizard(memory=brain, profile="bad", global_home="~/.claude-bad")
+        world.wizard(memory=brain, profile="good", global_home="~/.claude-good")
+        context = world.home / ".claude-bad" / "agent-notes-context.md"
+        context.unlink()
+        context.mkdir()   # writing it fails
+        return world
+
+    def _good_has_brain_hook(self, world):
+        return has_hook(world.home / ".claude-good" / "settings.json", "SessionStart", self.BRAIN_HOOK)
+
+    def test_config_memory_syncs_the_rest_and_fails(self, installs, monkeypatch, capsys):
+        from agent_notes.commands.wizard.review import MEMORY_OPTIONS
+        number = str([value for _, value in MEMORY_OPTIONS].index("builtin") + 1)
+        monkeypatch.setattr("agent_notes.services.ui._safe_input",
+                            lambda prompt, default="": number if prompt.startswith("Choice") else default)
+
+        with pytest.raises(SystemExit) as stop:
+            config("memory")
+
+        assert stop.value.code != 0
+        assert not self._good_has_brain_hook(installs)
+        assert ".claude-bad" in f"{stop.value.code}{capsys.readouterr().out}"
+
+    def test_the_wizard_reports_the_failure(self, installs, capsys):
+        assert installs.wizard() is False
+
+        assert ".claude-bad" in capsys.readouterr().out
+        assert not self._good_has_brain_hook(installs)
+
+    def test_an_unreachable_project_does_not_stop_the_sync(self, world, monkeypatch):
+        import contextlib
+        from agent_notes.services import installer
+        brain = ("brain", str(world.root / "brain"))
+        world.wizard(memory=brain)
+        world.wizard(memory=brain, scope="local")
+
+        def refuse(path):
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(contextlib, "chdir", refuse)
+
+        with pytest.raises(installer.HookInstallError) as error:
+            installer.sync_recorded_installs(load_state())
+
+        assert str(world.project) in str(error.value)
+
+
+def test_commands_for_a_project_escape_control_characters_and_skip_gone_folders(world, capsys):
+    from agent_notes.domain.state import ScopeState
+    world.wizard()
+    odd = world.root / "a\x1b[2Jb"
+    odd.mkdir()
+    state = load_state()
+    state.local_installs[str(odd)] = ScopeState(mode="copy")
+    state.local_installs[str(world.root / "gone")] = ScopeState(mode="copy")
+    record_install_state(state)
+    capsys.readouterr()
+
+    enable_plugin("cost-report")
+
+    out = capsys.readouterr().out
+    assert "\x1b[2J" not in out and "gone" not in out
+    from agent_notes.services.installer import stale_text_notice
+    assert "\x1b" not in "\n".join(stale_text_notice(load_state(), None))
+
+
+def test_saving_on_the_config_screen_says_which_install_it_changed(world, monkeypatch):
+    from agent_notes.commands import config_review
+    world.wizard(profile="work", global_home="~/.claude-work")
+
+    line = config_review.saved_message(1, config_review.InstallRef("global", None, "work"),
+                                       load_state(), [])
+
+    assert "profile work" in line and str(world.home / ".claude-work") in line

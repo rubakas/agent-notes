@@ -65,17 +65,17 @@ def list_installs(state) -> list[InstallRef]:
 
 
 def default_install(refs: list[InstallRef], cwd: Path) -> Optional[InstallRef]:
-    """The current folder's install, else the global one, else the only one.
-    None means ask (spec 005 FR-014). A missing folder is never chosen."""
+    """The current folder's install, else the global one, else the only one this folder may
+    act on. None means ask (spec 005 FR-014): another folder's install is never chosen."""
+    from ..services.state_store import from_here
     cwd = Path(cwd).resolve()
-    here = [r for r in refs if r.scope == "local" and r.project_path.resolve() == cwd]
+    usable = from_here(refs, lambda ref: ref.project_path, cwd)
+    here = [r for r in usable if r.scope == "local"]
     for candidates in ([r for r in here if not r.profile_label], here,
-                       [r for r in refs if r.scope == "global" and not r.profile_label]):
+                       [r for r in usable if r.scope == "global" and not r.profile_label]):
         if candidates:
             return candidates[0]
-    if len(refs) == 1 and not refs[0].missing:
-        return refs[0]
-    return None
+    return usable[0] if len(usable) == 1 else None
 
 
 @dataclass
@@ -309,6 +309,18 @@ def describe_changes(original, working, ref: InstallRef, plugins_before: dict,
     return lines
 
 
+def saved_message(count: int, ref: InstallRef, state, notice: list) -> str:
+    """What the screen says after a save: which install it changed, then what is left to do."""
+    from ..services.install_plan import describe_target
+    target = describe_target(ref.scope, ref.project_path, ref.profile_label, ref.get(state))
+    return "\n".join([f"Saved {_changes_text(count)}. Restart your AI CLI to pick up changes.",
+                      f"Acting on the {target}.", *notice])
+
+
+class SyncFailed(Exception):
+    """Saved and rendered, but some other install could not be brought in line."""
+
+
 class RegenerateFailed(Exception):
     """The settings were written; rendering them into the install failed."""
 
@@ -323,6 +335,7 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
     from .plugins import disable_plugin, enable_plugin
     from .regenerate import regenerate
     from ..services.fs import quiet_output
+    failure = None
     with quiet_output():
         previous = load_state()
         global_change = ((previous is not None and previous.memory != working.memory)
@@ -335,7 +348,10 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
             regenerate(scope=ref.scope, project_path=ref.project_path,
                        profile_label=ref.profile_label)
             if global_change:
-                installer.sync_recorded_installs(working)
+                try:
+                    installer.sync_recorded_installs(working)
+                except installer.HookInstallError as e:
+                    failure = e
         except Exception as e:
             raise RegenerateFailed(str(e) or type(e).__name__) from e
         except SystemExit as e:
@@ -343,9 +359,11 @@ def apply_changes(working, ref: InstallRef, plugins_before: dict, plugins_after:
             raise RegenerateFailed(e.code if isinstance(e.code, str) and e.code
                                    else "regenerate exited") from e
     init_brain_folder(working.memory)
-    if not global_change:
-        return []
-    return installer.stale_text_notice(working, (ref.scope, ref.project_path, ref.profile_label))
+    notice = installer.stale_text_notice(
+        working, (ref.scope, ref.project_path, ref.profile_label)) if global_change else []
+    if failure:
+        raise SyncFailed("\n".join([str(failure), *notice]))
+    return notice
 
 
 def interactive_config(session_factory=None, cwd: Optional[Path] = None) -> None:
@@ -363,18 +381,21 @@ def interactive_config(session_factory=None, cwd: Optional[Path] = None) -> None
         show(state)
         print("\nChange settings with: agent-notes config " + " | ".join(SUBCOMMANDS))
         return
+    failures: list = []
     try:
         with session as ui:
-            message = _config_review(ui, state, refs, Path(cwd) if cwd else Path.cwd())
+            message = _config_review(ui, state, refs, Path(cwd) if cwd else Path.cwd(), failures)
     except (KeyboardInterrupt, EOFError):  # Ctrl-C, or the terminal closed
         from ..config import Color
         print(f"\n\n  {Color.YELLOW}Cancelled.{Color.NC}")
         return
     if message:
         print(message)
+    if failures:
+        sys.exit(1)
 
 
-def _config_review(ui, state, refs: list[InstallRef], cwd: Path) -> str:
+def _config_review(ui, state, refs: list[InstallRef], cwd: Path, failures: list) -> str:
     from ..config import get_version
     from ..registries.cli_registry import load_registry
     ref = default_install(refs, cwd)
@@ -411,6 +432,9 @@ def _config_review(ui, state, refs: list[InstallRef], cwd: Path) -> str:
         ui.progress(form, "Saving…")
         try:
             notice = apply_changes(working, ctx.ref, plugins_before, ctx.plugins)
+        except SyncFailed as e:
+            failures.append(e)
+            notice = [str(e)]
         except RegenerateFailed as e:
             # Written, so it is what is saved now: nothing left to stage or discard.
             state, plugins_before = copy.deepcopy(working), dict(ctx.plugins)
@@ -420,8 +444,7 @@ def _config_review(ui, state, refs: list[InstallRef], cwd: Path) -> str:
         except (Exception, SystemExit) as e:
             form.message = f"Save failed — {e}"
             return None
-        form.value = "\n".join(
-            [f"Saved {_changes_text(len(diff))}. Restart your AI CLI to pick up changes.", *notice])
+        form.value = saved_message(len(diff), ctx.ref, working, notice)
         return DONE
 
     def quit_():

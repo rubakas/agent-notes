@@ -113,22 +113,54 @@ def sync_session_hook(backend, scope: str) -> None:
         raise HookInstallError(backend.label, e) from e
 
 
+class SyncError(HookInstallError):
+    """Some recorded installs could not be synced; the others were."""
+
+    def __init__(self, failures: list):
+        Exception.__init__(self, "these installs could not be synced:\n"
+                           + "\n".join(f"  {failure}" for failure in failures))
+
+
 def sync_recorded_installs(state) -> None:
     """sync_session_hook for every recorded install: what a change to a global setting
     (memory, a plugin toggle) calls, so that no install is left with the old hooks."""
     registry = load_registry()
+    failures: list = []
     for scope, project_path, _label, scope_state in iter_installs(state):
-        if project_path is not None and not project_path.is_dir():
+        try:
+            if project_path is not None and not project_path.is_dir():
+                continue
+            # A local install's paths are relative to its project.
+            with contextlib.chdir(project_path) if project_path else contextlib.nullcontext():
+                for cli, backend_state in scope_state.clis.items():
+                    try:
+                        backend = with_recorded_overrides(registry.get(cli), backend_state)
+                    except KeyError:
+                        continue
+                    settings = _session_hook_paths(backend, scope)[0]
+                    try:
+                        if _home_is_trusted(backend, scope, project_path):
+                            sync_session_hook(backend, scope)
+                    except (HookInstallError, OSError) as e:
+                        where = project_path / settings if project_path else settings
+                        failures.append(printable(f"{where}: {getattr(e, 'cause', e)}"))
+        except OSError as e:
+            failures.append(printable(f"{project_path}: {e}"))
+    if failures:
+        raise SyncError(failures)
+
+
+def regenerate_commands(installs) -> list[str]:
+    """One `regenerate` command for each (scope, project_path, label) whose folder is there."""
+    lines = []
+    for scope, project_path, label in installs:
+        try:
+            if project_path is not None and not project_path.is_dir():
+                continue
+        except OSError:
             continue
-        # A local install's paths are relative to its project.
-        with contextlib.chdir(project_path) if project_path else contextlib.nullcontext():
-            for cli, backend_state in scope_state.clis.items():
-                try:
-                    backend = with_recorded_overrides(registry.get(cli), backend_state)
-                except KeyError:
-                    continue
-                if _home_is_trusted(backend, scope, project_path):
-                    sync_session_hook(backend, scope)
+        lines.append(f"  {printable(regenerate_instruction(scope, project_path, label))}")
+    return lines
 
 
 def stale_text_notice(state, rendered: Optional[tuple]) -> list[str]:
@@ -136,16 +168,15 @@ def stale_text_notice(state, rendered: Optional[tuple]) -> list[str]:
     the old text. *rendered* is (scope, project_path, profile_label) of the one just
     regenerated, or None. A linked install reads the shared dist/, so once anything was
     rendered only copies are behind."""
-    commands = []
+    behind = []
     for scope, project_path, label, scope_state in iter_installs(state):
-        if project_path is not None and not project_path.is_dir():
-            continue
         if rendered is not None:
             same_path = (project_path is None) == (rendered[1] is None) and (
                 project_path is None or project_path.resolve() == Path(rendered[1]).resolve())
             if scope_state.mode != "copy" or (scope, label) == (rendered[0], rendered[2]) and same_path:
                 continue
-        commands.append(f"  {regenerate_instruction(scope, project_path, label)}")
+        behind.append((scope, project_path, label))
+    commands = regenerate_commands(behind)
     return ["These installs still hold the old text; apply it with:", *commands] if commands else []
 
 

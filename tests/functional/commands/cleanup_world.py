@@ -89,7 +89,7 @@ class World:
     def wizard(self, *, scope="global", skills=None, clis=("claude",), copy=False,
                profile="", folder_overrides=None, global_home="", plugins=None,
                role_models=None, memory=("builtin", "")):
-        _execute_install(
+        return _execute_install(
             clis=set(clis), scope=scope, copy_mode=copy,
             selected_skills=self.skills() if skills is None else list(skills),
             role_models=role_models or {}, memory_backend=memory[0], memory_path=memory[1],

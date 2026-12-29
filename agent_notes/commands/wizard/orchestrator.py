@@ -176,7 +176,7 @@ def _plan_summary(choices: InstallChoices, cli_registry) -> tuple[str, list[str]
 
 
 def _install(choices: InstallChoices) -> None:
-    _execute_install(
+    synced = _execute_install(
         clis=choices.clis,
         scope=choices.scope,
         copy_mode=choices.copy_mode,
@@ -196,3 +196,5 @@ def _install(choices: InstallChoices) -> None:
     if error:
         command = regenerate_instruction(choices.scope, Path.cwd(), choices.profile_label)
         print(f"{Color.YELLOW}Re-render failed — run {command}: {error}{Color.NC}")
+    if synced is False:
+        sys.exit(1)
