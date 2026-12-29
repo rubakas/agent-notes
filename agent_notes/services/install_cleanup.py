@@ -20,10 +20,11 @@ from ..domain.state import InstalledItem, ScopeState, State
 from . import fs as _fs
 from .ui import printable
 from .install_ownership import confined, home_is_valid, is_ours, path_key as _key, reserved_under_root
-from .install_plan import with_recorded_overrides
+from .install_plan import _hooks_filename, with_recorded_overrides
 from .state_store import get_scope, iter_installs
 
 COMPONENT_DIRS = ("agents", "skills", "rules", "commands")
+CONTEXT_FILE = "agent-notes-context.md"
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,8 @@ class Claims:
     homes: dict[str, set[str]] = field(default_factory=dict)   # cli -> home dirs
     mirror: set[str] = field(default_factory=set)              # ~/.agents/skills entries
     mirror_all: bool = False                                   # a global install that predates mirror records
+    settings: list[Path] = field(default_factory=list)         # every other install's hook settings file
+    contexts: list[Path] = field(default_factory=list)         # and its context file
 
 
 def _effective(backend, backend_state, scope: str, project_path: Optional[Path]):
@@ -72,6 +75,12 @@ def _config_file(backend, scope: str, project_path: Optional[Path]) -> Optional[
 
 def _mirror_dir() -> Path:
     return config.AGENTS_HOME / "skills"
+
+
+def _hook_files(backend, scope: str, project_path: Optional[Path]) -> tuple[Path, Path]:
+    """The settings file and the context file of *backend*'s session hook."""
+    home = _home(backend, scope, project_path)
+    return home / _hooks_filename(backend), home / CONTEXT_FILE
 
 
 def manifest_targets(scope_state: Optional[ScopeState]) -> set[Path]:
@@ -119,6 +128,10 @@ def _add_claims(claims: Claims, o_scope: str, o_path: Optional[Path], o_state: S
             claimed.add(_key(config_file))
             claims.configs.add(_key(config_file))
         claims.homes.setdefault(cli, set()).add(_key(_home(backend, o_scope, o_path)))
+        if backend.supports("session_hook"):
+            settings, context = _hook_files(backend, o_scope, o_path)
+            claims.settings.append(settings)
+            claims.contexts.append(context)
     if o_scope == "global":
         # The key is absent only in a manifest that predates mirror records: then everything is claimed
         if any("skills_mirror" in bs.installed for bs in o_state.clis.values()):
@@ -222,9 +235,15 @@ def is_claimed(path: Path, cli: str, claims: Claims) -> bool:
         # yet reinstalled, still records it.
         if path.is_symlink() and not path.exists():
             return False
-        return claims.mirror_all or _key(path) in claims.mirror
+        return claims.mirror_all or _listed_entry(path, claims.mirror)
     claimed = claims.paths.get(cli, set())
-    return _key(path.parent) in claimed or _key(path) in claimed or _key(path) in claims.configs
+    return (any(_same_path(path.parent, Path(other)) for other in claimed)
+            or _listed_entry(path, claimed | claims.configs))
+
+
+def _listed_entry(path: Path, keys: set[str]) -> bool:
+    """True when *path* is one of *keys*, also under another spelling (the case of a folder)."""
+    return _key(path) in keys or bool(_entry_ids([path]) & _entry_ids(Path(k) for k in keys))
 
 
 def stale_placements(old: Optional[ScopeState], scope: str, project_path: Optional[Path],
@@ -324,14 +343,58 @@ def deletion_guard(state: Optional[State], registry, cwd: Path) -> Callable[[Pat
 
 
 def home_claimed(backend, scope: str, project_path: Optional[Path], claims: Claims) -> bool:
-    """True when another install lists this CLI under the same home: the hook there is theirs too."""
+    """True when another install lists this CLI under the same home, or writes the same settings
+    file (a link): the hooks there are theirs too."""
+    settings = _hook_files(backend, scope, project_path)[0]
+    return (directory_claimed(backend, scope, project_path, claims)
+            or any(_same_path(settings, other) for other in claims.settings))
+
+
+def directory_claimed(backend, scope: str, project_path: Optional[Path], claims: Claims) -> bool:
+    """True when another install lists this CLI under the same home directory."""
     home = _home(backend, scope, project_path)
-    return any(_same_directory(home, Path(other)) for other in claims.homes.get(backend.name, set()))
+    return any(_same_path(home, Path(other)) for other in claims.homes.get(backend.name, set()))
 
 
-def _same_directory(a: Path, b: Path) -> bool:
-    """True when *a* and *b* are one directory, however they are spelled: through a symlink,
-    or in another case on a filesystem that ignores it."""
+def context_in_use(context_file: Path, others: Iterable[Path]) -> bool:
+    """True when removing *context_file* would take a file another install reads. A link is only
+    ever unlinked, which takes nothing from its target."""
+    return not context_file.is_symlink() and any(_same_path(context_file, other) for other in others)
+
+
+def context_files(scope_state: Optional[ScopeState], scope: str, project_path: Optional[Path],
+                  registry) -> list[Path]:
+    """The context files of an install."""
+    files = []
+    for cli, bs in (scope_state.clis.items() if scope_state is not None else ()):
+        try:
+            backend = with_recorded_overrides(registry.get(cli), bs)
+        except KeyError:
+            continue
+        files.append(_hook_files(backend, scope, project_path)[1])
+    return files
+
+
+def release_own_hook(backend, scope: str, keep_contexts: Iterable[Path]) -> None:
+    """For a settings file others use: take out only what names this home, its SessionStart
+    command and its context file."""
+    from .install_plan import _legacy_hook_command, _session_hook_paths
+    from .settings_writer import remove_hook, transaction
+
+    settings_path, context_file, command = _session_hook_paths(backend, scope)
+    if _fs.leaves_project(settings_path, scope):
+        return
+    if settings_path.exists():
+        with transaction(settings_path):
+            remove_hook(settings_path, "SessionStart", command,
+                        legacy=_legacy_hook_command(backend, scope))
+    if not context_in_use(context_file, keep_contexts):
+        context_file.unlink(missing_ok=True)
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    """True when *a* and *b* are one file or directory, however they are spelled: through a
+    symlink, or in another case on a filesystem that ignores it."""
     try:
         if os.path.samefile(a, b):
             return True
@@ -373,7 +436,9 @@ def dropped_hook_backends(old: Optional[ScopeState], new_clis: Iterable[str], sc
             if new_states[cli] is None:
                 continue
             moved_to = with_recorded_overrides(registry.get(cli), new_states[cli])
-            if _same_directory(_home(moved_to, scope, project_path), _home(backend, scope, project_path)):
+            if _same_path(_home(moved_to, scope, project_path), _home(backend, scope, project_path)) \
+                    or _same_path(_hook_files(moved_to, scope, project_path)[0],
+                                  _hook_files(backend, scope, project_path)[0]):
                 continue
         if home_claimed(backend, scope, project_path, claims):
             continue
@@ -384,40 +449,55 @@ def dropped_hook_backends(old: Optional[ScopeState], new_clis: Iterable[str], sc
 
 
 def drop_old_hook_spellings(old: Optional[ScopeState], new: ScopeState, scope: str,
-                            project_path: Optional[Path], registry) -> None:
-    """A home that kept its directory but changed its spelling now holds two SessionStart
-    hooks, one per spelling: remove the old one. Everything else there is the new install's."""
+                            project_path: Optional[Path], claims: Claims, registry) -> None:
+    """Where the old install's settings file stays in use, remove only what the old home put
+    there. A home that kept its directory under another spelling now holds two SessionStart
+    hooks: the old one goes. A home that moved away from a settings file the new install or
+    another one still writes (a link) loses its own hook and context file, nothing else."""
     from .install_plan import _legacy_hook_command, _session_hook_paths
     from .settings_writer import remove_hook
 
     for cli, bs in (old.clis.items() if old is not None else ()):
-        if cli not in new.clis:
-            continue
         try:
             before = _effective(registry.get(cli), bs, scope, project_path)
         except KeyError:
             continue
         if before is None or not before.supports("session_hook"):
             continue
-        after = with_recorded_overrides(registry.get(cli), new.clis[cli])
-        if not _same_directory(_home(before, scope, project_path), _home(after, scope, project_path)):
+        after = with_recorded_overrides(registry.get(cli), new.clis[cli]) if cli in new.clis else None
+        if after is not None and _same_path(_home(before, scope, project_path),
+                                            _home(after, scope, project_path)):
+            settings_path, _context, command = _session_hook_paths(after, scope)
+            old_command = _session_hook_paths(before, scope)[2]
+            if scope == "local" and _fs.leaves_root(settings_path, project_path):
+                continue
+            if old_command != command and settings_path.exists():
+                remove_hook(settings_path, "SessionStart", old_command,
+                            legacy=_legacy_hook_command(before, scope))
             continue
-        settings_path, _context, command = _session_hook_paths(after, scope)
-        old_command = _session_hook_paths(before, scope)[2]
-        if scope == "local" and _fs.leaves_root(settings_path, project_path):
+        if directory_claimed(before, scope, project_path, claims):
             continue
-        if old_command != command and settings_path.exists():
-            remove_hook(settings_path, "SessionStart", old_command,
-                        legacy=_legacy_hook_command(before, scope))
+        keep = list(claims.contexts)
+        settings = _hook_files(before, scope, project_path)[0]
+        shared = any(_same_path(settings, other) for other in claims.settings)
+        if after is not None:
+            new_settings, new_context = _hook_files(after, scope, project_path)
+            keep.append(new_context)
+            shared = shared or _same_path(settings, new_settings)
+        if shared:
+            release_own_hook(before, scope, keep)
 
 
-def remove_dropped_hooks(backends: Iterable, scope: str, old: Optional[ScopeState] = None) -> None:
-    """*old* is the replaced install: its record says which settings.json env keys are ours."""
+def remove_dropped_hooks(backends: Iterable, scope: str, old: Optional[ScopeState] = None,
+                         keep_contexts: Iterable[Path] = ()) -> None:
+    """*old* is the replaced install: its record says which settings.json env keys are ours.
+    *keep_contexts*: the context files still read, by the new install or another one."""
     from . import installer
+    keep = tuple(keep_contexts)
     for backend in backends:
         env = installer._recorded_env(old, backend.name)
         if _fs.silent_file_ops:
             with _fs.quiet_output():
-                installer._uninstall_session_hook(backend, scope, env=env)
+                installer._uninstall_session_hook(backend, scope, env=env, keep_contexts=keep)
         else:
-            installer._uninstall_session_hook(backend, scope, env=env)
+            installer._uninstall_session_hook(backend, scope, env=env, keep_contexts=keep)

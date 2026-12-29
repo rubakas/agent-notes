@@ -22,7 +22,9 @@ from ..registries.cli_registry import CLIRegistry, load_registry
 from .. import config
 from . import fs as _fs
 from .ui import printable, regenerate_instruction
-from .install_cleanup import claims_of_others, home_claimed, is_claimed
+from .install_cleanup import (
+    claims_of_others, context_in_use, directory_claimed, home_claimed, is_claimed, release_own_hook,
+)
 from .install_ownership import home_is_valid, replacing
 from .state_store import load_state, get_scope, iter_installs
 
@@ -206,14 +208,20 @@ def uninstall_all(scope: str, registry: Optional[CLIRegistry] = None,
     # Remove SessionStart hooks — for every backend with features.session_hook == true
     for _hook_backend in registry.with_feature("session_hook"):
         _hook_backend = _apply_overrides(_hook_backend, folder_overrides, global_home_override)
-        if not _home_is_trusted(_hook_backend, scope, project_path) \
-                or home_claimed(_hook_backend, scope, project_path, claims):
+        if not _home_is_trusted(_hook_backend, scope, project_path):
+            continue
+        if home_claimed(_hook_backend, scope, project_path, claims):
+            # Only the settings file is shared (a link): our own hook still goes from it
+            if scope_state is not None and _hook_backend.name in scope_state.clis \
+                    and not directory_claimed(_hook_backend, scope, project_path, claims):
+                release_own_hook(_hook_backend, scope, claims.contexts)
             continue
         if scope_state is not None and _hook_backend.name not in scope_state.clis:
             with _fs.quiet_output():   # never installed by this install: nothing to announce
-                _uninstall_session_hook(_hook_backend, scope)
+                _uninstall_session_hook(_hook_backend, scope, keep_contexts=claims.contexts)
         else:
-            _uninstall_session_hook(_hook_backend, scope, env=_recorded_env(scope_state, _hook_backend.name))
+            _uninstall_session_hook(_hook_backend, scope, env=_recorded_env(scope_state, _hook_backend.name),
+                                    keep_contexts=claims.contexts)
         _fs.remove_dir_if_empty(
             _hook_backend.global_home if scope == "global" else Path(project_path) / _hook_backend.local_dir)
 
@@ -364,7 +372,7 @@ def _recorded_env(scope_state, cli: str) -> dict:
 
 @_one_settings_write(drop_empty=True)
 def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memory_path: str = "",
-                            env: Optional[dict] = None) -> None:
+                            env: Optional[dict] = None, keep_contexts: tuple = ()) -> None:
     """Remove the SessionStart hook and context file.
 
     env: the settings.json env keys (and values) the install recorded; only those that are
@@ -382,7 +390,8 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
     settings_path, context_file, hook_command = _session_hook_paths(backend, scope)
 
     print(f"Removing {backend.label} SessionStart hook ...")
-    context_file.unlink(missing_ok=True)
+    if not context_in_use(context_file, keep_contexts):
+        context_file.unlink(missing_ok=True)
     remove_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
     # Cleanup of a dropped or moved install names its folder absolutely (dropped_hook_backends);
     # install writes the command with the folder relative to the project.
