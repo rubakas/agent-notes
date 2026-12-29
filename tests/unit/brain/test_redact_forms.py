@@ -96,3 +96,39 @@ def test_a_megabyte_of_adversarial_input_is_fast(unit):
     start = time.process_time()
     redact(text)
     assert time.process_time() - start < 1.0
+
+
+JOINED = ["sessionkey", "privkey", "hmackey", "jwtkey", "deploykey", "gpgkey", "accountkey", "storagekey",
+          "licensekey", "subscriptionkey", "sharedkey"]
+
+
+@pytest.mark.parametrize("name", JOINED + [n + "s" for n in JOINED] + ["keypass", "keystorepass", "storepass"])
+@pytest.mark.parametrize("form", ["{n}={v}", "{n}: {v}", "{u}: {v}", "the {n}: {v}"])
+def test_joined_names_are_redacted(name, form):
+    out, count = redact(form.format(n=name, u=name.upper(), v=VALUE))
+    assert count == 1 and VALUE not in out, out
+
+
+@pytest.mark.parametrize("name", [
+    "monkey", "donkey", "turkey", "hockey", "jockey", "whiskey", "turnkey", "hotkey", "monkeys", "hotkeys",
+])
+def test_harmless_words_ending_in_key_are_unchanged(name):
+    for text in (f"{name}: banana", f"{name.upper()}: banana", f"my {name}: Banana42xyz"):
+        assert redact(text) == (text, 0)
+
+
+@pytest.mark.parametrize("text", [
+    "the primary key: id", "the sort key: created_at", "the partition key: tenant_id",
+])
+def test_a_column_named_after_key_is_prose(text):
+    assert redact(text) == (text, 0)
+
+
+@pytest.mark.parametrize("word", [
+    "secret", "access", "API", "private", "auth", "client", "master", "signing", "encryption", "license",
+    "deploy", "session",
+])
+@pytest.mark.parametrize("value", ["abcdefghijkl", "short1", "abc.def-ghi"])
+def test_a_qualified_key_is_never_prose(word, value):
+    out, count = redact(f"{word} key: {value}")
+    assert count == 1 and value not in out, out

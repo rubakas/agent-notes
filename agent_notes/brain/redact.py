@@ -100,29 +100,41 @@ def _redact_commands(text: str) -> tuple[str, int]:
 _ASSIGNED_NAME = re.compile(r"""(?<![A-Za-z0-9_.-])["']?([A-Za-z0-9_.-]+)["']?\s{0,8}[:=]\s{0,8}""")
 # A quoted value is replaced up to its closing quote.
 _VALUE = re.compile(r"""(?!\[REDACTED)(?:"[^"\n]{0,1024}"|'[^'\n]{0,1024}'|\S+)""")
-# Matched anywhere in a name, glued or not.
+# Matched anywhere in a name, glued or not. The "key" compounds also count mid-name: secretkeybase.
 _SECRET_IN_NAME = re.compile(
     r"password|passwd|pwd|secret|token"
     r"|(?:api|access|secret|private|auth|client|master|signing|encryption|consumer|app|ssh)key", re.I)
 _HARMLESS = re.compile(r"tokeni[sz](?:e[rd]?s?|ations?|ing)|secretar(?:y|ies|iat)", re.I)
-# Bare "key" counts only as a whole segment ("monkey" does not). Segments end at _ - . and at a change
-# of case: apiKey, APIKey.
+# A segment ending like this counts too (sessionkey, storepass), unless it is an ordinary word. Segments
+# end at _ - . and at a change of case: apiKey, APIKey.
+_SECRET_ENDINGS = ("key", "keys", "keypass", "storepass")
+_ORDINARY_WORDS = frozenset({"monkey", "donkey", "turkey", "hockey", "jockey", "whiskey", "turnkey", "hotkey"})
 _SEGMENT_END = re.compile(r"[_.-]|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_AFTER_A_WORD = re.compile(r"[A-Za-z][ \t]{1,8}$")
-_GENERATED = re.compile(r"[0-9]|[a-z][A-Z]|[^A-Za-z0-9.-]")
+_WORD_BEFORE = re.compile(r"(?<![A-Za-z])([A-Za-z]+)[ \t]{1,8}$")
+# "secret key: ..." names a secret whatever follows.
+_KEY_QUALIFIERS = frozenset({"secret", "access", "api", "private", "auth", "client", "master", "signing",
+                             "encryption", "license", "deploy", "session"})
+_GENERATED = re.compile(r"[0-9]|[a-z][A-Z]|[^A-Za-z0-9._-]")
 
 
 def _is_secret_name(name: str) -> bool:
     if _SECRET_IN_NAME.search(_HARMLESS.sub("", name)):
         return True
-    return any(part.lower().rstrip("0123456789") in ("key", "keys") for part in _SEGMENT_END.split(name))
+    for part in _SEGMENT_END.split(name):
+        word = part.lower().rstrip("0123456789")
+        if word.endswith(_SECRET_ENDINGS) and word not in _ORDINARY_WORDS \
+                and word.removesuffix("s") not in _ORDINARY_WORDS:
+            return True
+    return False
 
 
 def _is_prose(match: re.Match[str], value: str) -> bool:
     """"the primary key: id" is prose: after a word, a bare "key:" counts only before a value that
-    looks generated."""
-    if match.group(1).lower() not in ("key", "keys") or ":" not in match.group(0) \
-            or not _AFTER_A_WORD.search(match.string, max(0, match.start() - 9), match.start()):
+    looks generated, unless the word says what kind of key it is."""
+    if match.group(1).lower() not in ("key", "keys") or ":" not in match.group(0):
+        return False
+    before = _WORD_BEFORE.search(match.string, max(0, match.start() - 40), match.start())
+    if not before or before.group(1).lower() in _KEY_QUALIFIERS:
         return False
     value = value.strip("\"'").rstrip(".,;:!?)")
     return len(value) < 8 or not _GENERATED.search(value)
