@@ -1,5 +1,6 @@
 """regenerate keeps what the install chose: its skills, and its own copies."""
 from agent_notes.commands.regenerate import regenerate
+from agent_notes.commands.set_role import set_role
 from agent_notes.services.state_store import load_state
 
 
@@ -40,11 +41,11 @@ class TestSkillSelection:
 
 
 class TestCopyInstall:
-    def test_regenerate_backs_up_none_of_its_own_copies(self, world):
+    def test_regenerate_then_set_role_backs_up_none_of_its_own_copies(self, world):
         world.wizard(scope="local", copy=True, skills=world.skills()[:2])
 
         regenerate(local=True)
-        regenerate(local=True)
+        set_role("worker", "claude-haiku-4-5", local=True)
 
         assert list(world.project.rglob("*.bak.*")) == []
 
