@@ -35,6 +35,26 @@ def report(tmp_path, monkeypatch, lines, folder="project", slug=None):
     return table.call_args.args[0]
 
 
+def test_one_response_on_three_lines_is_counted_once(tmp_path, monkeypatch):
+    lines = [line("msg-1", outp=1), line("msg-1", outp=1), line("msg-1", outp=500)]
+
+    [row] = report(tmp_path, monkeypatch, lines)
+
+    assert (row[2], row[3]) == (1_000_000, 500)
+    assert row[6] == pytest.approx(4.0, abs=0.05)
+
+
+@pytest.mark.parametrize("lines", [
+    [line("msg-1"), line("msg-2")],
+    [line("msg-1", "req-1"), line("msg-1", "req-2")],
+    [line(), line()],
+])
+def test_different_responses_are_both_counted(tmp_path, monkeypatch, lines):
+    [row] = report(tmp_path, monkeypatch, lines)
+
+    assert row[2] == 2_000_000
+
+
 @pytest.mark.parametrize("folder,ending", [
     ("my.app", "-my-app"),
     ("my_app", "-my-app"),
