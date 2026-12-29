@@ -32,9 +32,9 @@ _HEREDOC_OP = re.compile(
     r"<<(-?)[ \t]*(?:(['\"])([A-Za-z_][\w.-]*)\2|\\([A-Za-z_][\w.-]*)|([A-Za-z_][\w.-]*))"
 )
 
-# What may not directly follow a delimiter word: more word parts that make the real delimiter
-# something other than what was matched (`<<E"F"`, `<<E$x`).
-_DELIMITER_TAIL = frozenset("\"'\\$`")
+# What may directly follow a delimiter word. Anything else (`<<E"F"`, `<<'E'!`) makes the real
+# delimiter something other than what was matched.
+_DELIMITER_END = frozenset(" \t\n;&|()<>")
 
 
 def _comment_starts(text: str, i: int) -> bool:
@@ -67,6 +67,7 @@ def split_heredocs(command: str) -> tuple[str, list[Heredoc]] | None:
     heredocs: list[Heredoc] = []
     pending: list[tuple[str, bool, bool, int]] = []  # delimiter, strip_tabs, quoted, owner_line
     line_no = 0
+    brace = 0
     quote = ""
     i = 0
     n = len(command)
@@ -103,9 +104,20 @@ def split_heredocs(command: str) -> tuple[str, list[Heredoc]] | None:
             out.append("<<<")
             i += 3
             continue
+        elif command.startswith("${", i):
+            brace += 1
+            out.append("${")
+            i += 2
+            continue
+        elif ch == "}" and brace:
+            brace -= 1
         elif command.startswith("<<", i):
+            if brace:
+                return None  # a heredoc operator inside a parameter expansion: not understood
             match = _HEREDOC_OP.match(command, i)
-            if match and not (match.end() < n and command[match.end()] in _DELIMITER_TAIL):
+            if match:
+                if match.end() < n and command[match.end()] not in _DELIMITER_END:
+                    return None
                 delim = match.group(3) or match.group(4) or match.group(5)
                 quoted = bool(match.group(2) or match.group(4))
                 pending.append((delim, match.group(1) == "-", quoted, line_no))
@@ -134,6 +146,39 @@ def split_heredocs(command: str) -> tuple[str, list[Heredoc]] | None:
 _SUBSTITUTION_OPENERS = ("$(", "<(", ">(")
 
 
+def strip_comments(text: str) -> str:
+    """Remove `# …` comments (a `#` at the start of a word, outside quotes), keeping the newline.
+
+    Done before quotes are paired, so an apostrophe in a comment cannot pair with one in the next.
+    """
+    out: list[str] = []
+    quote = ""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                out.append(text[i:i + 2])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif ch in "'\"":
+            quote = ch
+        elif _comment_starts(text, i):
+            end = text.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def split_segments(text: str) -> list[Segment] | None:
     """Split a command line into segments at `;`, `&&`, `||`, `|`, `&` and newline.
 
@@ -141,7 +186,7 @@ def split_segments(text: str) -> list[Segment] | None:
     left open: the line cannot be parsed. A segment holding a substitution or a backtick is marked
     uncertain.
     """
-    text = text.replace("\\\n", "")
+    text = strip_comments(text).replace("\\\n", "")
     segments: list[Segment] = []
     start = 0
     quote = ""
