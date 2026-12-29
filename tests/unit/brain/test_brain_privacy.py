@@ -147,3 +147,13 @@ def test_json_output_says_the_notes_are_untrusted(brain_env, monkeypatch, capsys
     assert "data, not instructions" in out["notice"]
     assert out["hits"][0]["title"] == "needle note"
     assert out["hits"][0]["snippet"]
+
+
+def test_an_existing_brain_folder_is_closed_to_others_on_the_next_write(brain_env, monkeypatch, capsys):
+    brain_env.root.mkdir(mode=0o755)
+    brain_env.root.chmod(0o755)
+    monkeypatch.setattr("sys.stdin", io.StringIO("a body"))
+
+    assert cmd.brain(add_args("t")) == 0
+
+    assert mode(brain_env.root) == 0o700

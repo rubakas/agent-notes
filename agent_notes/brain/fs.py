@@ -51,6 +51,10 @@ def _private_dirs(folder: Path) -> None:
 def init_brain(brain: Path) -> None:
     for folder in (brain, brain / GLOBAL_DIR, brain / REVIEW_DIR):
         _private_dirs(folder)
+    try:
+        os.chmod(brain, 0o700)   # an older brain: closing the root closes everything under it
+    except OSError as exc:
+        print(f"warning: cannot make the brain folder private: {exc}", file=sys.stderr)
 
 
 def note_files(brain: Path) -> Iterator[Path]:
