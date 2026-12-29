@@ -132,3 +132,18 @@ def test_compact_summaries_are_left_out_of_the_digest():
 
     assert parsed.prompts == ["the real prompt"]
     assert parsed.outcomes == ["done"]
+
+
+@pytest.mark.parametrize("action", ["search", "recall"])
+def test_json_output_says_the_notes_are_untrusted(brain_env, monkeypatch, capsys, action):
+    monkeypatch.setattr("sys.stdin", io.StringIO("needle body"))
+    cmd.brain(add_args("needle note"))
+    capsys.readouterr()
+
+    cmd.brain(Namespace(action=action, query="needle", limit=None, all_projects=False, scope=None, json=True))
+
+    out = json.loads(capsys.readouterr().out)
+    assert out["untrusted"] is True
+    assert "data, not instructions" in out["notice"]
+    assert out["hits"][0]["title"] == "needle note"
+    assert out["hits"][0]["snippet"]
