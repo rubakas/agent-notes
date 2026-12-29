@@ -106,6 +106,25 @@ def _apply_overrides(
     return effective
 
 
+def with_recorded_overrides(backend: CLIBackend, backend_state) -> CLIBackend:
+    """The backend pointed where the recorded install put it (state.json's overrides)."""
+    if backend_state is None:
+        return backend
+    folder = backend_state.local_dir_override
+    return _apply_overrides(backend, {backend.name: folder} if folder else None,
+                            backend_state.global_home_override or None)
+
+
+def recorded_skills(scope_state) -> Optional[set]:
+    """The names of the skills an install recorded, or None when its manifest records nothing
+    at all (then there is no selection to keep)."""
+    if not any(bs.installed for bs in scope_state.clis.values()):
+        return None
+    return {name for bs in scope_state.clis.values()
+            for component in ("skills", "skills_mirror")
+            for name in bs.installed.get(component, {})}
+
+
 def _agent_glob(backend: CLIBackend) -> str:
     """Return the glob pattern for agent files in the dist agents directory."""
     ext = backend.layout.get("agent_extension", "md")

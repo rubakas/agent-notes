@@ -19,7 +19,8 @@ from ..domain.state import InstalledItem, ScopeState, State
 from . import fs as _fs
 from .ui import printable
 from .install_ownership import confined, home_is_valid, is_ours, path_key as _key, reserved_under_root
-from .install_plan import _apply_overrides
+from .install_plan import with_recorded_overrides
+from .state_store import get_scope, iter_installs
 
 COMPONENT_DIRS = ("agents", "skills", "rules", "commands")
 
@@ -47,8 +48,7 @@ class Claims:
 def _effective(backend, backend_state, scope: str, project_path: Optional[Path]):
     """The backend with the install's overrides applied, or None when its home may not be
     trusted as a root (an override of "/", of HOME or of a directory above it)."""
-    folder = {backend.name: backend_state.local_dir_override} if backend_state.local_dir_override else None
-    effective = _apply_overrides(backend, folder, backend_state.global_home_override or None)
+    effective = with_recorded_overrides(backend, backend_state)
     return effective if home_is_valid(_home(effective, scope, project_path), project_path) else None
 
 
@@ -81,17 +81,6 @@ def manifest_targets(scope_state: Optional[ScopeState]) -> set[Path]:
             for items in bs.installed.values() for item in items.values()}
 
 
-def _installs(state: State) -> Iterator[tuple[str, Optional[Path], str, ScopeState]]:
-    if state.global_install is not None:
-        yield "global", None, "", state.global_install
-    for label, scope_state in state.global_installs.items():
-        yield "global", None, label, scope_state
-    for key, scope_state in state.local_installs.items():
-        label = scope_state.profile_label
-        path = key[:-len(label) - 1] if label and key.endswith("#" + label) else key
-        yield "local", Path(path), label, scope_state
-
-
 def _same_install(scope, project_path, label, other_scope, other_path, other_label) -> bool:
     if (scope, label) != (other_scope, other_label):
         return False
@@ -104,7 +93,7 @@ def claims_of_others(snapshot: Optional[State], scope: str, project_path: Option
     claims = Claims()
     if snapshot is None:
         return claims
-    for o_scope, o_path, o_label, o_state in _installs(snapshot):
+    for o_scope, o_path, o_label, o_state in iter_installs(snapshot):
         try:
             if _same_install(scope, project_path, label, o_scope, o_path, o_label):
                 continue
@@ -250,7 +239,6 @@ def stale_placements(old: Optional[ScopeState], scope: str, project_path: Option
 def planned_stale(snapshot: Optional[State], scope: str, project_path: Optional[Path], label: str,
                   new_targets: Iterable[Path], registry) -> list[Stale]:
     """What an install about to place *new_targets* would remove, for a preview."""
-    from .state_store import get_scope
     old = get_scope(snapshot, scope, project_path, profile_label=label) if snapshot else None
     claims = claims_of_others(snapshot, scope, project_path, label, registry)
     return stale_placements(old, scope, project_path, new_targets, claims, registry)
@@ -308,7 +296,7 @@ def deletion_guard(state: Optional[State], registry, cwd: Path) -> Callable[[Pat
     records: dict[str, list[InstalledItem]] = {}
     roots: list[Path] = []
     if state is not None:
-        for o_scope, o_path, _label, o_state in _installs(state):
+        for o_scope, o_path, _label, o_state in iter_installs(state):
             for cli, bs in o_state.clis.items():
                 try:
                     backend = _effective(registry.get(cli), bs, o_scope, o_path)
