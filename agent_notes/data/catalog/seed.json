@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "fetched_at": "2026-12-15T02:13:47Z",
+  "fetched_at": "2026-12-28T15:57:31Z",
   "providers": {
     "anthropic": [
       {
@@ -12,16 +12,16 @@
         "deprecated": false
       },
       {
-        "id": "claude-opus-5-5",
-        "display_name": "Claude Opus 5.5",
+        "id": "claude-opus-5-6",
+        "display_name": "Claude Opus 5.6",
         "price_in": 4.0,
         "price_out": 20.0,
         "context_length": 1000000,
         "deprecated": false
       },
       {
-        "id": "claude-sonnet-5-5",
-        "display_name": "Claude Sonnet 5.5",
+        "id": "claude-sonnet-5-6",
+        "display_name": "Claude Sonnet 5.6",
         "price_in": 2.0,
         "price_out": 10.0,
         "context_length": 1000000,
@@ -48,6 +48,14 @@
         "display_name": "Claude Fable 5",
         "price_in": 10.0,
         "price_out": 50.0,
+        "context_length": 1000000,
+        "deprecated": false
+      },
+      {
+        "id": "claude-opus-5-5",
+        "display_name": "Claude Opus 5.5",
+        "price_in": 4.0,
+        "price_out": 20.0,
         "context_length": 1000000,
         "deprecated": false
       },
@@ -90,6 +98,14 @@
         "price_out": 25.0,
         "context_length": 200000,
         "deprecated": true
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "display_name": "Claude Sonnet 5.5",
+        "price_in": 2.0,
+        "price_out": 10.0,
+        "context_length": 1000000,
+        "deprecated": false
       },
       {
         "id": "claude-sonnet-5",
