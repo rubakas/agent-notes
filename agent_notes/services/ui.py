@@ -2,8 +2,10 @@
 
 import os
 import glob
+import shlex
 import sys
-from typing import List, Tuple, Set
+from pathlib import Path
+from typing import List, Optional, Tuple, Set
 
 from .tui.screen import color_enabled
 
@@ -159,3 +161,24 @@ def _radio_select_fallback(title: str, options: List[Tuple[str, str]], default: 
     except ValueError:
         pass
     return options[default][1]
+
+
+def _shell_word(value: str) -> str:
+    """*value* as one shell word. A leading ~/ stays bare so the shell still expands it."""
+    if value.startswith("~/"):
+        return "~/" + shlex.quote(value[2:]) if value[2:] else "~/"
+    return shlex.quote(value)
+
+
+def regenerate_instruction(scope: str, project_path: Optional[Path], profile_label: str = "") -> str:
+    """The shell command that re-renders one install (what to run after a
+    regenerate failed): plain `agent-notes regenerate` only fits a global,
+    profile-less one."""
+    command = "agent-notes regenerate"
+    if scope == "local":
+        command += " --local"
+    if profile_label:
+        command += f" --profile={_shell_word(profile_label)}"
+    if scope == "local":
+        command = f"cd {shlex.quote(str(project_path))} && {command}"
+    return command

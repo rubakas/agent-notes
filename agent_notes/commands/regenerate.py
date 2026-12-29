@@ -6,22 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..config import Color
-
-
-def regenerate_instruction(scope: str, project_path: Optional[Path], profile_label: str = "") -> str:
-    """The shell command that re-renders one install (what to run after a
-    regenerate failed): plain `agent-notes regenerate` only fits a global,
-    profile-less one."""
-    import shlex
-    from ._install_helpers import _shell_word
-    command = "agent-notes regenerate"
-    if scope == "local":
-        command += " --local"
-    if profile_label:
-        command += f" --profile={_shell_word(profile_label)}"
-    if scope == "local":
-        command = f"cd {shlex.quote(str(project_path))} && {command}"
-    return command
+from ..services.ui import regenerate_instruction  # noqa: F401 (also imported from here)
 
 
 def regenerate(scope: Optional[str] = None, cli: Optional[str] = None, local: bool = False,

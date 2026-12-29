@@ -6,7 +6,7 @@ import sys
 from contextlib import contextmanager
 
 from ..config import DIST_CLAUDE_DIR, DIST_OPENCODE_DIR, DIST_GITHUB_DIR, DIST_RULES_DIR, DIST_SKILLS_DIR
-from ..services.ui import printable
+from ..services.ui import printable, _shell_word
 
 
 def count_skills() -> int:
@@ -161,13 +161,6 @@ def commit_install(new_state, snapshot, scope: str, project_path, profile_label:
               f"{recovery}", file=sys.stderr)
         sys.exit(1)
     return len(removed)
-
-
-def _shell_word(value: str) -> str:
-    """*value* as one shell word. A leading ~/ stays bare so the shell still expands it."""
-    if value.startswith("~/"):
-        return "~/" + shlex.quote(value[2:]) if value[2:] else "~/"
-    return shlex.quote(value)
 
 
 def rerun_command(local: bool = False, copy: bool = False, profile_label: str = "",
