@@ -321,40 +321,38 @@ def plan_install(
             continue
         effective = _apply_overrides(backend, folder_overrides, global_home_override)
         for component in COMPONENT_TYPES:
-            if component == "skills" and selected_skills is not None:
-                # Skills are filtered — plan them separately below
-                continue
+            if component == "skills":
+                continue  # planned below, filtered by the selection
             actions.extend(_plan_component(effective, component, scope, copy_mode))
 
     # Skills: respect the selected_skills filter (mirrors wizard's install_skills_filtered)
-    if scope == "global" or selected_skills is not None:
-        dist_skills_dir = config.DIST_SKILLS_DIR
-        if dist_skills_dir.exists():
-            skill_dirs = {d.name: d for d in config.placeable_skill_dirs(dist_skills_dir)}
-            names_to_plan = selected_skills if selected_skills is not None else list(skill_dirs.keys())
+    dist_skills_dir = config.DIST_SKILLS_DIR
+    if dist_skills_dir.exists():
+        skill_dirs = {d.name: d for d in config.placeable_skill_dirs(dist_skills_dir)}
+        names_to_plan = selected_skills if selected_skills is not None else list(skill_dirs.keys())
 
-            # Per-backend skill targets
-            for backend in registry.all():
-                if selected_clis is not None and backend.name not in selected_clis:
-                    continue
-                if not backend.supports("skills"):
-                    continue
-                effective = _apply_overrides(backend, folder_overrides, global_home_override)
-                dst_dir = target_dir_for(effective, "skills", scope)
-                if dst_dir is None:
-                    continue
-                for name in sorted(names_to_plan):
-                    skill_dir = skill_dirs.get(name)
-                    if skill_dir:
-                        actions.append(_plan_file(skill_dir, dst_dir / name, copy_mode))
+        # Per-backend skill targets
+        for backend in registry.all():
+            if selected_clis is not None and backend.name not in selected_clis:
+                continue
+            if not backend.supports("skills"):
+                continue
+            effective = _apply_overrides(backend, folder_overrides, global_home_override)
+            dst_dir = target_dir_for(effective, "skills", scope)
+            if dst_dir is None:
+                continue
+            for name in sorted(names_to_plan):
+                skill_dir = skill_dirs.get(name)
+                if skill_dir:
+                    actions.append(_plan_file(skill_dir, dst_dir / name, copy_mode))
 
-            # Universal skills mirror (~/.agents/skills/)
-            if scope == "global":
-                target = config.AGENTS_HOME / "skills"
-                for name in sorted(names_to_plan):
-                    skill_dir = skill_dirs.get(name)
-                    if skill_dir:
-                        actions.append(_plan_file(skill_dir, target / name, copy_mode))
+        # Universal skills mirror (~/.agents/skills/)
+        if scope == "global":
+            target = config.AGENTS_HOME / "skills"
+            for name in sorted(names_to_plan):
+                skill_dir = skill_dirs.get(name)
+                if skill_dir:
+                    actions.append(_plan_file(skill_dir, target / name, copy_mode))
 
     # SessionStart hooks — planned for every backend with features.session_hook == true
     for _hook_backend in registry.with_feature("session_hook"):
