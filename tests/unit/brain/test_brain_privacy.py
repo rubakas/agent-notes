@@ -64,3 +64,54 @@ def test_folders_and_notes_are_private(tmp_path, umask, mask):
     assert mode(path) == 0o600
     path.chmod(0o644)
     assert mode(fs.rewrite_note(root, note)) == 0o600
+
+
+@pytest.fixture
+def temp_root(tmp_path, monkeypatch):
+    """The only folder counted as temp: the test's own tmp_path is under the real one."""
+    path = tmp_path / "temp"
+    path.mkdir()
+    monkeypatch.setattr(cmd, "_temp_roots", lambda: [path])
+    return path
+
+
+def add_from(path, title="t"):
+    return cmd.brain(add_args(title, body_file=str(path)))
+
+
+@pytest.mark.parametrize("where", ["repo", "temp"])
+def test_body_file_inside_the_repo_or_temp_is_read(brain_env, temp_root, capsys, where):
+    folder = {"repo": brain_env.repo, "temp": temp_root}[where]
+    (folder / "body.md").write_text("a body")
+
+    assert add_from(folder / "body.md") == 0
+    assert "Note saved:" in capsys.readouterr().out
+
+
+def test_body_file_elsewhere_is_refused(brain_env, temp_root, tmp_path, capsys):
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("private text")
+    (brain_env.repo / "link.md").symlink_to(outside)
+
+    for path in (outside, brain_env.repo / "link.md", brain_env.repo):
+        assert add_from(path) == 1
+        assert "--body-file -" in capsys.readouterr().err
+    assert not brain_env.root.exists()
+
+
+def test_body_file_outside_a_repo_must_be_under_the_cwd(brain_env, temp_root, tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "body.md").write_text("a body")
+    (tmp_path / "elsewhere.md").write_text("private text")
+    monkeypatch.chdir(work)
+
+    assert add_from(tmp_path / "elsewhere.md") == 1
+    assert add_from("body.md") == 0
+
+
+def test_the_system_temp_folders_count_as_temp():
+    import tempfile
+    from pathlib import Path
+    roots = {os.path.realpath(p) for p in cmd._temp_roots()}
+    assert {os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp")} <= roots

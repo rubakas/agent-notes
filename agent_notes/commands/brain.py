@@ -1,12 +1,14 @@
 """`agent-notes brain` — add, search, recall, reindex and status for the single brain."""
 
 from __future__ import annotations
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 from ..brain import fs, index, note as notemod
 from ..services.sensitive_paths import is_credential_path
-from ..brain.project import project_slug, remote_of
+from ..brain.project import project_slug, remote_of, repo_root
 from ..brain.recall import clamp_limit, format_hits, hits_json, with_snippets
 from ..brain.redact import redact
 from ..brain.settings import BrainPathError, brain_root
@@ -22,15 +24,29 @@ def _err(message: str) -> int:
     return 1
 
 
+def _temp_roots() -> list[Path]:
+    return [Path(tempfile.gettempdir()), Path("/tmp"), Path("/private/tmp")]
+
+
+def _may_be_body(real: Path) -> bool:
+    """`brain add` is auto-allowed for agents, so it reads only from the project or a temp folder."""
+    roots = [repo_root(Path.cwd().resolve()), *_temp_roots()]
+    return any(real.is_relative_to(os.path.realpath(root)) for root in roots)
+
+
 def _read_body(body_file: str | None) -> str:
     if not body_file:
         return ""
     if body_file == "-":
         return sys.stdin.read()
     path = Path(body_file).expanduser()
+    real = Path(os.path.realpath(path))
     if is_credential_path(str(path)):
         raise PermissionError(f"{path.name} looks like a credential file; it will not be copied into a note")
-    return path.read_text(encoding="utf-8")
+    if not _may_be_body(real) or (real.exists() and not real.is_file()):
+        raise PermissionError(f"{path.name} is not a file in this project or a temp folder; "
+                              "pass the text on stdin: --body-file -")
+    return real.read_text(encoding="utf-8")
 
 
 def _open_index_for_write(root: Path):
