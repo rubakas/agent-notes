@@ -11,7 +11,8 @@ GIT_TIMEOUT = 2
 
 _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://")
 _USERINFO_RE = re.compile(r"^[^@/]*@")
-_SHOWN_USERINFO_RE = re.compile(r"^([a-z][a-z0-9+.-]*://)?[^/]*@", re.I)
+# "git@" is the conventional ssh account, not something to hide.
+_SHOWN_USERINFO_RE = re.compile(r"^([a-z][a-z0-9+.-]*://)?(?!git@)[^/]*@", re.I)
 _UNSAFE_RE = re.compile(r"[^a-z0-9.-]")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,79}")
 _RESERVED = frozenset({"review", "_global"})
@@ -60,8 +61,8 @@ def _fit(name: str, suffix_source: str) -> str:
 
 
 def remote_of(cwd: Path | str) -> str:
-    """The `remote.origin.url` the project slug is derived from, without its userinfo (this is for
-    printing), or empty."""
+    """The `remote.origin.url` the project slug is derived from, without its userinfo other than a
+    plain "git" (this is for printing), or empty."""
     url = _git(repo_root(Path(cwd).resolve()), "config", "--get", "remote.origin.url")
     return _SHOWN_USERINFO_RE.sub(r"\1", url)
 
