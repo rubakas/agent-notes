@@ -3,6 +3,7 @@
 import io
 import os
 import shutil
+import sys
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
@@ -63,6 +64,17 @@ def _backed_up(path: str) -> None:
 def _removed(path: str) -> None:
     if not silent_file_ops:
         print(f"  {_Color.GREEN}REMOVED{_Color.NC}  {_printable(path)}")
+
+
+def leaves_root(path: Path, root: Path) -> bool:
+    """True, with a warning, when *path* resolves outside *root*: a write there would follow a
+    symlink out of the project."""
+    real = Path(os.path.realpath(path))
+    if real.is_relative_to(os.path.realpath(root)):
+        return False
+    print(f"  {_Color.YELLOW}SKIP{_Color.NC}     {_printable(str(path))} "
+          f"(resolves to {_printable(str(real))}, outside the project)", file=sys.stderr)
+    return True
 
 
 def files_identical(a: Path, b: Path) -> bool:

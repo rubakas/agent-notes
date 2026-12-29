@@ -283,7 +283,8 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
     version = config.get_version()
     if not _fs.silent_file_ops:
         print(f"Installing {backend.label} SessionStart hook ...")
-    write_context(context_file, agents, version, skills)
+    write_context(context_file, agents, version, skills,
+                  root=Path.cwd() if scope == "local" else None)
     install_hook(settings_path, "SessionStart", hook_command)
 
     # Memory hooks — backends that support stop_hook
