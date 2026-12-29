@@ -44,3 +44,55 @@ def test_new_forms_stay_linear(text):
     start = time.perf_counter()
     redact(text)
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("name", [
+    "dbpassword", "pgpassword", "rootpasswd", "mypassword", "clientsecret", "apisecret", "webhooksecret",
+    "secretkeybase", "accesstoken", "refreshtoken", "sessiontoken", "myapikey", "authkey", "clientkey",
+    "masterkey", "signingkey", "encryptionkey", "secretaccesskey", "APISecret", "JWTSecret", "DBPassword",
+    "DBPASSWORD", "api_keys", "tokens", "client_secrets", "passwords", "secrets", "APIKey",
+])
+@pytest.mark.parametrize("form", ["{n}={v}", "{n}: {v}", "{n} = {v}", '{{"{n}": "{v}"}}'])
+def test_glued_acronym_and_plural_names_are_redacted(name, form):
+    out, count = redact(form.format(n=name, v=VALUE))
+    assert count >= 1 and VALUE not in out, out
+
+
+@pytest.mark.parametrize("text", [
+    "the key: Zq8mWp4xTn", "here is my key: aBcDeFgHiJ", "my key: abcd!efgh",
+])
+def test_a_generated_value_after_a_prose_key_is_redacted(text):
+    out, count = redact(text)
+    assert count == 1 and "[REDACTED:" in out, out
+
+
+@pytest.mark.parametrize("text", [
+    "tokenizer: bpe", "we tokenize: words", "the tokenization=subword", "secretary: Alice",
+    "the key: value", "the key: important", "my key: abc1", "the primary keys: id",
+    "Authorization: not required", "authorization: see below", "Authorization: entirely optional",
+    "mysql -hpghost db", "mysql -P3306 db", "curl --user-agent name:1 https://example.com",
+])
+def test_more_prose_is_unchanged(text):
+    assert redact(text) == (text, 0)
+
+
+@pytest.mark.parametrize("text", [
+    f"curl -su deploy:{VALUE} https://example.com", f"curl -fsSu deploy:{VALUE} https://example.com",
+    f'curl -u "deploy":{VALUE} https://example.com', f'curl -u deploy:"{VALUE} x" https://example.com',
+    f"curl --user=deploy:{VALUE} https://example.com", f"curl -u 'deploy:pa;{VALUE}' https://example.com",
+    f"mysql -BpV{VALUE} db", f"mysqldump -qp{VALUE} db",
+])
+def test_more_command_forms_are_redacted(text):
+    out, count = redact(text)
+    assert count >= 1 and VALUE not in out, out
+
+
+@pytest.mark.parametrize("unit", [
+    "keyx=", "key: ", "monkey: ", "the key: ", "token", "a_key_", "curl ", "mysql ", "curl -u ",
+    'curl "', "mysql -", "Authorization: ", "password", '"', "a.",
+])
+def test_a_megabyte_of_adversarial_input_is_fast(unit):
+    text = unit * (1_000_000 // len(unit))
+    start = time.process_time()
+    redact(text)
+    assert time.process_time() - start < 1.0

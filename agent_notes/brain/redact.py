@@ -52,56 +52,94 @@ _SIMPLE: list[tuple[str, re.Pattern[str], str]] = [
         re.I), r"\1[REDACTED:authorization]"),
     ("authorization", re.compile(
         r"(Authorization[\"']?\s{0,8}[:=]\s{0,8}[\"']?[A-Za-z][A-Za-z0-9_-]{0,32}[ \t]{1,32})(?!\[REDACTED)"
-        r"(?:[^\s\"']{1,4096}(?=[\"']|[ \t]{0,8}(?:\r?$))|(?=[^\s\"']{0,256}[0-9])[^\s\"']{8,4096})", re.I | re.M),
+        r"(?:(?=[^\s\"']{8})(?=[^\s\"']{0,256}[0-9])[^\s\"']{8,4096}"
+        # at the end of the header a digit is enough, or 8 characters that do not read as a word
+        r"|(?:(?=[^\s\"']{0,256}[0-9])|(?=[^\s\"']{8})(?-i:(?=[^\s\"']{0,256}(?:[a-z][A-Z]|[+/=~_]))))"
+        r"[^\s\"']{1,4096}(?=[\"']|[ \t]{0,8}(?:\r?$)))", re.I | re.M),
      r"\1[REDACTED:authorization]"),
-    ("curl-user", re.compile(
-        r"(\bcurl\b(?:\\\r?\n|[^\n|;&]){0,512}?[ \t](?:-u|--user)(?:[ \t]{1,8}|=)?"
-        r"(?:\"[^\":\n]{1,256}:|'[^':\n]{1,256}:|[^\s:\"']{1,256}:))(?!\[REDACTED)"
-        r"(?:(?<=\":)[^\"\n]{1,512}|(?<=':)[^'\n]{1,512}|[^\s\"']{1,512})"),
-     r"\1[REDACTED:url-credentials]"),
-    ("mysql-flag", re.compile(
-        r"(\b(?:mysql|mysqldump|mariadb)\b(?:\\\r?\n|[^\n|;&]){0,512}?[ \t]-p)(?!\[REDACTED)"
-        r"(?:\"[^\"\n]{0,512}\"|'[^'\n]{0,512}'|[^\s;|&\"']{1,512})"),
-     r"\1[REDACTED:flag-value]"),
     ("secret-flag", re.compile(
         r"(--[A-Za-z-]{0,32}(?:password|passwd|pwd|token|secret|key)[A-Za-z-]{0,32}[ \t]{1,16})"
         r"(?![\[-]|REDACTED)\S+", re.I),
      r"\1[REDACTED:flag-value]"),
 ]
 
-# `name: value` or `name=value` where a whole segment of the name is one of _SECRET_WORDS, in any case,
-# with or without quotes. A quoted value is replaced up to its closing quote.
-_INLINE = re.compile(
-    r"""((?<![A-Za-z0-9_.-])["']?([A-Za-z0-9_.-]{0,64}(?:key|secret|token|password|passwd|pwd)[A-Za-z0-9_.-]{0,64})"""
-    r"""["']?\s{0,8}[:=]\s{0,8})(?!\[REDACTED)(?:"[^"\n]{0,1024}"|'[^'\n]{0,1024}'|\S+)""",
-    re.I)
-# Segments end at _ - . and at a lowercase-to-uppercase step.
-_SEGMENT_END = re.compile(r"[_.-]|(?<=[a-z])(?=[A-Z])")
-_SECRET_WORDS = frozenset({"key", "secret", "token", "password", "passwd", "pwd",
-                           "apikey", "secretkey", "accesskey", "privatekey", "authtoken"})
+# A command line up to the next newline, pipe, ";" or "&" outside quotes. Each command is consumed once
+# and its flags are searched inside it, which keeps the scan linear.
+_COMMAND_REST = r"""(?:[^\n|;&"'\\]+|"[^"\n]*"|'[^'\n]*'|\\\r?\n|[^\n|;&])*"""
+_CURL = re.compile(r"\bcurl\b" + _COMMAND_REST)
+_MYSQL = re.compile(r"\b(?:mysql|mysqldump|mariadb)\b" + _COMMAND_REST)
+
+_USER_FLAG = r"[ \t](?:-[A-Za-z]{0,16}u[ \t]{0,8}|--user(?:[ \t]{1,8}|=))"
+# user:value, with the whole argument, the user or the value quoted
+_CURL_USER = re.compile(
+    rf"""({_USER_FLAG}"[^":\n]{{1,256}}:)(?!\[REDACTED)[^"\n]+"""
+    rf"""|({_USER_FLAG}'[^':\n]{{1,256}}:)(?!\[REDACTED)[^'\n]+"""
+    rf"""|({_USER_FLAG}(?:"[^":\n]{{0,256}}"|'[^':\n]{{0,256}}'|[^\s:"']{{1,256}}):)(?!\[REDACTED)"""
+    r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)""")
+# -p glued to its value, alone or after other short flags that take none
+_MYSQL_FLAG = re.compile(
+    r"""([ \t]-[ABCEGNXbcfinqrstvw]{0,8}p)(?!\[REDACTED)(?:"[^"\n]*"|'[^'\n]*'|[^\s;|&"']+)""")
+
+
+def _redact_commands(text: str) -> tuple[str, int]:
+    count = 0
+    for command, flag, label in ((_CURL, _CURL_USER, "url-credentials"), (_MYSQL, _MYSQL_FLAG, "flag-value")):
+
+        def replace(match: re.Match[str]) -> str:
+            nonlocal count
+            line, n = flag.subn(lambda m: f"{m.group(m.lastindex)}[REDACTED:{label}]", match.group(0))
+            count += n
+            return line
+
+        text = command.sub(replace, text)
+    return text, count
+
+
+# `name: value` or `name=value`, with or without quotes. The name and separator are matched first and
+# the value only for a secret name, so nothing is scanned twice.
+_ASSIGNED_NAME = re.compile(r"""(?<![A-Za-z0-9_.-])["']?([A-Za-z0-9_.-]+)["']?\s{0,8}[:=]\s{0,8}""")
+# A quoted value is replaced up to its closing quote.
+_VALUE = re.compile(r"""(?!\[REDACTED)(?:"[^"\n]{0,1024}"|'[^'\n]{0,1024}'|\S+)""")
+# Matched anywhere in a name, glued or not.
+_SECRET_IN_NAME = re.compile(
+    r"password|passwd|pwd|secret|token"
+    r"|(?:api|access|secret|private|auth|client|master|signing|encryption|consumer|app|ssh)key", re.I)
+_HARMLESS = re.compile(r"tokeni[sz](?:e[rd]?s?|ations?|ing)|secretar(?:y|ies|iat)", re.I)
+# Bare "key" counts only as a whole segment ("monkey" does not). Segments end at _ - . and at a change
+# of case: apiKey, APIKey.
+_SEGMENT_END = re.compile(r"[_.-]|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _AFTER_A_WORD = re.compile(r"[A-Za-z][ \t]{1,8}$")
+_GENERATED = re.compile(r"[0-9]|[a-z][A-Z]|[^A-Za-z0-9.-]")
 
 
-def _names_a_secret(match: re.Match[str]) -> bool:
-    name = match.group(2)
-    if not any(part.lower().rstrip("0123456789") in _SECRET_WORDS for part in _SEGMENT_END.split(name)):
+def _is_secret_name(name: str) -> bool:
+    if _SECRET_IN_NAME.search(_HARMLESS.sub("", name)):
+        return True
+    return any(part.lower().rstrip("0123456789") in ("key", "keys") for part in _SEGMENT_END.split(name))
+
+
+def _is_prose(match: re.Match[str], value: str) -> bool:
+    """"the primary key: id" is prose: after a word, a bare "key:" counts only before a value that
+    looks generated."""
+    if match.group(1).lower() not in ("key", "keys") or ":" not in match.group(0) \
+            or not _AFTER_A_WORD.search(match.string, max(0, match.start() - 9), match.start()):
         return False
-    # "the primary key: id" is prose; a bare "key:" counts only when no word leads up to it.
-    prose = name.lower() == "key" and ":" in match.group(1) \
-        and _AFTER_A_WORD.search(match.string, max(0, match.start() - 9), match.start())
-    return not prose
+    value = value.strip("\"'").rstrip(".,;:!?)")
+    return len(value) < 8 or not _GENERATED.search(value)
 
 
 def _redact_inline(text: str) -> tuple[str, int]:
     out: list[str] = []
     done = pos = count = 0
-    while match := _INLINE.search(text, pos):
-        if _names_a_secret(match):
-            out += [text[done:match.end(1)], "[REDACTED:inline-assignment]"]
-            done = pos = match.end()
+    while match := _ASSIGNED_NAME.search(text, pos):
+        pos = match.end()
+        if not _is_secret_name(match.group(1)):
+            continue
+        value = _VALUE.match(text, pos)
+        if value and not _is_prose(match, value.group(0)):
+            out += [text[done:pos], "[REDACTED:inline-assignment]"]
+            done = pos = value.end()
             count += 1
-        else:
-            pos = match.end(1)   # the value may itself be an assignment
     out.append(text[done:])
     return "".join(out), count
 
@@ -112,7 +150,7 @@ def redact(text: str) -> tuple[str, int]:
     for _kind, pattern, repl in _SIMPLE:
         text, n = pattern.subn(repl, text)
         total += n
-    text, n = _redact_env(text)
-    total += n
-    text, n = _redact_inline(text)
-    return text, total + n
+    for step in (_redact_commands, _redact_env, _redact_inline):
+        text, n = step(text)
+        total += n
+    return text, total
