@@ -21,6 +21,7 @@ from ._guard import (
     _bash_reads_credential,
     _keyword_in_segment,
     _deny_payload,
+    _ask_payload,
     _is_template_file,
     _is_path_shaped,
     Finding,
@@ -96,12 +97,13 @@ def _guard_credentials() -> None:
 
     tool_name = payload.get("tool_name", "")
     tool_input = payload.get("tool_input", {})
+    permission_mode = payload.get("permission_mode")
 
     _GUARDED_TOOLS = {"Read", "Bash", "Grep"}
 
     if tool_name in _GUARDED_TOOLS:
         try:
-            decision = evaluate_credential_access(tool_name, tool_input)
+            decision = evaluate_credential_access(tool_name, tool_input, permission_mode)
             if decision is not None:
                 print(json.dumps(decision))
         except Exception:
@@ -114,7 +116,7 @@ def _guard_credentials() -> None:
         # Non-guarded tool: pass through (hook matcher already scopes to Read|Bash|Grep,
         # but defensive check here in case Claude Code invokes us for other tools)
         try:
-            decision = evaluate_credential_access(tool_name, tool_input)
+            decision = evaluate_credential_access(tool_name, tool_input, permission_mode)
             if decision is not None:
                 print(json.dumps(decision))
         except Exception:

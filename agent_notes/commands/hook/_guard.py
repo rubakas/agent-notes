@@ -772,33 +772,64 @@ def _bash_reads_credential(command: str) -> bool:
     return bool(_assess_command(command))
 
 
-def _deny_payload(reason: str) -> dict:
-    """Return the Claude Code PreToolUse deny payload."""
+def _payload(decision: str, reason: str) -> dict:
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
+            "permissionDecision": decision,
             "permissionDecisionReason": reason,
         }
     }
 
 
+def _deny_payload(reason: str) -> dict:
+    """Return the Claude Code PreToolUse deny payload."""
+    return _payload("deny", reason)
+
+
+def _ask_payload(reason: str) -> dict:
+    """Return the Claude Code PreToolUse payload that asks the user to confirm."""
+    return _payload("ask", reason)
+
+
+# Modes where a person can answer a prompt. Elsewhere (dontAsk, bypassPermissions, unknown) an
+# "ask" would be turned into an allow or never be seen, so the match is a deny.
+_ASK_MODES = frozenset({"default", "acceptEdits", "plan", "auto"})
+
+
+def _is_weak(finding: Finding) -> bool:
+    """A keyword only in a folder name: a guess, so a person may overrule it. A match from a line
+    that could not be parsed is never weak."""
+    return finding.match.kind == "keyword-folder" and not finding.conservative
+
+
+def _decide(findings: list[Finding], advice: str, permission_mode: Optional[str]) -> Optional[dict]:
+    """Deny on any strong finding. When all are weak, ask in modes where someone can answer."""
+    if not findings:
+        return None
+    strong = [f for f in findings if not _is_weak(f)]
+    shown = (strong or findings)[0]
+    what = "an assignment value" if shown.from_assignment else f'"{shown.match.name}"'
+    reason = f"Credential guard: matched {what} ({shown.match.rule}). {advice}"
+    if strong or permission_mode not in _ASK_MODES:
+        return _deny_payload(reason)
+    return _ask_payload(reason)
+
+
 def evaluate_credential_access(
-    tool_name: str, tool_input: dict
+    tool_name: str, tool_input: dict, permission_mode: Optional[str] = None
 ) -> Optional[dict]:
     """Evaluate whether the tool call attempts to read a credential file.
 
-    Returns a deny payload dict if the call should be blocked, or None to allow.
+    Returns a payload whose permissionDecision is "deny" or "ask", or None to allow.
+    "ask" is only for a keyword matched in a folder name, and only when permission_mode is one
+    where a person can answer (default, acceptEdits, plan, auto).
 
     This is a pure function with no side effects — it only inspects the
     tool_name and tool_input strings and never reads file contents or logs values.
+    The reason names the matched file name and rule, never a full path, a command or a code body.
 
     Deny cases:
-      - Read tool: file_path matches a credential pattern
-      - Bash tool: a command on the line may expose a credential path
-      - Grep tool: path or glob targets a credential path
-
-    Allow cases:
       - Read of non-credential paths (and .env.example/.env.sample templates)
       - Bash with no credential path in a position that reads it
       - Grep on non-credential paths
@@ -810,34 +841,29 @@ def evaluate_credential_access(
     model context. WebFetch is not path-based. Both are left to the prompt rule.
     """
     if tool_name == "Read":
-        path_str = tool_input.get("file_path", "")
-        if is_credential_path(path_str):
-            return _deny_payload(
-                f"Credential guard: reading '{path_str}' is prohibited. "
-                "Use 'test -f' or 'ls' to verify file existence instead."
-            )
-        return None
+        match = credential_match(tool_input.get("file_path", ""))
+        return _decide(
+            [Finding(match)] if match else [],
+            "Use 'test -f' or 'ls' to verify file existence instead.",
+            permission_mode,
+        )
 
     if tool_name == "Bash":
-        command = tool_input.get("command", "")
-        if _bash_reads_credential(command):
-            return _deny_payload(
-                "Credential guard: the command may expose credential file contents. "
-                "Use 'test -f <path>' to check existence without exposing contents."
-            )
-        return None
+        return _decide(
+            _assess_command(tool_input.get("command", "")),
+            "Use 'test -f <path>' to check existence without exposing contents.",
+            permission_mode,
+        )
 
     if tool_name == "Grep":
         # Grep can surface file contents; deny when path/glob targets a credential.
         # tool_input fields used by Claude Code's Grep: "path" and/or "glob".
-        for field in ("path", "glob"):
-            val = tool_input.get(field, "")
-            if val and is_credential_path(val):
-                return _deny_payload(
-                    f"Credential guard: grep on '{val}' is prohibited. "
-                    "Credential file contents must not be surfaced."
-                )
-        return None
+        matches = [credential_match(tool_input.get(field, "")) for field in ("path", "glob")]
+        return _decide(
+            [Finding(m) for m in matches if m],
+            "Credential file contents must not be surfaced.",
+            permission_mode,
+        )
 
     # All other tools: allow (hook matcher scopes to Read|Bash|Grep)
     return None
