@@ -101,3 +101,19 @@ def test_reconfigure_is_accepted_but_not_advertised(monkeypatch, capsys):
         cli.main()
 
     assert "--reconfigure" not in capsys.readouterr().out
+
+
+def test_a_link_planted_at_the_temp_name_is_not_written_through(tmp_path):
+    """The name is predictable and a repository can commit a link there."""
+    from agent_notes.services.state_store import atomic_write_text
+
+    outside = tmp_path / "outside"
+    outside.write_text("untouched")
+    target = tmp_path / "file.md"
+    (tmp_path / f".file.md.{os.getpid()}.tmp").symlink_to(outside)
+
+    with pytest.raises(FileExistsError):
+        atomic_write_text(target, "new")
+
+    assert outside.read_text() == "untouched"
+    assert not target.exists()

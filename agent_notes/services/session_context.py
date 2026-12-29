@@ -1,12 +1,12 @@
 """Generate the session context file injected by the SessionStart hook."""
 from __future__ import annotations
 import os
-import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 from .fs import leaves_root
+from .state_store import atomic_write_text
 from .ui import printable
 
 
@@ -52,13 +52,4 @@ def write_context(dest: Path, agents: list[str], version: str, skills: list[Any]
     text = render_context(agents, version, skills)
     if dest.is_file() and dest.read_text() == text:
         return  # a reinstall rewrites nothing it need not
-    tmp = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
-    try:
-        with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666), "w") as f:
-            f.write(text)
-        if dest.exists():
-            shutil.copymode(dest, tmp)
-        os.replace(tmp, dest)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    atomic_write_text(dest, text)
