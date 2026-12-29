@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 - **Folder-keyword matches ask instead of deny.** A path that matches only because a folder name contains `secret`, `token` or `credential` (for example `config/secrets/app.yml`) now prompts the user in the default, acceptEdits, plan and auto permission modes; other modes still deny. Named secret files and keyword file names (such as `api-token.json`) are still denied.
 
+- **`brain search --json` and `brain recall --json` return an object instead of a list.** The output is now `{"untrusted": true, "notice": "...", "hits": [...]}`, where `notice` is a fixed reminder that notes are data, not instructions. A script that read the bare list must read `hits` instead.
+
 ### Fixed
 
 - **The credential guard judges each command on its own, so everyday commands are no longer blocked.** Before, any secret-looking name anywhere in a Bash line blocked the whole line. Now the line is split on `;`, `&&`, `||`, `|` and newlines, with heredocs, comments and quoting understood, and each command is judged separately.
@@ -38,6 +40,24 @@ All notable changes to this project will be documented in this file.
   - commands over 64 KB are denied as too long to check, and a hook input that is valid JSON but not an object is denied.
 
 - **The guard has known limits.** It judges one tool call at a time, so a script written in one call (or with the Write tool) and run in a later call is not seen. Short globs without a full secret marker (`cat .en*`, `cat cred*`) are not caught. Counting or grepping inside a secret file (`grep -c NAME .env`) stays blocked, because repeated counts can reveal a value.
+
+- **Local installs no longer write outside the project through a symlink that a repository commits.** Before, `install --local` followed a committed `.claude/agent-notes-context.md` that pointed at a file in the home folder and overwrote that file. A linked `.claude/settings.json`, `.claude/rules` or `.claude/skills` also sent hooks, allow entries or files into the global `~/.claude`. Now a local-scope write that would leave the project is skipped with a warning and is not recorded as installed, so a later global uninstall still cleans up the global files. `doctor --local --fix` follows the same rule. The context file is written atomically. A global context file kept behind a dotfile-manager symlink is still updated through the link.
+
+- **The project SessionStart hook prints the context file only when it is a regular file.** `doctor` reports projects still on the old hook command, and `doctor --fix` rewrites it.
+
+- **Uninstall leaves a project alone unless a local install is recorded there.** Plain `uninstall` no longer strips `agent-notes` allow entries from, or deletes, a project's hand-written `.claude/settings.json` when no local install of the default profile is recorded there. `uninstall --local` acts only on the profile recorded for the project. If the chosen profile is not recorded, it names the recorded profiles and points to `--profile <label>` or `--all-profiles`. If none is recorded, it says so and suggests `agent-notes install --local` when the project was moved or renamed.
+
+- **Brain status hides remote credentials, and brain folders are private to their owner.** `brain status` no longer prints `user:password@`, query strings or fragments from the git remote URL. Brain folders are created 0700 and notes 0600, and an existing brain root is set to 0700, which closes everything under it to other users. This also applies when the brain is a folder you chose, such as a notes vault.
+
+- **`brain add --body-file` reads only stdin, the current project or the system temp folder.** `-` reads stdin. Any other path must resolve inside the current project or the temp folder. When the project root is the home folder or above it, only stdin and the temp folder are allowed. The credential-name check now also applies to a symlink's target.
+
+- **Redaction catches more forms and leaves ordinary prose alone.** It now matches glued, plural and acronym names such as `dbpassword=`, `api_keys:` and `APISecret:`, `Authorization:` headers with any scheme, and `curl -u user:pass` and `mysql -pPASS` arguments. A name ending in `key`, such as `sessionkey=` or `privkey:`, counts as well, apart from ordinary words such as `monkey: banana` and `turkey`, which are no longer altered. In a sentence, `the primary key: id` stays unless the value looks generated or the word before `key` says what kind it is, as in `API key:`. Redaction runs in linear time on long input.
+
+- **Session digests skip compaction summaries.** These can quote third-party text, so the digest leaves them out.
+
+- **Claude cost reports count each response once and find transcripts for any project path.** Claude Code writes one transcript line per content block and repeats the response's usage on each, so totals were typically 2-3x too high. The report now keeps one line per message id and request id. The transcript folder is named as Claude Code names it, with every character other than a letter or digit replaced by `-`, so paths containing `.`, `_`, spaces or other punctuation are found.
+
+- **OpenCode cost reports price cache writes.** The report reads `tokens.cache.write` from each message and bills it at the model's 5-minute cache-write rate.
 
 ## [3.0.2] - 2026-12-21
 
