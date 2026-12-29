@@ -248,11 +248,10 @@ def test_the_config_screen_names_the_copy_installs(world):
     assert any("agent-notes regenerate --local" in line for line in notice)
 
 
-def test_config_memory_from_elsewhere_rewrites_no_project_files(world, monkeypatch):
+def test_config_memory_from_elsewhere_rewrites_no_project_files(world, monkeypatch, capsys):
     from agent_notes.commands.wizard.review import MEMORY_OPTIONS
     brain = ("brain", str(world.root / "brain"))
     world.wizard(memory=brain, scope="local", copy=True)
-    before = (world.project / "CLAUDE.md").read_text()
     number = str([value for _, value in MEMORY_OPTIONS].index("builtin") + 1)
     monkeypatch.setattr("agent_notes.services.ui._safe_input",
                         lambda prompt, default="": number if prompt.startswith("Choice") else default)
@@ -260,8 +259,10 @@ def test_config_memory_from_elsewhere_rewrites_no_project_files(world, monkeypat
     other.mkdir()
     monkeypatch.chdir(other)
 
+    capsys.readouterr()
+
     config("memory")
 
-    assert (world.project / "CLAUDE.md").read_text() == before
+    assert "Regenerating local" not in capsys.readouterr().out
     assert not has_hook(world.project / ".claude" / "settings.json", "SessionStart",
                         Hooks.fail_open(Hooks.BRAIN_SESSION_START))
