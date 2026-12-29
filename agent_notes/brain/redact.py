@@ -45,18 +45,65 @@ _SIMPLE: list[tuple[str, re.Pattern[str], str]] = [
     ("basic-auth", re.compile(r"(Authorization[\"']?\s{0,8}[:=]\s{0,8}Basic\s{1,32})(?!\[REDACTED)\S+", re.I),
      r"\1[REDACTED:basic-auth]"),
     ("bearer", re.compile(r"(bearer\s{1,32})(?!\[REDACTED)\S+", re.I), r"\1[REDACTED:bearer]"),
+    # Any other scheme: the value must end the header (or a quoted string) or look generated, so a
+    # sentence after "Authorization:" stays.
+    ("auth-params", re.compile(
+        r"(Authorization[\"']?\s{0,8}[:=]\s{0,8}[\"']?(?:Digest|AWS4-HMAC-SHA256)[ \t]{1,32})(?!\[REDACTED)[^\n]+",
+        re.I), r"\1[REDACTED:authorization]"),
+    ("authorization", re.compile(
+        r"(Authorization[\"']?\s{0,8}[:=]\s{0,8}[\"']?[A-Za-z][A-Za-z0-9_-]{0,32}[ \t]{1,32})(?!\[REDACTED)"
+        r"(?:[^\s\"']{1,4096}(?=[\"']|[ \t]{0,8}(?:\r?$))|(?=[^\s\"']{0,256}[0-9])[^\s\"']{8,4096})", re.I | re.M),
+     r"\1[REDACTED:authorization]"),
+    ("curl-user", re.compile(
+        r"(\bcurl\b(?:\\\r?\n|[^\n|;&]){0,512}?[ \t](?:-u|--user)(?:[ \t]{1,8}|=)?"
+        r"(?:\"[^\":\n]{1,256}:|'[^':\n]{1,256}:|[^\s:\"']{1,256}:))(?!\[REDACTED)"
+        r"(?:(?<=\":)[^\"\n]{1,512}|(?<=':)[^'\n]{1,512}|[^\s\"']{1,512})"),
+     r"\1[REDACTED:url-credentials]"),
+    ("mysql-flag", re.compile(
+        r"(\b(?:mysql|mysqldump|mariadb)\b(?:\\\r?\n|[^\n|;&]){0,512}?[ \t]-p)(?!\[REDACTED)"
+        r"(?:\"[^\"\n]{0,512}\"|'[^'\n]{0,512}'|[^\s;|&\"']{1,512})"),
+     r"\1[REDACTED:flag-value]"),
     ("secret-flag", re.compile(
         r"(--[A-Za-z-]{0,32}(?:password|passwd|pwd|token|secret|key)[A-Za-z-]{0,32}[ \t]{1,16})"
         r"(?![\[-]|REDACTED)\S+", re.I),
      r"\1[REDACTED:flag-value]"),
 ]
 
-# `name: value` or `name=value` where the name contains key, secret, token, password, passwd or pwd,
-# in any case, with or without quotes. A quoted value is replaced up to its closing quote.
+# `name: value` or `name=value` where a whole segment of the name is one of _SECRET_WORDS, in any case,
+# with or without quotes. A quoted value is replaced up to its closing quote.
 _INLINE = re.compile(
-    r"""((?<![A-Za-z0-9_.-])["']?[A-Za-z0-9_.-]{0,64}(?:key|secret|token|password|passwd|pwd)[A-Za-z0-9_.-]{0,64}"""
+    r"""((?<![A-Za-z0-9_.-])["']?([A-Za-z0-9_.-]{0,64}(?:key|secret|token|password|passwd|pwd)[A-Za-z0-9_.-]{0,64})"""
     r"""["']?\s{0,8}[:=]\s{0,8})(?!\[REDACTED)(?:"[^"\n]{0,1024}"|'[^'\n]{0,1024}'|\S+)""",
     re.I)
+# Segments end at _ - . and at a lowercase-to-uppercase step.
+_SEGMENT_END = re.compile(r"[_.-]|(?<=[a-z])(?=[A-Z])")
+_SECRET_WORDS = frozenset({"key", "secret", "token", "password", "passwd", "pwd",
+                           "apikey", "secretkey", "accesskey", "privatekey", "authtoken"})
+_AFTER_A_WORD = re.compile(r"[A-Za-z][ \t]{1,8}$")
+
+
+def _names_a_secret(match: re.Match[str]) -> bool:
+    name = match.group(2)
+    if not any(part.lower().rstrip("0123456789") in _SECRET_WORDS for part in _SEGMENT_END.split(name)):
+        return False
+    # "the primary key: id" is prose; a bare "key:" counts only when no word leads up to it.
+    prose = name.lower() == "key" and ":" in match.group(1) \
+        and _AFTER_A_WORD.search(match.string, max(0, match.start() - 9), match.start())
+    return not prose
+
+
+def _redact_inline(text: str) -> tuple[str, int]:
+    out: list[str] = []
+    done = pos = count = 0
+    while match := _INLINE.search(text, pos):
+        if _names_a_secret(match):
+            out += [text[done:match.end(1)], "[REDACTED:inline-assignment]"]
+            done = pos = match.end()
+            count += 1
+        else:
+            pos = match.end(1)   # the value may itself be an assignment
+    out.append(text[done:])
+    return "".join(out), count
 
 
 def redact(text: str) -> tuple[str, int]:
@@ -67,5 +114,5 @@ def redact(text: str) -> tuple[str, int]:
         total += n
     text, n = _redact_env(text)
     total += n
-    text, n = _INLINE.subn(r"\1[REDACTED:inline-assignment]", text)
+    text, n = _redact_inline(text)
     return text, total + n
