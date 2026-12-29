@@ -23,7 +23,8 @@ from ._guard import (
     _deny_payload,
     _is_template_file,
     _is_path_shaped,
-    _first_effective_command,
+    Finding,
+    credential_match,
     _strip_token_punctuation,
     _command_contains_credential_path,
     _TEMPLATE_MARKERS,
@@ -33,8 +34,6 @@ from ._guard import (
     _SEG_SEPS,
     _TOKEN_SPLIT,
     _CREDENTIAL_SEGMENT_KEYWORDS,
-    _SAFE_EXISTENCE_COMMANDS,
-    _COMMAND_PREFIXES,
 )
 from ._session import _session_discover
 

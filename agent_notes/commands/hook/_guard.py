@@ -3,7 +3,11 @@
 All logic here is stateless: it only inspects tool_name and tool_input strings
 and never reads file contents, makes network calls, or produces side effects.
 
-Moved verbatim from commands/hook.py (was: _guard_credentials and its helpers).
+A Bash line is judged command by command. The whole-line token scan is the base: every
+path-shaped token, and every piece of one, is checked. An exemption applies only where the
+parse is certain (a grep pattern, an exclude glob, echo text, a heredoc of prose). When the line
+cannot be parsed, or a segment holds a substitution, nothing is exempt.
+
 The entry-point function _guard_credentials lives in __init__.py so that
 ``patch("agent_notes.commands.hook.evaluate_credential_access", ...)``
 intercepts its call correctly in tests.
@@ -12,6 +16,9 @@ intercepts its call correctly in tests.
 from __future__ import annotations
 
 import re
+import shlex
+from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 from typing import Optional
 
 from ...services.sensitive_paths import (  # noqa: F401 — re-exported for the hook package and its tests
@@ -20,39 +27,48 @@ from ...services.sensitive_paths import (  # noqa: F401 — re-exported for the 
     _HARD_SECRET_EXTS,
     _SEG_SEPS,
     _SOURCE_EXTS,
+    _SSH_KEY_BASENAME,
     _TEMPLATE_MARKERS,
+    CredentialMatch,
     _is_template_file,
     _keyword_in_segment,
+    credential_match,
     is_credential_path,
 )
+from ._shell import Segment, command_words, split_heredocs, split_segments
 
 
 # ---------------------------------------------------------------------------
-# Credential patterns (from safety.md "Credentials — ABSOLUTE PROHIBITION")
+# Token scan (the base)
 # ---------------------------------------------------------------------------
 
 # Shell/quote/paren punctuation used to decompose compound tokens (e.g. the
 # single shlex token "cat credentials.toml" inside a -c argument).
 _TOKEN_SPLIT = re.compile(r"""[\s()'"<>|;&`]+""")
+_SHELL_META = re.compile(r"""[()'"<>|;&`]""")
+_FILE_EXTENSION = re.compile(r"\.\w{1,6}$")
 
-# Existence/metadata commands that are ALWAYS allowed even if they reference a
-# credential path — these never surface file contents.
-_SAFE_EXISTENCE_COMMANDS = frozenset({"test", "[", "ls", "stat", "find", "file"})
+# POSIX shlex removes unquoted backslashes, so Windows paths are read from the raw text.
+_WINDOWS_PATH_IN_TEXT = re.compile(r"""(?<![\w])([A-Za-z]:\\[^\s'"|;&<>()]+|\\\\[^\s'"|;&<>()]+)""")
 
-# Prefix tokens that do not change the effective command — stripped before
-# identifying the first real command.
-_COMMAND_PREFIXES = frozenset({
-    "sudo", "time", "nohup", "env", "xargs", "exec", "command",
-    "nice", "doas",
-})
+
+@dataclass(frozen=True)
+class Finding:
+    """A credential match found in a command. `from_assignment` hides the name (it may hold a
+    value); `conservative` marks matches from a line that could not be parsed."""
+
+    match: CredentialMatch
+    from_assignment: bool = False
+    conservative: bool = False
 
 
 def _is_path_shaped(token: str) -> bool:
     """Return True if token looks like a file-system path.
 
     A token is path-shaped when it contains a `/` (slash-separated path),
-    starts with `.` (hidden file or relative ref), or ends with a file
-    extension (a dot followed by 1-6 alphanumeric characters).
+    starts with `.` (hidden file or relative ref), ends with a file
+    extension (a dot followed by 1-6 alphanumeric characters), or is a bare
+    SSH private key name (id_rsa).
     Non-path tokens like variable names, option arguments, or issue titles
     are not path-shaped and are not checked against credential patterns.
     """
@@ -62,28 +78,7 @@ def _is_path_shaped(token: str) -> bool:
         return True
     if token.startswith("."):
         return True
-    return bool(re.search(r"\.\w{1,6}$", token))
-
-
-def _first_effective_command(tokens: list[str]) -> str:
-    """Return the basename of the first non-prefix, non-env-var token."""
-    i = 0
-    while i < len(tokens):
-        t = tokens[i]
-        # Skip VAR=value env-var assignments
-        if "=" in t and not t.startswith("-"):
-            i += 1
-            continue
-        # Strip absolute path prefix (/usr/bin/cat → cat)
-        cmd = t.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-        if cmd in _COMMAND_PREFIXES:
-            i += 1
-            continue
-        # Handle `su -c` (next token is the command string, not a prefix)
-        if cmd == "su":
-            break
-        return cmd
-    return ""
+    return bool(_FILE_EXTENSION.search(token) or _SSH_KEY_BASENAME.match(token))
 
 
 def _strip_token_punctuation(token: str) -> str:
@@ -95,97 +90,686 @@ def _strip_token_punctuation(token: str) -> str:
     return token.strip("<>()'\"`")
 
 
+def _candidate_finding(candidate: str, from_assignment: bool = False) -> Optional[Finding]:
+    c = _strip_token_punctuation(candidate)
+    if not c or not _is_path_shaped(c):
+        return None
+    match = credential_match(c)
+    if match is None:
+        return None
+    return Finding(match, from_assignment or "=" in c)
+
+
+def _is_path_like(text: str) -> bool:
+    """A token with spaces is one path only when it looks like one."""
+    if text.startswith(("/", "~", "./", "../")):
+        return True
+    if _FILE_EXTENSION.search(text.rsplit("/", 1)[-1]):
+        return True
+    match = credential_match(text)
+    return match is not None and match.kind == "named"
+
+
+def _scan_token(token: str, in_code: bool = False) -> list[Finding]:
+    """Findings for one shlex token: the token, its pieces, `REV:path` parts and `key=value` values.
+
+    A token with whitespace AND another shell metacharacter is inline code: only its pieces are
+    checked. A spaced token without metacharacters is checked whole only when it looks like a path.
+    Inside code, a token with metacharacters is checked by its pieces only and `=` is not split.
+    """
+    cleaned = _strip_token_punctuation(token)
+    if not cleaned:
+        return []
+    has_space = bool(re.search(r"\s", cleaned))
+    has_meta = bool(_SHELL_META.search(cleaned))
+    inline = has_space and has_meta
+
+    bases: list[str] = []
+    if not inline and not (in_code and has_meta) and (not has_space or _is_path_like(cleaned)):
+        bases.append(cleaned)
+    if _TOKEN_SPLIT.search(cleaned):
+        bases.extend(_TOKEN_SPLIT.split(cleaned))
+
+    candidates: list[tuple[str, bool]] = []
+    for base in bases:
+        candidates.append((base, False))
+        if ":" in base:
+            candidates.extend((part, False) for part in base.split(":"))
+    if "=" in cleaned and not inline and not in_code:
+        value = cleaned.partition("=")[2]
+        if not re.search(r"\s", value):
+            candidates.append((value, True))
+
+    found = (_candidate_finding(c, assigned) for c, assigned in candidates)
+    return [f for f in found if f is not None]
+
+
+def _scan_tokens(tokens: list[str]) -> list[Finding]:
+    return [f for token in tokens for f in _scan_token(token)]
+
+
+def _conservative_findings(text: str) -> list[Finding]:
+    """Today's whole-line scan: any match found here is a deny, never an ask."""
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        tokens = text.split()
+    return [replace(f, conservative=True) for f in _scan_tokens(tokens)]
+
+
 def _command_contains_credential_path(command: str) -> bool:
     """Return True if any path-shaped token in the command is a credential path.
 
-    Tokenizes with shlex; on parse error falls back to whitespace splitting.
-    Only tokens that look like file paths (contain /, start with ., or carry a
-    file extension) are checked against credential patterns — option values,
+    The conservative scan: no command is exempt. Tokenizes with shlex; on parse error falls back
+    to whitespace splitting. Only tokens that look like file paths are checked — option values,
     issue titles, variable names, and other non-path tokens are skipped.
-
-    Each shlex token is also decomposed using shell/quote/punctuation splits so
-    that a credential path embedded inside a compound argument (e.g. the single
-    token "cat credentials.toml" from `bash -c '...'`) is still detected.
-    The value half of any key=value operand (e.g. `if=credentials.toml`) is also
-    extracted and checked.
 
     Known non-goals (static string analysis cannot catch):
       - Variable-built paths: f=.env; cat $f  (path not present as literal)
       - Glob obfuscation: cat .e*              (glob expands at runtime)
     These are accepted limitations, not bugs.
     """
-    try:
-        import shlex
-        tokens = shlex.split(command)
-    except ValueError:
-        tokens = command.split()
+    return bool(_conservative_findings(command))
 
-    for token in tokens:
-        cleaned = _strip_token_punctuation(token)
-        if not cleaned:
+
+def _windows_findings(command: str) -> list[Finding]:
+    found = []
+    for hit in _WINDOWS_PATH_IN_TEXT.findall(command):
+        match = credential_match(hit)
+        if match is not None:
+            found.append(Finding(match))
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Code rule: inline code and heredoc bodies of interpreters, jq, sed, awk
+# ---------------------------------------------------------------------------
+
+_STRING_LITERAL = re.compile(r"""'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)\"""")
+
+
+def _code_findings(code: str) -> list[Finding]:
+    """String literals count for any kind of match; everything else only for named files.
+
+    So `open('.env')` and `x.pem` are caught while `user.token` and `/token|password/i` are not.
+    """
+    found: list[Finding] = []
+    for m in _STRING_LITERAL.finditer(code):
+        literal = m.group(1) if m.group(1) is not None else m.group(2)
+        for piece in literal.split():
+            found.extend(_scan_token(piece, in_code=True))
+    for piece in _TOKEN_SPLIT.split(code):
+        finding = _candidate_finding(piece)
+        if finding is not None and finding.match.kind == "named":
+            found.append(finding)
+    return found
+
+
+@dataclass(frozen=True)
+class _ScriptSpec:
+    """Options of a tool whose first positional is a program: those that carry the program, a
+    file, or another value (name -> how many values)."""
+
+    program: frozenset
+    files: frozenset
+    values: dict
+
+
+def _split_program(spec: _ScriptSpec, args: list[str]) -> tuple[list[str], list[str]]:
+    """Return (program texts, remaining arguments). Remaining arguments are checked as files."""
+    programs: list[str] = []
+    rest: list[str] = []
+    positionals: list[str] = []
+    explicit = False
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        i += 1
+        if tok == "--":
+            positionals.extend(args[i:])
+            break
+        if tok.startswith("--"):
+            opt, eq, val = tok.partition("=")
+            count = 1 if eq else (1 if opt in spec.program or opt in spec.files else spec.values.get(opt, 0))
+            values = [val] if eq else args[i:i + count]
+            i += 0 if eq else len(values)
+            explicit = explicit or opt in spec.program or opt in spec.files
+            (programs if opt in spec.program else rest).extend(values)
             continue
+        if tok.startswith("-") and len(tok) > 1:
+            for j, letter in enumerate(tok[1:], start=2):
+                opt = "-" + letter
+                if opt not in spec.program and opt not in spec.files and opt not in spec.values:
+                    continue
+                count = spec.values.get(opt, 1)
+                attached = tok[j:]
+                values = [attached] if attached else args[i:i + count]
+                i += 0 if attached else len(values)
+                explicit = explicit or opt in spec.program or opt in spec.files
+                (programs if opt in spec.program else rest).extend(values)
+                break
+            continue
+        positionals.append(tok)
+    if not explicit and positionals:
+        programs.append(positionals.pop(0))
+    return programs, rest + positionals
 
-        # Build the candidate list: the token itself, plus any pieces obtained by
-        # splitting on shell metacharacters (covers bash -c '...' style args) and
-        # the value half of key=value operands (covers dd if=...).
-        # A token with whitespace AND another shell metacharacter is inline code: only its
-        # pieces are checked. A spaced path or name is still checked whole.
-        is_inline_code = bool(re.search(r"\s", cleaned) and re.search(r"[()'\"<>|;&`]", cleaned))
-        candidates = [] if is_inline_code else [cleaned]
-        if _TOKEN_SPLIT.search(cleaned):
-            candidates.extend(_TOKEN_SPLIT.split(cleaned))
-        # Split on "=" unconditionally — this covers both plain key=value
-        # operands (dd if=...) and flag-style tokens (--config=credentials.toml).
-        # The guard against false positives is _is_path_shaped, not startswith("-"):
-        # non-path values such as "json" or "2" are not path-shaped and are ignored.
-        if "=" in cleaned:
-            candidates.append(cleaned.partition("=")[2])
 
-        for cand in candidates:
-            c = _strip_token_punctuation(cand)
-            if c and _is_path_shaped(c) and is_credential_path(c):
-                return True
+_JQ = _ScriptSpec(
+    frozenset(), frozenset({"-f", "--from-file"}),
+    {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2, "--indent": 1, "-L": 1},
+)
+_SED = _ScriptSpec(
+    frozenset({"-e", "--expression"}), frozenset({"-f", "--file"}), {"-l": 1, "--line-length": 1},
+)
+_AWK = _ScriptSpec(
+    frozenset(), frozenset({"-f", "--file"}),
+    {"-F": 1, "-v": 1, "--assign": 1, "--field-separator": 1},
+)
+_SCRIPT_TOOLS = {"jq": _JQ, "sed": _SED, "awk": _AWK, "gawk": _AWK, "mawk": _AWK}
 
-    return False
+_INTERPRETER = re.compile(r"^(python[\d.]*|ruby|node|perl|php|deno|bun)$")
+_CODE_FLAGS = frozenset({"-c", "-e", "-E", "-r", "--eval"})
+_CLUSTER_WITH_E = re.compile(r"^-[A-Za-z]*e$")
+
+
+def _inline_code(name: str, args: list[str]) -> tuple[list[str], list[str]]:
+    """Return (code texts, remaining arguments) for an interpreter command line."""
+    codes: list[str] = []
+    rest: list[str] = []
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        i += 1
+        is_flag = tok in _CODE_FLAGS or (name in ("perl", "ruby") and _CLUSTER_WITH_E.match(tok))
+        if is_flag and i < n:
+            codes.append(args[i])
+            i += 1
+        elif tok.startswith("--eval="):
+            codes.append(tok.partition("=")[2])
+        else:
+            rest.append(tok)
+    return codes, rest
+
+
+# ---------------------------------------------------------------------------
+# Exempt arguments: excludes, patterns, messages, echo text
+# ---------------------------------------------------------------------------
+
+_EXCLUDE_OPTIONS = frozenset({"--exclude", "--exclude-dir"})
+_GLOB_OPTIONS = frozenset({"--iglob", "--glob", "-g"})
+
+
+def _is_exempt_value(option: str, value: str) -> bool:
+    """An exclude or negated glob names what to skip, not what to read. `--exclude-from` and
+    `--include` are not here: they name or select files."""
+    return option in _EXCLUDE_OPTIONS or (option in _GLOB_OPTIONS and value.startswith("!"))
+
+
+def _is_exclude_pathspec(token: str) -> bool:
+    return token.startswith((":!", ":^", ":(exclude", ":(top,exclude"))
+
+
+def _drop_excludes(args: list[str]) -> list[str]:
+    kept: list[str] = []
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        i += 1
+        opt, eq, val = tok.partition("=")
+        if _is_exclude_pathspec(tok) or tok.startswith("-g!") or (eq and _is_exempt_value(opt, val)):
+            continue
+        if not eq and (opt in _EXCLUDE_OPTIONS or opt in _GLOB_OPTIONS) and i < n and _is_exempt_value(opt, args[i]):
+            i += 1
+            continue
+        kept.append(tok)
+    return kept
+
+
+@dataclass(frozen=True)
+class _GrepSpec:
+    short_arg: str
+    short_flag: str
+    long_arg: frozenset
+    long_flag: frozenset
+
+
+_GREP = _GrepSpec(
+    "efmABCdD",
+    "EFGPiyvwxcLloqsbHhnTZaIrRuUzV",
+    frozenset({
+        "--regexp", "--file", "--max-count", "--context", "--after-context", "--before-context",
+        "--devices", "--directories", "--label", "--exclude", "--include", "--exclude-dir",
+        "--exclude-from", "--binary-files",
+    }),
+    frozenset({
+        "--extended-regexp", "--fixed-strings", "--basic-regexp", "--perl-regexp", "--ignore-case",
+        "--no-ignore-case", "--word-regexp", "--line-regexp", "--invert-match", "--count",
+        "--files-with-matches", "--files-without-match", "--only-matching", "--quiet", "--silent",
+        "--no-messages", "--line-number", "--with-filename", "--no-filename", "--byte-offset",
+        "--initial-tab", "--null", "--null-data", "--text", "--recursive", "--dereference-recursive",
+        "--no-group-separator", "--line-buffered", "--unix-byte-offsets", "--binary", "--help",
+        "--version", "--color", "--colour",
+    }),
+)
+_RG = _GrepSpec(
+    "efgtTmACBjMrE",
+    "abcFhHiIlLnNopPqsSuUvVwxz0",
+    frozenset({
+        "--glob", "--iglob", "--type", "--type-not", "--max-count", "--replace", "--pre", "--pre-glob",
+        "--encoding", "--max-columns", "--threads", "--regexp", "--file", "--context",
+        "--after-context", "--before-context", "--ignore-file", "--sort", "--sortr", "--color",
+        "--max-depth", "--max-filesize", "--type-add", "--type-clear", "--colors", "--engine",
+        "--path-separator", "--context-separator", "--field-match-separator", "--dfa-size-limit",
+        "--regex-size-limit",
+    }),
+    frozenset({
+        "--hidden", "--no-hidden", "--no-ignore", "--no-ignore-vcs", "--no-ignore-dot",
+        "--no-ignore-parent", "--no-ignore-global", "--no-ignore-exclude", "--no-ignore-files",
+        "--no-messages", "--no-ignore-messages", "--no-config", "--no-filename", "--with-filename",
+        "--no-heading", "--heading", "--no-line-number", "--line-number", "--files",
+        "--files-with-matches", "--files-without-match", "--count", "--count-matches", "--column",
+        "--no-column", "--byte-offset", "--case-sensitive", "--ignore-case", "--smart-case",
+        "--fixed-strings", "--follow", "--invert-match", "--json", "--line-regexp", "--word-regexp",
+        "--only-matching", "--pretty", "--quiet", "--stats", "--trim", "--no-trim", "--text", "--null",
+        "--null-data", "--multiline", "--multiline-dotall", "--pcre2", "--no-pcre2", "--binary",
+        "--unrestricted", "--search-zip", "--crlf", "--vimgrep", "--passthru", "--type-list",
+        "--version", "--help", "--sort-files", "--line-buffered", "--block-buffered", "--one-file-system",
+    }),
+)
+_GIT_GREP = _GrepSpec(
+    "efmABC",
+    "aIivwHhEGPFnlLocpWqz",
+    frozenset({"--max-depth", "--threads", "--context", "--after-context", "--before-context"}),
+    frozenset({
+        "--cached", "--no-index", "--untracked", "--exclude-standard", "--no-exclude-standard",
+        "--recurse-submodules", "--text", "--ignore-case", "--word-regexp", "--invert-match",
+        "--full-name", "--extended-regexp", "--basic-regexp", "--perl-regexp", "--fixed-strings",
+        "--line-number", "--column", "--files-with-matches", "--name-only", "--files-without-match",
+        "--only-matching", "--count", "--null", "--heading", "--break", "--show-function",
+        "--function-context", "--quiet", "--and", "--or", "--not", "--all-match", "--no-color",
+        "--color", "--no-recursive", "--recursive", "--textconv", "--no-textconv",
+    }),
+)
+_GREP_SPECS = {"grep": _GREP, "egrep": _GREP, "fgrep": _GREP, "rg": _RG}
+_PATTERN_OPTIONS = frozenset({"-e", "--regexp"})
+_PATTERN_FILE_OPTIONS = frozenset({"-f", "--file"})
+
+
+def _parse_getopt(spec: _GrepSpec, args: list[str]) -> Optional[tuple[list[tuple[str, str]], list[str]]]:
+    """Split a grep-style command line into (option, value) pairs and positionals.
+
+    Returns None when an option is unknown or malformed: the position of the pattern is then
+    not certain.
+    """
+    pairs: list[tuple[str, str]] = []
+    positionals: list[str] = []
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        i += 1
+        if tok == "--":
+            positionals.extend(args[i:])
+            break
+        if tok.startswith("--"):
+            opt, eq, val = tok.partition("=")
+            if opt == "--open-files-in-pager":
+                return None
+            if eq:
+                pairs.append((opt, val))
+            elif opt in spec.long_arg:
+                if i >= n:
+                    return None
+                pairs.append((opt, args[i]))
+                i += 1
+            elif opt not in spec.long_flag:
+                return None
+            continue
+        if tok.startswith("-") and len(tok) > 1:
+            for j, letter in enumerate(tok[1:], start=2):
+                if letter in spec.short_arg:
+                    value = tok[j:]
+                    if not value:
+                        if i >= n:
+                            return None
+                        value = args[i]
+                        i += 1
+                    pairs.append(("-" + letter, value))
+                    break
+                if letter not in spec.short_flag and not letter.isdigit():
+                    return None
+            continue
+        positionals.append(tok)
+    return pairs, positionals
+
+
+def _grep_checks(spec: _GrepSpec, args: list[str]) -> list[tuple[str, str]]:
+    """Check the files of a grep-style command. The pattern is not a file, so it is exempt:
+    the value of -e, or else the first positional unless -f supplies the patterns."""
+    parsed = _parse_getopt(spec, args)
+    if parsed is None:
+        return _arg_checks(args)
+    pairs, positionals = parsed
+    options = {opt for opt, _ in pairs}
+    checks = [
+        ("arg", value) for opt, value in pairs
+        if opt not in _PATTERN_OPTIONS and not _is_exempt_value(opt, value)
+    ]
+    if not options & (_PATTERN_OPTIONS | _PATTERN_FILE_OPTIONS):
+        positionals = positionals[1:]
+    return checks + _arg_checks([p for p in positionals if not _is_exclude_pathspec(p)])
+
+
+def _arg_checks(tokens: list[str]) -> list[tuple[str, str]]:
+    return [("arg", t) for t in tokens]
+
+
+_GIT_GLOBAL_FLAGS = frozenset({"--no-pager", "--no-optional-locks"})
+
+
+def _git_subcommand(args: list[str]) -> Optional[tuple[str, list[str], list[str]]]:
+    """Return (subcommand, its arguments, the global options and subcommand before them).
+
+    Only `--no-pager`, `--no-optional-locks` and `-C <dir>` may precede the subcommand; any other
+    global option (such as `-c`) can run code, so the subcommand is then not known.
+    """
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        if tok in _GIT_GLOBAL_FLAGS:
+            i += 1
+        elif tok == "-C" and i + 1 < n:
+            i += 2
+        elif tok.startswith("-"):
+            return None
+        else:
+            return tok, args[i + 1:], args[:i + 1]
+    return None
+
+
+# What `git log`, `git status`, ... may be given while still only listing names and metadata.
+_GIT_METADATA_FLAGS = {
+    "log": (
+        "--oneline", "--format=*", "--pretty=*", "-n", "--max-count=*", "--stat", "--name-only",
+        "--name-status", "--follow", "--all", "--since=*", "--until=*", "--after=*", "--before=*",
+        "--author=*", "--grep=*", "--date=*", "--reverse", "--no-merges", "--merges", "--decorate*",
+        "--graph", "--abbrev-commit", "--first-parent",
+    ),
+    "check-ignore": ("-v", "--verbose", "-q", "--quiet", "-n", "--non-matching", "--no-index"),
+    "ls-files": (
+        "-c", "--cached", "-d", "--deleted", "-m", "--modified", "-o", "--others", "-i", "--ignored",
+        "-s", "--stage", "-t", "-v", "--full-name", "--error-unmatch", "--exclude=*", "-x",
+        "--exclude-standard", "-z", "--directory", "--no-empty-directory",
+    ),
+    "status": (
+        "-s", "--short", "-b", "--branch", "--porcelain*", "--long", "-u*", "--untracked-files*",
+        "--ignored*", "-z", "--show-stash", "--ahead-behind", "--no-ahead-behind",
+    ),
+}
+_GIT_FLAGS_WITH_VALUE = {"log": frozenset({"-n"}), "ls-files": frozenset({"-x"})}
+_DIGIT_FLAG = re.compile(r"^-\d+$")
+
+
+def _is_git_metadata(name: str, args: list[str]) -> bool:
+    if name != "git":
+        return False
+    parsed = _git_subcommand(args)
+    if parsed is None or parsed[0] not in _GIT_METADATA_FLAGS:
+        return False
+    sub, rest, _ = parsed
+    allowed = _GIT_METADATA_FLAGS[sub]
+    with_value = _GIT_FLAGS_WITH_VALUE.get(sub, frozenset())
+    skip = False
+    for tok in rest:
+        if skip:
+            skip = False
+        elif tok == "--":
+            return True
+        elif not tok.startswith("-") or tok == "-":
+            continue
+        elif tok in with_value:
+            skip = True
+        elif not (any(fnmatchcase(tok, pat) for pat in allowed) or (sub == "log" and _DIGIT_FLAG.match(tok))):
+            return False
+    return True
+
+
+_GIT_TEXT_SUBCOMMANDS = frozenset({"commit", "tag", "merge", "revert", "stash"})
+_GIT_MESSAGE_CLUSTER = re.compile(r"^-[A-Za-z]*m$")
+_GH_TEXT_OPTIONS = frozenset({"--title", "-t", "--body", "-b", "--notes"})
+
+
+def _drop_message_values(args: list[str], options: frozenset, cluster: bool = False) -> list[str]:
+    """Drop the free text given to git commit -m, gh --title and the like: text is not a file."""
+    kept: list[str] = []
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        i += 1
+        opt, eq, _ = tok.partition("=")
+        if eq and opt in options:
+            continue
+        if tok in options or (cluster and _GIT_MESSAGE_CLUSTER.match(tok)):
+            i += 1
+            continue
+        kept.append(tok)
+    return kept
+
+
+_REDIRECT = re.compile(r"[<>]")
+
+
+def _echo_checks(args: list[str]) -> list[tuple[str, str]]:
+    """The text echo prints is data. From the first redirect on, the targets are checked."""
+    for i, tok in enumerate(args):
+        if _REDIRECT.search(tok):
+            return _arg_checks(args[i:])
+    return []
+
+
+_METADATA_COMMANDS = frozenset({"test", "[", "[[", "ls", "stat", "file", "find"})
+_FIND_ACTIONS = frozenset({
+    "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+})
+
+
+def _is_metadata(name: str, args: list[str]) -> bool:
+    """Commands that report existence or names but never file contents."""
+    if name == "find":
+        return not _FIND_ACTIONS.intersection(args)
+    return name in _METADATA_COMMANDS or _is_git_metadata(name, args)
+
+
+_CREDENTIAL_DIR_NAMES = frozenset({".ssh", ".aws", ".gnupg"})
+
+
+def _credential_dir_in(args: list[str]) -> str:
+    """Return the credential folder named in a cd target, or ''."""
+    for arg in args:
+        for part in re.split(r"[\\/]", arg):
+            if part.lower() in _CREDENTIAL_DIR_NAMES:
+                return part
+    return ""
+
+
+def _segment_checks(name: str, args: list[str], data_ok: bool, piped_out: bool) -> list[tuple[str, str]]:
+    """What to check in one segment: ("arg", token) is scanned as a file operand and
+    ("code", text) by the code rule. Whatever is left out is exempt."""
+    if name in ("echo", "printf") and data_ok and not piped_out:
+        return _echo_checks(args)
+    if name in _GREP_SPECS:
+        return _grep_checks(_GREP_SPECS[name], args)
+    if name == "git":
+        return _git_checks(args, data_ok)
+    if name == "gh" and data_ok:
+        args = _drop_message_values(args, _GH_TEXT_OPTIONS)
+    codes: list[str] = []
+    if _INTERPRETER.match(name):
+        codes, args = _inline_code(name, args)
+    elif name in _SCRIPT_TOOLS:
+        codes, args = _split_program(_SCRIPT_TOOLS[name], args)
+    return [("code", c) for c in codes] + _arg_checks(_drop_excludes(args))
+
+
+def _git_checks(args: list[str], data_ok: bool) -> list[tuple[str, str]]:
+    parsed = _git_subcommand(args)
+    if parsed is None:
+        return _arg_checks(_drop_excludes(args))
+    sub, rest, head = parsed
+    if sub == "grep":
+        return _arg_checks(head) + _grep_checks(_GIT_GREP, rest)
+    if data_ok and sub in _GIT_TEXT_SUBCOMMANDS:
+        rest = _drop_message_values(rest, frozenset({"-m", "--message"}), cluster=True)
+    return _arg_checks(head) + _arg_checks(_drop_excludes(rest))
+
+
+# ---------------------------------------------------------------------------
+# Line assessment
+# ---------------------------------------------------------------------------
+
+# Commands that run text as commands. Data handed to them is code.
+_EVALUATORS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "xargs"})
+# Commands that only store or print the text of a heredoc.
+_HEREDOC_SINKS = frozenset({
+    "cat", "tee", "git", "gh", "glab", "wc", "sort", "uniq", "head", "tail", "tr", "base64",
+    "echo", "printf", "cd", "mail", "mailx",
+})
+_SUBSTITUTION_MARKERS = ("$(", "`", "<(", ">(")
+
+
+@dataclass(frozen=True)
+class _ParsedSegment:
+    segment: Segment
+    tokens: list[str]
+    name: str
+    args: list[str]
+
+
+def _parse_segments(segments: list[Segment]) -> Optional[list[_ParsedSegment]]:
+    parsed = []
+    for seg in segments:
+        try:
+            tokens = shlex.split(seg.text)
+        except ValueError:
+            return None
+        name, args = command_words(tokens)
+        parsed.append(_ParsedSegment(seg, tokens, name, args))
+    return parsed
+
+
+def _run_checks(checks: list[tuple[str, str]]) -> list[Finding]:
+    found: list[Finding] = []
+    for kind, text in checks:
+        found.extend(_code_findings(text) if kind == "code" else _scan_token(text))
+    return found
+
+
+def _substitution_texts(body: str) -> list[str]:
+    """The commands inside `$(…)` and backticks: all an unquoted heredoc can run."""
+    texts = re.findall(r"`([^`]*)`", body)
+    start = body.find("$(")
+    while start != -1:
+        depth = 1
+        end = start + 2
+        while end < len(body) and depth:
+            depth += (body[end] == "(") - (body[end] == ")")
+            end += 1
+        texts.append(body[start + 2:end - 1 if depth == 0 else end])
+        start = body.find("$(", start + 2)
+    return texts
+
+
+def _owner_commands(text: str, line: int) -> Optional[list[str]]:
+    """Names of the commands on the line that holds a heredoc operator, or None if unsure."""
+    lines = text.split("\n")
+    if line >= len(lines):
+        return None
+    segments = split_segments(lines[line])
+    parsed = _parse_segments(segments) if segments else None
+    if parsed is None:
+        return None
+    return [p.name for p in parsed]
+
+
+def _heredoc_findings(text: str, heredocs: list, evaluator: bool, data_ok: bool) -> list[Finding]:
+    found: list[Finding] = []
+    for heredoc in heredocs:
+        owners = _owner_commands(text, heredoc.owner_line)
+        if owners is None or evaluator or _EVALUATORS.intersection(owners):
+            found.extend(_conservative_findings(heredoc.body))
+        elif any(_INTERPRETER.match(o) for o in owners):
+            found.extend(_code_findings(heredoc.body))
+        elif data_ok and _HEREDOC_SINKS.issuperset(owners) and heredoc.quoted:
+            continue
+        elif data_ok and _HEREDOC_SINKS.issuperset(owners):
+            for sub in _substitution_texts(heredoc.body):
+                found.extend(_conservative_findings(sub))
+        else:
+            found.extend(_conservative_findings(heredoc.body))
+    return found
+
+
+def _assess_segments(parsed: list[_ParsedSegment], data_ok: bool) -> list[Finding]:
+    found: list[Finding] = []
+    cd_folder = ""
+    cd_count = 0
+    metadata_count = 0
+    for p in parsed:
+        seg = p.segment
+        if seg.uncertain:
+            found.extend(_scan_tokens(p.tokens))
+            continue
+        if not seg.piped_out and _is_metadata(p.name, p.args):
+            metadata_count += 1
+            continue
+        if p.name in ("cd", "pushd") and _credential_dir_in(p.args):
+            cd_folder = cd_folder or _credential_dir_in(p.args)
+            cd_count += 1
+            continue
+        found.extend(_scan_tokens(p.tokens[:len(p.tokens) - len(p.args)]))
+        found.extend(_run_checks(_segment_checks(p.name, p.args, data_ok, seg.piped_out)))
+    if cd_folder and len(parsed) > cd_count + metadata_count:
+        found.append(Finding(CredentialMatch("cd into credential folder", "named", cd_folder)))
+    return found
+
+
+def _assess_command(command: str) -> list[Finding]:
+    """Every credential a Bash line may expose, judged command by command."""
+    if not command:
+        return []
+    found = _windows_findings(command)
+    split = split_heredocs(command)
+    segments = split_segments(split[0]) if split is not None else None
+    parsed = _parse_segments(segments) if segments is not None else None
+    if split is None or parsed is None:
+        return found + _conservative_findings(command)
+
+    text, heredocs = split
+    evaluator = bool(_EVALUATORS.intersection(p.name for p in parsed)) or "env -S" in text
+    data_ok = not evaluator and not any(m in text for m in _SUBSTITUTION_MARKERS)
+    found.extend(_assess_segments(parsed, data_ok))
+    found.extend(_heredoc_findings(text, heredocs, evaluator, data_ok))
+    return found
 
 
 def _bash_reads_credential(command: str) -> bool:
     """Return True if the Bash command may expose credential file contents.
 
-    New deny boundary (defense-in-depth, correctness over leniency):
-
-    ALLOW only when the first effective command (after stripping prefixes) is a
-    pure existence/metadata op: test / [ / ls / stat / find / file.
-    These never surface file contents even when given a credential path.
-
-    DENY when a credential path appears ANYWHERE in the command AND the first
-    effective command is NOT a safe existence check.
-
-    Over-blocking writes/deletes (rm .env, git add .env, echo x >> .env) is
-    intentional — deny those too.  Defense-in-depth beats precision here.
+    The line is split into commands; each is judged by what it does. A metadata command
+    (test, ls, stat, file, find without actions, git log and the like) is skipped only when it
+    is not piped onward and has no substitution. grep patterns, exclude globs, commit messages,
+    echo text and heredoc prose are not files and are exempt; inline code is checked by the code
+    rule. Anything that cannot be parsed is scanned whole.
 
     This function ONLY inspects the command string — it never reads file contents.
     """
-    if not command:
-        return False
-
-    try:
-        import shlex
-        tokens = shlex.split(command)
-    except ValueError:
-        tokens = command.split()
-
-    if not tokens:
-        return False
-
-    first_cmd = _first_effective_command(tokens)
-
-    # Pure existence/metadata commands: always allow regardless of path
-    if first_cmd in _SAFE_EXISTENCE_COMMANDS:
-        return False
-
-    # For everything else: deny if a credential path appears anywhere
-    return _command_contains_credential_path(command)
+    return bool(_assess_command(command))
 
 
 def _deny_payload(reason: str) -> dict:
@@ -211,14 +795,12 @@ def evaluate_credential_access(
 
     Deny cases:
       - Read tool: file_path matches a credential pattern
-      - Bash tool: credential path appears anywhere in command AND first effective
-        command is not a safe existence check (test/ls/stat/find/file/[)
+      - Bash tool: a command on the line may expose a credential path
       - Grep tool: path or glob targets a credential path
 
     Allow cases:
       - Read of non-credential paths (and .env.example/.env.sample templates)
-      - Bash with first effective command = test/ls/stat/find/file/[
-      - Bash with no credential path in the command
+      - Bash with no credential path in a position that reads it
       - Grep on non-credential paths
       - Edit/Write/WebFetch — out of scope; not in matcher
       - Any other unrecognized tool
