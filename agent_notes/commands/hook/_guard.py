@@ -37,7 +37,9 @@ from ...services.sensitive_paths import (  # noqa: F401 — re-exported for the 
     glob_credential_match,
     is_credential_path,
 )
-from ._shell import Segment, command_words, split_heredocs, split_segments
+from ._shell import (
+    Segment, command_words, has_ansi_c_quote, mask_quoted, split_heredocs, split_segments, unmask, unquoted,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -49,6 +51,8 @@ from ._shell import Segment, command_words, split_heredocs, split_segments
 _TOKEN_SPLIT = re.compile(r"""[\s()'"<>|;&`]+""")
 _SHELL_META = re.compile(r"""[()'"<>|;&`]""")
 _FILE_EXTENSION = re.compile(r"\.\w{1,6}$")
+# Suffixes longer than six characters that still name a secret file (secrets.staging, app.keystore).
+_LONG_SECRET_SUFFIX = re.compile(r"\.(?:staging|production|development|keystore|truststore)$", re.IGNORECASE)
 
 # POSIX shlex removes unquoted backslashes, so Windows paths are read from the raw text.
 _WINDOWS_PATH_IN_TEXT = re.compile(r"""(?<![\w])([A-Za-z]:\\[^\s'"|;&<>()]+|\\\\[^\s'"|;&<>()]+)""")
@@ -80,7 +84,9 @@ def _is_path_shaped(token: str) -> bool:
         return True
     if token.startswith("."):
         return True
-    return bool(_FILE_EXTENSION.search(token) or _SSH_KEY_BASENAME.match(token))
+    return bool(
+        _FILE_EXTENSION.search(token) or _LONG_SECRET_SUFFIX.search(token) or _SSH_KEY_BASENAME.match(token)
+    )
 
 
 def _strip_token_punctuation(token: str) -> str:
@@ -106,19 +112,10 @@ def _may_be_credential(c: str) -> bool:
 
 def _candidate_finding(candidate: str, from_assignment: bool = False) -> Optional[Finding]:
     c = _strip_token_punctuation(candidate)
-    if not c:
-        return None
-    glob = glob_credential_match(c)
-    if glob is not None:
-        return Finding(glob, from_assignment or "=" in c)
-    if not _may_be_credential(c):
+    if not c or not _may_be_credential(c) or not _is_path_shaped(c):
         return None
     match = credential_match(c, strict=False)
     if match is None:
-        return None
-    # A bare name that is a credential by name (secrets.staging, app.keystore) is a path whatever
-    # its extension looks like; a keyword guess needs the shape of a path.
-    if match.kind != "named" and not _is_path_shaped(c):
         return None
     return Finding(match, from_assignment or "=" in c)
 
@@ -686,7 +683,7 @@ def _segment_checks(name: str, args: list[str], data_ok: bool, piped_out: bool) 
 
 
 # sed commands that read or write a named file: r, R, w, W and e (which runs a command).
-_SED_FILE_COMMAND = re.compile(r"(?:^|[\s;{}!])\d*[rRwWe]\s*([^\s;}]+)")
+_SED_FILE_COMMAND = re.compile(r"(?:^|[\s;{}!/$\d])[rRwWe]\s+([^\s;}]+)")
 
 
 def _sed_file_operands(script: str) -> list[str]:
@@ -716,6 +713,9 @@ def _git_checks(args: list[str], data_ok: bool) -> list[tuple[str, str]]:
 
 # Commands that run text as commands. Data handed to them is code.
 _EVALUATORS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "xargs"})
+# Sourcing a script runs that script, not the other words on the line: it is an evaluator for its
+# own here-string or heredoc, but does not make the rest of the line code.
+_LINE_EVALUATORS = _EVALUATORS - {"source", "."}
 # Commands that only store or print the text of a heredoc.
 _HEREDOC_SINKS = frozenset({
     "cat", "tee", "git", "gh", "glab", "wc", "sort", "uniq", "head", "tail", "tr", "base64",
@@ -734,18 +734,24 @@ class _ParsedSegment:
     word: str                  # the command word as written (may hold a path)
     targets: list[str]         # redirect targets
     herestrings: list[str]
-    writes: bool
-    unsure: bool               # a quoted `<` or `>`: redirects cannot be told from text
+    writes: bool               # stdout goes to a real file
+    written: list[str]         # every file a redirect writes
+    glob_words: frozenset      # tokens that held an unquoted glob character
 
 
-_REDIRECT_TOKEN = re.compile(r"^(?:\d*|&)(<<<|<<-?|<>|>>|>\||>&|<&|>|<)(.*)$", re.DOTALL)
+_REDIRECT_TOKEN = re.compile(r"^(?P<fd>\d*|&)(?P<op><<<|<<-?|<>|>>|>\||>&|<&|>|<)(?P<rest>.*)$", re.DOTALL)
+_WRITE_OPERATORS = frozenset({">", ">>", ">|", ">&"})
+_GLOB_CHARACTER = re.compile(r"[*?\[{]")
+_ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_]\w*\+?=")
 
 
-def _split_redirects(tokens: list[str]) -> tuple[list[str], list[str], list[str], bool]:
-    """Pull redirects out of a token list: (other tokens, targets, here-string words, writes)."""
+def _split_redirects(tokens: list[str]) -> tuple[list[str], list[str], list[str], bool, list[str]]:
+    """Pull redirects out of a token list: (other tokens, targets, here-string words, whether
+    stdout goes to a real file, files written). Only unquoted redirects are in `tokens`."""
     kept: list[str] = []
     targets: list[str] = []
     herestrings: list[str] = []
+    written: list[str] = []
     writes = False
     i = 0
     n = len(tokens)
@@ -756,7 +762,7 @@ def _split_redirects(tokens: list[str]) -> tuple[list[str], list[str], list[str]
         if match is None:
             kept.append(tok)
             continue
-        op, target = match.groups()
+        fd, op, target = match.group("fd"), match.group("op"), match.group("rest")
         if not target and i < n:
             target = tokens[i]
             i += 1
@@ -766,32 +772,44 @@ def _split_redirects(tokens: list[str]) -> tuple[list[str], list[str], list[str]
             herestrings.append(target)
         elif not op.startswith("<<"):
             targets.append(target)
-            writes = writes or op != "<"
-    return kept, targets, herestrings, writes
+            if op in _WRITE_OPERATORS and target != "/dev/null":
+                written.append(target)
+                writes = writes or fd in ("", "1", "&")
+    return kept, targets, herestrings, writes, written
 
 
 def _parse_segments(segments: list[Segment]) -> Optional[list[_ParsedSegment]]:
     parsed = []
     for seg in segments:
         try:
-            raw = shlex.split(seg.text)
+            masked = shlex.split(mask_quoted(seg.text))
         except ValueError:
             return None
-        unsure = any("<" in lit or ">" in lit for lit in _string_literals(seg.text))
-        if unsure:
-            tokens, targets, herestrings, writes = raw, [], [], ">" in seg.text
-        else:
-            tokens, targets, herestrings, writes = _split_redirects(raw)
+        glob_words = frozenset(unmask(t) for t in masked if _GLOB_CHARACTER.search(t))
+        raw = [unmask(t) for t in masked]
+        kept, targets, herestrings, writes, written = _split_redirects(masked)
+        tokens = [unmask(t) for t in kept]
         name, args = command_words(tokens)
         word = tokens[len(tokens) - len(args) - 1] if name else ""
-        parsed.append(_ParsedSegment(seg, tokens, raw, name, args, word, targets, herestrings, writes, unsure))
+        parsed.append(_ParsedSegment(
+            seg, tokens, raw, name, args, word, [unmask(t) for t in targets],
+            [unmask(t) for t in herestrings], writes, [unmask(t) for t in written], glob_words,
+        ))
     return parsed
 
 
-def _run_checks(checks: list[tuple[str, str]]) -> list[Finding]:
+def _run_checks(checks: list[tuple[str, str]], glob_words: frozenset = frozenset()) -> list[Finding]:
+    """Scan the checks. Globs are judged only for tokens that held an unquoted glob character."""
     found: list[Finding] = []
     for kind, text in checks:
-        found.extend(_code_findings(text) if kind == "code" else _scan_token(text))
+        if kind == "code":
+            found.extend(_code_findings(text))
+            continue
+        found.extend(_scan_token(text))
+        if text in glob_words and not _ASSIGNMENT_WORD.match(text):
+            glob = glob_credential_match(text)
+            if glob is not None:
+                found.append(Finding(glob))
     return found
 
 
@@ -828,7 +846,8 @@ def _owner_commands(line: Optional[str]) -> Optional[tuple[str, ...]]:
     parsed = _parse_segments(segments) if segments else None
     if parsed is None:
         return None
-    return tuple(p.name for p in parsed)
+    # A sourced script takes the heredoc only when the operator is on its own command.
+    return tuple(p.name for p in parsed if p.name not in (".", "source") or "<<" in p.segment.text)
 
 
 def _heredoc_findings(text: str, heredocs: list, evaluator: bool, data_ok: bool) -> list[Finding]:
@@ -859,27 +878,46 @@ class _Line:
     group_piped: bool  # a `( … ) |` or `{ … } |` makes every segment piped
 
 
+# Commands that only filter or count what they are fed. Not sed or awk (they can run commands),
+# not xargs or a shell (they would run the names they are given).
+_INERT_SINKS = frozenset({
+    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "column", "nl", "less", "more", "cat", "tac",
+    "rev", "grep", "egrep", "fgrep",
+})
+
+
+def _feeds_only_inert(parsed: list[_ParsedSegment], index: int) -> bool:
+    """True when the pipeline that segment `index` feeds ends in inert commands only."""
+    j = index
+    while j < len(parsed) and parsed[j].segment.piped_out:
+        j += 1
+        if j >= len(parsed) or parsed[j].name not in _INERT_SINKS:
+            return False
+    return True
+
+
 def _assess_segments(parsed: list[_ParsedSegment], line: _Line) -> list[Finding]:
     found: list[Finding] = []
     cd_folder = ""
     cd_count = 0
     metadata_count = 0
-    for p in parsed:
+    for index, p in enumerate(parsed):
         seg = p.segment
-        if seg.uncertain or p.unsure:
+        if seg.uncertain:
             found.extend(_scan_tokens(p.raw))
             continue
         piped = seg.piped_out or line.group_piped
-        if line.skip_ok and not piped and not p.writes and _is_metadata(p.name, p.args):
+        feeds_inert = seg.piped_out and not line.group_piped and _feeds_only_inert(parsed, index)
+        if line.skip_ok and (not piped or feeds_inert) and not p.writes and _is_metadata(p.name, p.args):
             metadata_count += 1
             continue
-        found.extend(_run_checks(_arg_checks(p.targets)))
+        found.extend(_run_checks(_arg_checks(p.targets), p.glob_words))
         if p.name in ("cd", "pushd") and _credential_dir_in(p.args):
             cd_folder = cd_folder or _credential_dir_in(p.args)
             cd_count += 1
             continue
         found.extend(_scan_tokens(p.tokens[:len(p.tokens) - len(p.args)]))
-        found.extend(_run_checks(_segment_checks(p.name, p.args, line.data_ok, piped)))
+        found.extend(_run_checks(_segment_checks(p.name, p.args, line.data_ok, piped), p.glob_words))
     if cd_folder and len(parsed) > cd_count + metadata_count:
         found.append(Finding(CredentialMatch("cd into credential folder", "named", cd_folder)))
     return found
@@ -915,30 +953,42 @@ def _assess_command(command: str) -> list[Finding]:
     if len(command) > _MAX_COMMAND_LENGTH:
         return [_TOO_LONG]
     found = _windows_findings(command)
-    # `$'…'` quoting and redefined commands are not understood: the whole line is scanned.
-    if "$'" in command or _FUNCTION_OR_ALIAS.search(command):
-        return _conservative_line(command, found)
     split = split_heredocs(command)
-    segments = split_segments(split[0]) if split is not None else None
+    if split is None:
+        return _conservative_line(command, found)
+    text, heredocs = split
+    # `$'…'` quoting and redefined commands are not understood: the whole line is scanned.
+    # Heredoc bodies are not looked at here: code in them may define functions all it likes.
+    if has_ansi_c_quote(text) or _FUNCTION_OR_ALIAS.search(unquoted(text)):
+        return _conservative_line(command, found)
+    segments = split_segments(text)
     parsed = _parse_segments(segments) if segments is not None else None
-    if split is None or parsed is None or any(_env_splits_string(p.raw) for p in parsed):
+    if parsed is None or any(_env_splits_string(p.raw) for p in parsed):
         return _conservative_line(command, found)
 
-    text, heredocs = split
-    evaluator = bool(_EVALUATORS.intersection(p.name for p in parsed))
+    evaluator = bool(_LINE_EVALUATORS.intersection(p.name for p in parsed))
     last_argument = "$_" in text or "${_}" in text
-    stores_then_runs = any(p.writes or p.name == "tee" for p in parsed) and any("/" in p.word for p in parsed)
     data_ok = not (
-        evaluator or last_argument or stores_then_runs or any(m in text for m in _SUBSTITUTION_MARKERS)
+        evaluator or last_argument or _runs_what_it_writes(parsed)
+        or any(m in text for m in _SUBSTITUTION_MARKERS)
     )
-    line = _Line(data_ok, not (evaluator or last_argument), bool(_GROUP_PIPE.search(text)))
+    line = _Line(data_ok, not (evaluator or last_argument), bool(_GROUP_PIPE.search(unquoted(text))))
     found.extend(_assess_segments(parsed, line))
-    if evaluator:
-        for p in parsed:
+    for p in parsed:
+        if evaluator or p.name in _EVALUATORS:
             for word in p.herestrings:
                 found.extend(_conservative_findings(word))
     found.extend(_heredoc_findings(text, heredocs, evaluator, data_ok))
     return found
+
+
+def _runs_what_it_writes(parsed: list[_ParsedSegment]) -> bool:
+    """True when the line writes a file and then runs or sources a file of that name."""
+    written = {w.rsplit("/", 1)[-1] for p in parsed for w in p.written}
+    written.update(a.rsplit("/", 1)[-1] for p in parsed if p.name == "tee" for a in p.args if not a.startswith("-"))
+    ran = {p.word.rsplit("/", 1)[-1] for p in parsed if "/" in p.word}
+    ran.update(p.args[0].rsplit("/", 1)[-1] for p in parsed if p.name in (".", "source") and p.args)
+    return bool(written & ran)
 
 
 def _bash_reads_credential(command: str) -> bool:

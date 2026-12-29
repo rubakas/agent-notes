@@ -324,8 +324,13 @@ _SECRET_SAMPLES = (
     ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "x.pem", "x.key", "x.p12",
     "credentials", "credentials.json", "secrets.yml", ".netrc", ".npmrc", ".pypirc", ".pgpass",
 )
-# `*.json`, `*.yml` and the like are everyday globs; only the key and keystore extensions count.
-_PLAIN_EXTENSION_GLOB = re.compile(r"^[*?]+(\.\w+)$")
+# A glob is only judged when its literal text holds one of these, so `*.json`, `*.y*ml` and
+# `[a-z]*` are never a credential glob. A glob that starts with `.env` counts too.
+_SECRET_MARKERS = (
+    "id_", ".pem", ".key", ".p12", ".pfx", ".jks", "keystore", "truststore", "secret", "credential",
+    ".netrc", ".npmrc", ".pypirc", ".pgpass",
+)
+_BRACKET_EXPRESSION = re.compile(r"\[[^\]]*\]?")
 
 
 def _expand_braces(pattern: str) -> list[str]:
@@ -343,10 +348,9 @@ def _expand_braces(pattern: str) -> list[str]:
 
 
 def _glob_can_match_secret(base: str) -> bool:
-    if sum(1 for ch in base if ch not in "*?[]{}.") < 2:
-        return False
-    plain = _PLAIN_EXTENSION_GLOB.match(base)
-    if plain and plain.group(1).lower() not in _HARD_SECRET_EXTS:
+    # Nothing inside [...] is literal: it stands for one character out of several.
+    literal = _BRACKET_EXPRESSION.sub("*", base).lower()
+    if not (literal.startswith(".env") or any(marker in literal for marker in _SECRET_MARKERS)):
         return False
     return any(
         fnmatchcase(sample, base)
@@ -358,8 +362,9 @@ def _glob_can_match_secret(base: str) -> bool:
 def glob_credential_match(pattern: str) -> CredentialMatch | None:
     """Return a match when a glob (braces included) could name a credential file, or None.
 
-    Only the last path part is tested, against a short list of sample secret names. A glob with
-    fewer than two literal characters (`*`, `*.*`) never matches.
+    Only the last path part is tested, against a short list of sample secret names, and only when
+    its literal text holds a secret marker. The caller decides whether the text is a glob at all:
+    quoted text and patterns are not.
     """
     if not pattern or len(pattern) > _MAX_GLOB_LENGTH or not any(ch in pattern for ch in GLOB_CHARS):
         return None

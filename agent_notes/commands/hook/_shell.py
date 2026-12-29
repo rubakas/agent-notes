@@ -145,6 +145,93 @@ def split_heredocs(command: str) -> tuple[str, list[Heredoc]] | None:
 
 _SUBSTITUTION_OPENERS = ("$(", "<(", ">(")
 
+# Stand-ins for characters that are plain text where they are quoted, escaped or part of `${…}`:
+# redirects and globs are only the UNQUOTED ones, and shlex forgets which is which.
+_MASK = {"<": "\x01", ">": "\x02", "*": "\x03", "?": "\x04", "[": "\x05", "{": "\x06"}
+_UNMASK = str.maketrans({v: k for k, v in _MASK.items()})
+
+
+def mask_quoted(text: str) -> str:
+    """Replace `< > * ? [ {` that are quoted or escaped by stand-ins, so that after shlex only
+    unquoted ones are left as they were. `unmask` puts them back."""
+    out: list[str] = []
+    quote = ""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                out.append(ch + _MASK.get(text[i + 1], text[i + 1]))
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            out.append(_MASK.get(ch, ch))
+        elif ch == "\\" and i + 1 < n:
+            out.append(ch + _MASK.get(text[i + 1], text[i + 1]))
+            i += 2
+            continue
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif ch == "{" and out and out[-1] == "$":
+            out.append(_MASK[ch])
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def has_ansi_c_quote(text: str) -> bool:
+    """True when `$'…'` starts outside quotes (a regex ending in `$'` inside quotes is not one)."""
+    quote = ""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch == "$" and text.startswith("'", i + 1):
+            return True
+        elif ch in "'\"":
+            quote = ch
+        i += 1
+    return False
+
+
+def unmask(text: str) -> str:
+    return text.translate(_UNMASK)
+
+
+def unquoted(text: str) -> str:
+    """The text with comments and the insides of quotes removed."""
+    text = strip_comments(text)
+    out: list[str] = []
+    quote = ""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and quote != "'":
+            if not quote:
+                out.append(text[i:i + 2])
+            i += 2
+            continue
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
 
 def strip_comments(text: str) -> str:
     """Remove `# …` comments (a `#` at the start of a word, outside quotes), keeping the newline.
