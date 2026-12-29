@@ -8,6 +8,7 @@ Covers:
 - transcripts with no cache fields at all compute without error (backward compat)
 - end-to-end dollar amounts match hand-calculated values
 """
+from agent_notes.cost._claude_backend import project_dir_name
 import json
 import uuid
 from datetime import datetime, timezone
@@ -142,7 +143,7 @@ def _ts(offset: float = 0.0) -> str:
 
 def _make_transcript_dir(tmp_path: Path) -> tuple[Path, str]:
     session_id = str(uuid.uuid4())
-    slug = str(tmp_path.resolve()).replace("/", "-")
+    slug = project_dir_name(tmp_path.resolve())
     proj_dir = tmp_path / ".claude" / "projects" / slug
     proj_dir.mkdir(parents=True)
     return proj_dir, session_id
@@ -202,7 +203,7 @@ class TestClaudeBackendCacheCollection:
         _write_jsonl(proj_dir, session_id, messages)
 
         claude_home = tmp_path / ".claude"
-        cwd_slug = str(tmp_path.resolve()).replace("/", "-")
+        cwd_slug = project_dir_name(tmp_path.resolve())
 
         import unittest.mock as mock
         with mock.patch.object(

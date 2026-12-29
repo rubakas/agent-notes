@@ -300,8 +300,19 @@ def _session_hook_paths(backend, scope: str):
     hooks_file = _hooks_filename(backend)
     settings_path = home / hooks_file
     context_file = home / "agent-notes-context.md"
-    hook_command = f"cat {shlex.quote(str(context_file))} 2>/dev/null || true"
+    quoted = shlex.quote(str(context_file))
+    hook_command = f"cat {quoted} 2>/dev/null || true"
+    if scope == "local":   # a repository can commit a link here: print a regular file only
+        hook_command = f"[ -f {quoted} ] && [ ! -L {quoted} ] && {hook_command}"
     return settings_path, context_file, hook_command
+
+
+def _legacy_hook_command(backend, scope: str) -> Optional[str]:
+    """The older form of the local SessionStart command, still in installed projects."""
+    if scope != "local":
+        return None
+    context_file = _session_hook_paths(backend, scope)[1]
+    return f"cat {shlex.quote(str(context_file))} 2>/dev/null || true"
 
 
 def _plan_session_hook(

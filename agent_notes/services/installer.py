@@ -45,6 +45,7 @@ from .install_plan import (
     _plan_component,
     _hooks_filename,
     _session_hook_paths,
+    _legacy_hook_command,
     _plan_session_hook,
     plan_install,
 )
@@ -267,6 +268,8 @@ def _one_settings_write(drop_empty: bool = False):
         def wrapper(backend, scope, *args, **kwargs):
             from .settings_writer import drop_if_empty, transaction
             settings_path = _session_hook_paths(backend, scope)[0]
+            if _fs.leaves_project(settings_path, scope):
+                return None
             with transaction(settings_path):
                 result = fn(backend, scope, *args, **kwargs)
             if drop_empty:
@@ -321,8 +324,9 @@ def _install_session_hook(backend, scope: str, memory_backend: str = "", memory_
     version = config.get_version()
     if not _fs.silent_file_ops:
         print(f"Installing {backend.label} SessionStart hook ...")
-    write_context(context_file, agents, version, skills)
-    install_hook(settings_path, "SessionStart", hook_command)
+    write_context(context_file, agents, version, skills,
+                  root=Path.cwd() if scope == "local" else None)
+    install_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
 
     # Memory hooks — backends that support stop_hook
     if backend.supports("stop_hook"):
@@ -379,7 +383,7 @@ def _uninstall_session_hook(backend, scope: str, memory_backend: str = "", memor
 
     print(f"Removing {backend.label} SessionStart hook ...")
     context_file.unlink(missing_ok=True)
-    remove_hook(settings_path, "SessionStart", hook_command)
+    remove_hook(settings_path, "SessionStart", hook_command, legacy=_legacy_hook_command(backend, scope))
 
     if backend.supports("stop_hook"):
         uninstall_memory_hooks(settings_path)

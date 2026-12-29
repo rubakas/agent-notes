@@ -237,7 +237,8 @@ def stale_placements(old: Optional[ScopeState], scope: str, project_path: Option
     placed = _entry_ids(targets)   # the same entry under another spelling of its folder
     return [stale for key, (cli, stale) in sorted(_owned(old, scope, project_path, registry).items())
             if key not in kept and not _entry_ids([stale.path]) & placed
-            and not is_claimed(stale.path, cli, claims)]
+            and not is_claimed(stale.path, cli, claims)
+            and not (scope == "local" and _fs.leaves_root(stale.path.parent, project_path))]
 
 
 def planned_stale(snapshot: Optional[State], scope: str, project_path: Optional[Path], label: str,
@@ -386,7 +387,7 @@ def drop_old_hook_spellings(old: Optional[ScopeState], new: ScopeState, scope: s
                             project_path: Optional[Path], registry) -> None:
     """A home that kept its directory but changed its spelling now holds two SessionStart
     hooks, one per spelling: remove the old one. Everything else there is the new install's."""
-    from .install_plan import _session_hook_paths
+    from .install_plan import _legacy_hook_command, _session_hook_paths
     from .settings_writer import remove_hook
 
     for cli, bs in (old.clis.items() if old is not None else ()):
@@ -403,8 +404,11 @@ def drop_old_hook_spellings(old: Optional[ScopeState], new: ScopeState, scope: s
             continue
         settings_path, _context, command = _session_hook_paths(after, scope)
         old_command = _session_hook_paths(before, scope)[2]
+        if scope == "local" and _fs.leaves_root(settings_path, project_path):
+            continue
         if old_command != command and settings_path.exists():
-            remove_hook(settings_path, "SessionStart", old_command)
+            remove_hook(settings_path, "SessionStart", old_command,
+                        legacy=_legacy_hook_command(before, scope))
 
 
 def remove_dropped_hooks(backends: Iterable, scope: str, old: Optional[ScopeState] = None) -> None:

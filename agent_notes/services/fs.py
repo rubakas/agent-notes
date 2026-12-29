@@ -3,6 +3,7 @@
 import io
 import os
 import shutil
+import sys
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
@@ -63,6 +64,32 @@ def _backed_up(path: str) -> None:
 def _removed(path: str) -> None:
     if not silent_file_ops:
         print(f"  {_Color.GREEN}REMOVED{_Color.NC}  {_printable(path)}")
+
+
+_warned_outside: set[str] = set()   # one run is one process: say each skipped path once
+
+
+def resolves_outside(path: Path, root: Path) -> bool:
+    """True when *path* resolves outside *root*."""
+    return not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root))
+
+
+def leaves_root(path: Path, root: Path) -> bool:
+    """resolves_outside, with a warning: a write there would follow a symlink out of the project."""
+    if not resolves_outside(path, root):
+        return False
+    key = os.path.abspath(path)
+    if key not in _warned_outside:
+        _warned_outside.add(key)
+        print(f"  {_Color.YELLOW}SKIP{_Color.NC}     {_printable(str(path))} "
+              f"(resolves to {_printable(os.path.realpath(path))}, outside the project)", file=sys.stderr)
+    return True
+
+
+def leaves_project(path: Path, scope: str) -> bool:
+    """A local-scope write stays in the project (the cwd). Global scope follows symlinks:
+    dotfile managers rely on that."""
+    return scope == "local" and leaves_root(path, Path.cwd())
 
 
 def files_identical(a: Path, b: Path) -> bool:

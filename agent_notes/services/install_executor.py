@@ -51,7 +51,7 @@ def install_component_for_backend(
     if src is None:
         return
     dst = target_dir_for(backend, component, scope)
-    if dst is None:
+    if dst is None or _fs.leaves_project(dst, scope):
         return
 
     if component == "config":
@@ -175,7 +175,7 @@ def _sweep_legacy_skills_dir(backend: CLIBackend, scope: str) -> int:
         return 0
     if target_dir_for(backend, "skills", scope) is not None:
         return 0
-    if not _is_sweepable_dir(legacy, backend, scope):
+    if _fs.leaves_project(legacy, scope) or not _is_sweepable_dir(legacy, backend, scope):
         return 0
     if not _fs.silent_file_ops:
         print(f"Removing abandoned {backend.label} skills from {printable(legacy)} ...")
@@ -223,7 +223,7 @@ def uninstall_component_for_backend(
         legacy = True
     else:
         legacy = False
-    if dst is None or not dst.exists():
+    if dst is None or not dst.exists() or _fs.leaves_project(dst, scope):
         return 0
 
     if component == "config":

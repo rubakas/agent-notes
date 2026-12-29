@@ -6,14 +6,15 @@ from typing import Dict, List, Optional, Set
 
 from ... import config
 from ...config import Color
-from ...services.fs import place_file, place_dir_contents
+from ...services.fs import place_file, place_dir_contents, leaves_project
 from ...services.state_store import StateUnreadable
 from ...services.ui import printable
 from .._install_helpers import count_agents, override_problem
 from ._common import _get_skill_groups, _count_rules
 
 
-def install_skills_filtered(skill_names: List[str], targets: List[Path], copy_mode: bool = False) -> None:
+def install_skills_filtered(skill_names: List[str], targets: List[Path], copy_mode: bool = False,
+                            scope: str = "global") -> None:
     """Install only specified skills to target directories."""
     from ...config import DIST_SKILLS_DIR, placeable_skill_dirs
     wanted = set(skill_names)
@@ -22,6 +23,8 @@ def install_skills_filtered(skill_names: List[str], targets: List[Path], copy_mo
         return
 
     for target_dir in targets:
+        if leaves_project(target_dir, scope):
+            continue
         target_dir.mkdir(parents=True, exist_ok=True)
 
         for skill_dir in skill_dirs:
@@ -44,7 +47,7 @@ def install_agents_filtered(clis: Set[str], scope: str, copy_mode: bool = False,
         if src is None:
             continue
         dst = installer.target_dir_for(effective, "agents", scope)
-        if dst is None:
+        if dst is None or leaves_project(dst, scope):
             continue
 
         glob = _agent_glob(effective)
@@ -71,7 +74,7 @@ def install_config_filtered(clis: Set[str], scope: str, copy_mode: bool = False,
 
         config_src = installer.dist_source_for(effective, "config")
         config_dst = installer.target_dir_for(effective, "config", scope)
-        if config_src is not None and config_dst is not None:
+        if config_src is not None and config_dst is not None and not leaves_project(config_dst, scope):
             filename = installer.config_filename_for(effective)
             if filename:
                 src_file = config_src / filename
@@ -80,7 +83,7 @@ def install_config_filtered(clis: Set[str], scope: str, copy_mode: bool = False,
 
         rules_src = installer.dist_source_for(effective, "rules")
         rules_dst = installer.target_dir_for(effective, "rules", scope)
-        if rules_src is not None and rules_dst is not None:
+        if rules_src is not None and rules_dst is not None and not leaves_project(rules_dst, scope):
             files = list(rules_src.glob("*.md"))
             if files:
                 place_dir_contents(rules_src, rules_dst, "*.md", copy_mode)
@@ -215,7 +218,7 @@ def _execute_install(
                         targets.append(_t)
             if scope == "global":
                 targets.append(config.AGENTS_HOME / "skills")
-            install_skills_filtered(selected_skills, targets, copy_mode)
+            install_skills_filtered(selected_skills, targets, copy_mode, scope=scope)
             _skill_groups = _get_skill_groups()
             _group_parts = []
             for _gn, _gs in _skill_groups.items():

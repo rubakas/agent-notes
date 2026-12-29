@@ -270,9 +270,10 @@ def _print_backend(backend, scope: str) -> None:
 
 
 
-# issue type -> (label, the command that repairs it); `doctor --fix` does not repair these itself
+# issue type -> (label, the command that repairs it)
 _FIX_HINTS = {
     "missing_hook": ("Missing hook", "agent-notes install"),
+    "outdated_hook": ("Outdated hook", "agent-notes doctor --local --fix"),
     "missing_brain": ("Missing brain folder", "agent-notes config memory"),
     "brain_path": ("Brain path", "agent-notes config memory"),
     "brain_index": ("Brain index", "agent-notes brain reindex"),

@@ -97,8 +97,8 @@ def _check_wip_components() -> None:
 def _check_session_hook(scope: str, issues: list, fix_actions: list | None = None) -> None:
     """Check that the Claude Code SessionStart hook is registered in every install's settings.json."""
     from ..services.settings_writer import has_hook
-    from ..services.installer import _session_hook_paths
-    from ..domain.diagnostics import Issue
+    from ..services.installer import _session_hook_paths, _legacy_hook_command
+    from ..domain.diagnostics import Issue, FixAction
 
     try:
         from ..registries.cli_registry import load_registry
@@ -120,12 +120,23 @@ def _check_session_hook(scope: str, issues: list, fix_actions: list | None = Non
 
     for backend in backends_to_check:
         settings_path, _context_file, hook_command = _session_hook_paths(backend, scope)
-        if settings_path.exists() and not has_hook(settings_path, "SessionStart", hook_command):
-            issues.append(Issue(
-                "missing_hook",
-                str(settings_path),
-                "SessionStart hook not found — run: agent-notes install to re-add the hook",
-            ))
+        if settings_path.exists():
+            legacy = _legacy_hook_command(backend, scope)
+            if legacy and has_hook(settings_path, "SessionStart", legacy):
+                issues.append(Issue(
+                    "outdated_hook",
+                    str(settings_path),
+                    "SessionStart hook prints the context file even when it is a link — "
+                    "run: agent-notes doctor --local --fix",
+                ))
+                if fix_actions is not None:
+                    fix_actions.append(FixAction("_TRIGGER_INSTALL", str(settings_path), "rewrite the SessionStart hook"))
+            elif not has_hook(settings_path, "SessionStart", hook_command):
+                issues.append(Issue(
+                    "missing_hook",
+                    str(settings_path),
+                    "SessionStart hook not found — run: agent-notes install to re-add the hook",
+                ))
         if state and state.memory.backend == "brain":
             _check_brain(state, settings_path, issues, fix_actions if fix_actions is not None else [])
 
@@ -292,7 +303,7 @@ def diagnose(scope: str, fix: bool = False) -> bool:
         return True  # No issues
     
     if fix:
-        result = do_fix(issues, fix_actions)
+        result = do_fix(issues, fix_actions, scope=scope)
         # Services layer flagged that the install needs re-placing — regenerate it here
         # (commands layer, avoiding a services→commands dependency). Not `install`: that
         # would reset the install's pins and always targets the global scope.
