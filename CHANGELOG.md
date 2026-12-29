@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Folder-keyword matches ask instead of deny.** A path that matches only because a folder name contains `secret`, `token` or `credential` (for example `config/secrets/app.yml`) now prompts the user in the default, acceptEdits, plan and auto permission modes; other modes still deny. Named secret files and keyword file names (such as `api-token.json`) are still denied.
+
+### Fixed
+
+- **The credential guard judges each command on its own, so everyday commands are no longer blocked.** Before, any secret-looking name anywhere in a Bash line blocked the whole line. Now the line is split on `;`, `&&`, `||`, `|` and newlines, with heredocs, comments and quoting understood, and each command is judged separately.
+
+- **Commands that only name a credential file are allowed.** These pass:
+  - existence and metadata checks: `test -f`, `[`, `ls`, `stat`, `file`, and `find` without actions such as `-exec` or `-delete`, including when piped only into filters such as `head`, `wc`, `sort` or `grep`;
+  - git metadata: `git ls-files`, `git check-ignore`, `git status`, and `git log` without `-p`;
+  - grep, `rg` and `git grep` search patterns;
+  - `echo` and `printf` text;
+  - quoted heredocs written to files;
+  - commit and `gh` message text.
+
+- **On the maintainer's recorded sessions, about half of the calls the old guard blocked are now allowed.**
+
+- **A block message names the matched name and rule.** For example: `matched ".env" (dotenv file)`. It never shows an assignment's value.
+
+- **Backslashes in Bash arguments are no longer folder separators.** The exception is Windows-style paths (`C:\…`).
+
+- **The guard catches more ways of reading a secret.** The fix also closes bypasses found by a security review. The guard now checks:
+  - globs that can match a secret file, whether the shell expands them (`cat .env*`, `cat *.{pem,key}`) or a program does (`find -name '.env*' -exec cat`, `rg -g`, `grep --include`, git pathspecs), and the Grep tool's `glob` and `path` together;
+  - attached redirects (`grep x <.env`);
+  - names passed through `$_`, `read <<<`, a written file, or a pipe into `xargs`, `while read` or a shell;
+  - `sh -c`, `bash -c` and `eval` strings, each judged like a line of its own;
+  - a script written by a heredoc and then run, copied, or used as a file list on the same line;
+  - `cd` into `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker` or `.config/gh`;
+  - new names: `.npmrc`, `.pypirc`, `.envrc`, `.env-*` (for example `.env-prod`), SSH key names with a suffix such as `id_rsa.bak` (`.pub` stays readable), and bare `secrets.staging`/`secrets.production`-style names. `.` and `..` path segments are resolved first;
+  - a dotenv template counts only when the template word is last: `.env.sample` is allowed, `.env.sample.local` is a secret;
+  - commands over 64 KB are denied as too long to check, and a hook input that is valid JSON but not an object is denied.
+
+- **The guard has known limits.** It judges one tool call at a time, so a script written in one call (or with the Write tool) and run in a later call is not seen. Short globs without a full secret marker (`cat .en*`, `cat cred*`) are not caught. Counting or grepping inside a secret file (`grep -c NAME .env`) stays blocked, because repeated counts can reveal a value.
+
 ## [3.0.2] - 2026-12-21
 
 ### Changed

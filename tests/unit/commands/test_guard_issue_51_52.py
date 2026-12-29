@@ -156,6 +156,8 @@ def test_51_plural_keywords_deny_data_files(path):
     assert is_credential_path(path)
 
 
-def test_a_file_named_like_a_dotenv_stays_denied_in_a_command():
-    # `x.env` can be a real env file, so a bare `brain_env.env` token is denied.
-    assert _bash_reads_credential("grep -n brain_env.env src/app.py")
+def test_a_dotenv_like_name_is_allowed_as_a_pattern_but_denied_as_a_file():
+    # `x.env` can be a real env file: denied in a file position, but the
+    # pattern position of grep is not a file.
+    assert not _bash_reads_credential("grep -n brain_env.env src/app.py")
+    assert _bash_reads_credential("grep -n x brain_env.env")
