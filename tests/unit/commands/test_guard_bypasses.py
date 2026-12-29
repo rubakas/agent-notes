@@ -208,10 +208,10 @@ HOSTILE = [
 @pytest.mark.parametrize("cmd", HOSTILE, ids=[f"hostile-{i}" for i in range(len(HOSTILE))])
 def test_hostile_input_is_fast(cmd):
     assert len(cmd) <= 65536
-    # CPU time, so a busy machine running other tests in parallel does not fail it.
+    # CPU time with a loose bound: quadratic parsing took tens of seconds here; CI runners are 2-3x slower than a laptop.
     start = time.process_time()
     evaluate_credential_access("Bash", bash(cmd))
-    assert time.process_time() - start < 0.2
+    assert time.process_time() - start < 1.0
 
 
 def test_over_long_command_is_denied():
