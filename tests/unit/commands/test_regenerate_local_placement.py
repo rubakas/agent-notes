@@ -23,7 +23,7 @@ def test_local_placement_runs_inside_the_project_not_the_cwd(tmp_path, monkeypat
                         lambda **kwargs: built_from.append(Path.cwd()))
     placed_from = []
     monkeypatch.setattr("agent_notes.services.installer.install_component_for_backend",
-                        lambda backend, component, scope, copy: placed_from.append(
+                        lambda backend, component, scope, copy, skills=None: placed_from.append(
                             (component, scope, Path.cwd())))
 
     regenerate(scope="local", project_path=project)
@@ -48,7 +48,7 @@ def test_without_a_project_path_local_placement_stays_in_the_cwd(tmp_path, monke
     monkeypatch.setattr("agent_notes.commands.build.build", MagicMock())
     placed_from = []
     monkeypatch.setattr("agent_notes.services.installer.install_component_for_backend",
-                        lambda backend, component, scope, copy: placed_from.append(Path.cwd()))
+                        lambda backend, component, scope, copy, skills=None: placed_from.append(Path.cwd()))
 
     regenerate(local=True)
 

@@ -173,7 +173,7 @@ def test_saving_a_local_install_from_another_folder_places_files_in_that_project
                         MagicMock(return_value=State()))
     placed_from = []
     monkeypatch.setattr("agent_notes.services.installer.install_component_for_backend",
-                        lambda backend, component, scope, copy: placed_from.append(Path.cwd()))
+                        lambda backend, component, scope, copy, skills=None: placed_from.append(Path.cwd()))
 
     _run(env, "u", "s", ENTER, cwd=elsewhere)
 
