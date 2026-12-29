@@ -17,15 +17,18 @@ def test_symlinked_destination_is_not_written_through(tmp_path, capsys):
     assert "SKIP" in capsys.readouterr().err
 
 
-def test_symlinked_destination_is_refused_without_a_root(tmp_path):
-    victim = tmp_path / "victim"
-    victim.write_text("keep me")
+def test_a_global_dotfile_link_is_written_through(tmp_path):
+    dotfile = tmp_path / "dotfiles" / "context.md"
+    dotfile.parent.mkdir()
+    dotfile.write_text("old")
     dest = tmp_path / "agent-notes-context.md"
-    dest.symlink_to(victim)
+    dest.symlink_to(dotfile)
 
-    write_context(dest, [], "1.0")
+    write_context(dest, ["coder"], "1.0")
 
-    assert victim.read_text() == "keep me"
+    assert dest.is_symlink()
+    assert "- coder" in dotfile.read_text()
+    assert [p.name for p in dotfile.parent.iterdir()] == [dotfile.name]
 
 
 def test_parent_outside_the_project_is_refused(tmp_path):

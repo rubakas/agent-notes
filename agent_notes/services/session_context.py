@@ -39,12 +39,14 @@ def render_context(agents: list[str], version: str, skills: list[Any] | None = N
 
 def write_context(dest: Path, agents: list[str], version: str, skills: list[Any] | None = None,
                   root: Path | None = None) -> None:
-    """Write the context file. A symlinked *dest* is never written through; with *root* (local
-    scope) its folder must also resolve inside that project."""
-    if dest.is_symlink():
+    """Write the context file. With *root* (local scope) a symlinked *dest* is never written
+    through and its folder must resolve inside that project. A global link (dotfiles) is followed."""
+    if root is None:
+        dest = Path(os.path.realpath(dest))
+    elif dest.is_symlink():
         print(f"  SKIP     {printable(dest)} (is a symlink)", file=sys.stderr)
         return
-    if root is not None and leaves_root(dest.parent, root):
+    elif leaves_root(dest.parent, root):
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     text = render_context(agents, version, skills)
