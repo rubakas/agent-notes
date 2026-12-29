@@ -32,6 +32,7 @@ SELECT
   SUM(json_extract(m.data,'$.tokens.input'))       AS inp,
   SUM(json_extract(m.data,'$.tokens.output'))      AS outp,
   SUM(json_extract(m.data,'$.tokens.cache.read'))  AS cache,
+  SUM(json_extract(m.data,'$.tokens.cache.write')) AS cache_write,
   ROUND(SUM(
     CASE WHEN json_extract(m.data,'$.time.completed') IS NOT NULL
               AND json_extract(m.data,'$.time.created') IS NOT NULL
@@ -62,15 +63,15 @@ def run() -> int:
         return 0
 
     records = [
-        (agent, model or "unknown", inp or 0, outp or 0, cache or 0, sec or 0)
-        for agent, model, inp, outp, cache, sec in rows
+        (agent, model or "unknown", inp or 0, outp or 0, cache or 0, write or 0, sec or 0)
+        for agent, model, inp, outp, cache, write, sec in rows
     ]
 
     costs = [
-        (agent, model, inp, outp, cache, sec,
-         _pricing.calculate_cost(model, inp, outp, cache),
-         _pricing.baseline_cost(inp, outp, cache))
-        for agent, model, inp, outp, cache, sec in records
+        (agent, model, inp, outp, cache + write, sec,
+         _pricing.calculate_cost(model, inp, outp, cache, write),
+         _pricing.baseline_cost(inp, outp, cache, write))
+        for agent, model, inp, outp, cache, write, sec in records
     ]
 
     max_sec = max(s for _, _, _, _, _, s, *_ in costs)

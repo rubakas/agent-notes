@@ -83,3 +83,26 @@ def test_the_recency_fallback_uses_the_same_folder_name(tmp_path, monkeypatch):
          patch.object(cost_report, "_OPENCODE_DB", tmp_path / "absent"), \
          patch.object(_claude_backend, "run", return_value=7):
         assert cost_report._by_recency() == 7
+
+
+def test_opencode_prices_cache_writes(tmp_path):
+    db = tmp_path / "opencode.db"
+    now = int(time.time() * 1000)
+    conn = sqlite3.connect(db)
+    conn.executescript("CREATE TABLE session (id TEXT, parent_id TEXT, time_created INTEGER);"
+                       "CREATE TABLE message (id TEXT, session_id TEXT, data TEXT);")
+    conn.execute("INSERT INTO session VALUES ('s', NULL, ?)", (now,))
+    conn.execute("INSERT INTO message VALUES ('m', 's', ?)", (json.dumps({
+        "role": "assistant", "modelID": MODEL, "time": {"created": now - 1, "completed": now},
+        "tokens": {"input": 0, "output": 0, "cache": {"read": 0, "write": 1_000_000}}}),))
+    conn.commit()
+    conn.close()
+
+    with patch.object(_opencode_backend, "DB", db), \
+         patch.object(_opencode_backend, "render_cost_table") as table:
+        assert _opencode_backend.run() == 0
+
+    [row] = table.call_args.args[0]
+    assert row[4] == 1_000_000
+    assert row[6] == pytest.approx(_opencode_backend._pricing.calculate_cost(MODEL, 0, 0, 0, 1_000_000))
+    assert row[6] > 0
