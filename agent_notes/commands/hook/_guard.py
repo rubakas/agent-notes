@@ -48,7 +48,7 @@ from ._shell import (
 
 # Shell/quote/paren punctuation used to decompose compound tokens (e.g. the
 # single shlex token "cat credentials.toml" inside a -c argument).
-_TOKEN_SPLIT = re.compile(r"""[\s()'"<>|;&`,]+""")
+_TOKEN_SPLIT = re.compile(r"""[\s()'"<>|;&`]+""")
 _SHELL_META = re.compile(r"""[()'"<>|;&`]""")
 _FILE_EXTENSION = re.compile(r"\.\w{1,6}$")
 # Suffixes longer than six characters that still name a secret file (secrets.staging, app.keystore).
@@ -889,6 +889,8 @@ def _heredoc_findings(text: str, heredocs: list, evaluator: bool, data_ok: bool)
                 found.extend(_conservative_findings(sub))
         else:
             found.extend(_conservative_findings(heredoc.body))
+            # Text that may be run as code: its string literals count too (`readFile('.env','utf8')`).
+            found.extend(_code_findings(heredoc.body))
     return found
 
 
