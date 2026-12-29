@@ -157,3 +157,38 @@ def test_an_existing_brain_folder_is_closed_to_others_on_the_next_write(brain_en
     assert cmd.brain(add_args("t")) == 0
 
     assert mode(brain_env.root) == 0o700
+
+
+def test_a_link_to_a_protected_name_is_refused(brain_env, temp_root, capsys):
+    target = brain_env.repo / "id_rsa"
+    target.write_text("private text")
+    (brain_env.repo / "notes.md").symlink_to(target)
+
+    assert add_from(brain_env.repo / "notes.md") == 1
+    assert "will not be copied" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("where", ["home", "above_home", "root", "home_is_a_repo"])
+def test_a_folder_holding_home_is_not_a_project(brain_env, temp_root, tmp_path, monkeypatch, make_repo, where):
+    home = tmp_path / "users" / "me"
+    if where == "home_is_a_repo":
+        home.parent.mkdir()
+        make_repo(home, None)
+    else:
+        home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    (home / "body.md").write_text("private text")
+    (temp_root / "body.md").write_text("a temp body")
+    monkeypatch.chdir({"home": home, "above_home": home.parent, "root": "/", "home_is_a_repo": home}[where])
+
+    assert add_from(home / "body.md") == 1
+    assert add_from(temp_root / "body.md") == 0
+
+
+def test_the_help_states_where_a_body_file_may_be(capsys):
+    from agent_notes import cli
+    with pytest.raises(SystemExit):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("sys.argv", ["agent-notes", "brain", "add", "--help"])
+            cli.main()
+    assert "temp folder" in " ".join(capsys.readouterr().out.split())

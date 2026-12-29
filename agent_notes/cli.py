@@ -315,7 +315,8 @@ def _main():
     p_brain_add.add_argument("--session", default="", help="Session id (required for type session)")
     p_brain_add.add_argument("--description", default="", help="One-line summary placed above the body")
     p_brain_add.add_argument("--body-file", metavar="PATH", default=None,
-        help="Read the note body from PATH; '-' reads stdin")
+        help="Read the note body from PATH, a file in this project (not HOME or above) or a temp folder; "
+             "'-' reads stdin")
     p_brain_search = p_brain_sub.add_parser("search", help="Search the brain")
     p_brain_search.add_argument("query", help="Search text")
     p_brain_search.add_argument("--limit", type=int, default=None, help="Hits to show (default 10, max 20)")

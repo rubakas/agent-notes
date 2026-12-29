@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from ..brain import fs, index, note as notemod
+from ..services.install_ownership import home_is_valid
 from ..services.sensitive_paths import is_credential_path
 from ..brain.project import project_slug, remote_of, repo_root
 from ..brain.recall import clamp_limit, format_hits, hits_json, with_snippets
@@ -29,8 +30,10 @@ def _temp_roots() -> list[Path]:
 
 
 def _may_be_body(real: Path) -> bool:
-    """`brain add` is auto-allowed for agents, so it reads only from the project or a temp folder."""
-    roots = [repo_root(Path.cwd().resolve()), *_temp_roots()]
+    """`brain add` is auto-allowed for agents, so it reads only from the project or a temp folder.
+    "/", HOME and the folders above it are not a project."""
+    project = repo_root(Path.cwd().resolve())
+    roots = [*([project] if home_is_valid(project) else []), *_temp_roots()]
     return any(real.is_relative_to(os.path.realpath(root)) for root in roots)
 
 
@@ -41,7 +44,7 @@ def _read_body(body_file: str | None) -> str:
         return sys.stdin.read()
     path = Path(body_file).expanduser()
     real = Path(os.path.realpath(path))
-    if is_credential_path(str(path)):
+    if is_credential_path(str(path)) or is_credential_path(str(real)):
         raise PermissionError(f"{path.name} looks like a credential file; it will not be copied into a note")
     if not _may_be_body(real) or (real.exists() and not real.is_file()):
         raise PermissionError(f"{path.name} is not a file in this project or a temp folder; "
