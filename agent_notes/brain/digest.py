@@ -106,7 +106,8 @@ def parse_transcript(lines: list[str]) -> Parsed:
             obj = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta"):
+        if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta") \
+                or obj.get("isCompactSummary"):
             continue
         message = obj.get("message")
         if not isinstance(message, dict):

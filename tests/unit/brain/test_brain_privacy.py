@@ -115,3 +115,20 @@ def test_the_system_temp_folders_count_as_temp():
     from pathlib import Path
     roots = {os.path.realpath(p) for p in cmd._temp_roots()}
     assert {os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp")} <= roots
+
+
+def test_compact_summaries_are_left_out_of_the_digest():
+    from agent_notes.brain.digest import parse_transcript
+
+    def line(role, text, **extra):
+        return json.dumps({"type": role, "message": {"role": role, "content": text}, **extra})
+
+    parsed = parse_transcript([
+        line("user", "quoted third-party text", isCompactSummary=True),
+        line("user", "the real prompt"),
+        line("assistant", "done"),
+        line("assistant", "summary text", isCompactSummary=True),
+    ])
+
+    assert parsed.prompts == ["the real prompt"]
+    assert parsed.outcomes == ["done"]
