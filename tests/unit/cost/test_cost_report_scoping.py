@@ -1,4 +1,5 @@
 """Tests for session-id-based scoping in _claude_backend."""
+from agent_notes.cost._claude_backend import project_dir_name
 import json
 import sys
 import uuid
@@ -43,7 +44,7 @@ def _make_session(tmp_path: Path, subagents: list[dict]) -> tuple[str, str]:
     Returns (slug, session_uuid).
     """
     session_uuid = str(uuid.uuid4())
-    slug = str(tmp_path).replace("/", "-")
+    slug = project_dir_name(tmp_path)
     proj_dir = tmp_path / ".claude" / "projects" / slug
     proj_dir.mkdir(parents=True)
 
@@ -152,7 +153,7 @@ class TestCostReportScoping:
     ):
         """Both messages (30-min gap apart) must appear in TOTAL — no implicit session-start cutoff."""
         session_uuid = str(uuid.uuid4())
-        slug = str(tmp_path).replace("/", "-")
+        slug = project_dir_name(tmp_path)
         proj_dir = tmp_path / ".claude" / "projects" / slug
         proj_dir.mkdir(parents=True)
 
@@ -493,7 +494,7 @@ class TestRunFallbackSearch:
         real_dir.mkdir()
 
         # Slug is derived from the resolved path
-        resolved_slug = str(real_dir).replace("/", "-")
+        resolved_slug = project_dir_name(real_dir)
         proj_dir = tmp_path / ".claude" / "projects" / resolved_slug
         proj_dir.mkdir(parents=True)
         jsonl = proj_dir / f"{session_id}.jsonl"

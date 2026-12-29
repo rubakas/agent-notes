@@ -1,15 +1,15 @@
 """Load and merge user config for agent role/model overrides and prompt patches."""
 from __future__ import annotations
-import os
 from pathlib import Path
 from typing import Optional
 import yaml
 
+from .. import config as _config
+from .state_store import atomic_write_text
+
 
 def config_path() -> Path:
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(config_home) if config_home else (Path.home() / ".config")
-    xdg = base / "agent-notes" / "config.yaml"
+    xdg = _config.config_dir() / "config.yaml"
     legacy = Path.home() / ".agent-notes.yaml"
     if xdg.exists():
         return xdg
@@ -54,7 +54,7 @@ def save_user_config(data: dict, path: Optional[Path] = None) -> None:
     """Write user config dict to config_path() (or path if given), creating parent dirs."""
     p = path or config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.dump(data, default_flow_style=False, allow_unicode=True))
+    atomic_write_text(p, yaml.dump(data, default_flow_style=False, allow_unicode=True))
 
 
 def merge_configs(base: dict, override: dict) -> dict:

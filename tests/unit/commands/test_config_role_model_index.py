@@ -54,7 +54,7 @@ class TestIndexResolution:
 
         with _patch_state_file(state_file), \
              patch("agent_notes.commands.config._apply_and_regenerate",
-                   side_effect=lambda state, before: captured.update(state=state)):
+                   side_effect=lambda state, before, install=None: captured.update(state=state)):
             role_model("orchestrator", "3", cli_filter="claude")
 
         assert captured["state"].global_install.clis["claude"].role_models["orchestrator"] == expected
@@ -73,7 +73,7 @@ class TestIndexResolution:
 
         with _patch_state_file(state_file), \
              patch("agent_notes.commands.config._apply_and_regenerate",
-                   side_effect=lambda state, before: captured.update(state=state)):
+                   side_effect=lambda state, before, install=None: captured.update(state=state)):
             role_model("orchestrator", "claude-sonnet-4-6", cli_filter="claude")
 
         assert captured["state"].global_install.clis["claude"].role_models["orchestrator"] == "claude-sonnet-4-6"

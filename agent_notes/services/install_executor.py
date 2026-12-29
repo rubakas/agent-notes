@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from ..domain.cli_backend import CLIBackend
 from . import fs as _fs
@@ -39,15 +40,18 @@ def install_component_for_backend(
     component: str,
     scope: str,
     copy_mode: bool,
+    skills: Optional[set] = None,
 ) -> None:
-    """Install one component for one backend. No-op if unsupported or no source."""
+    """Install one component for one backend. No-op if unsupported or no source.
+
+    skills: for the skills component, place only these names (None = all)."""
     if component == "skills":
         _sweep_legacy_skills_dir(backend, scope)
     src = dist_source_for(backend, component)
     if src is None:
         return
     dst = target_dir_for(backend, component, scope)
-    if dst is None:
+    if dst is None or _fs.leaves_project(dst, scope):
         return
 
     if component == "config":
@@ -75,7 +79,8 @@ def install_component_for_backend(
         # Only print if there are skills to install
         # Build already refuses reserved names; a stale one in dist must still never
         # reach ~/.claude/skills/synced or .../.trash.
-        skill_dirs = config.placeable_skill_dirs(src)
+        skill_dirs = [d for d in config.placeable_skill_dirs(src)
+                      if skills is None or d.name in skills]
         if not skill_dirs:
             return
         if not _fs.silent_file_ops:
@@ -170,7 +175,7 @@ def _sweep_legacy_skills_dir(backend: CLIBackend, scope: str) -> int:
         return 0
     if target_dir_for(backend, "skills", scope) is not None:
         return 0
-    if not _is_sweepable_dir(legacy, backend, scope):
+    if _fs.leaves_project(legacy, scope) or not _is_sweepable_dir(legacy, backend, scope):
         return 0
     if not _fs.silent_file_ops:
         print(f"Removing abandoned {backend.label} skills from {printable(legacy)} ...")
@@ -218,7 +223,7 @@ def uninstall_component_for_backend(
         legacy = True
     else:
         legacy = False
-    if dst is None or not dst.exists():
+    if dst is None or not dst.exists() or _fs.leaves_project(dst, scope):
         return 0
 
     if component == "config":
@@ -240,7 +245,7 @@ def uninstall_component_for_backend(
 # Universal skills helpers
 # ---------------------------------------------------------------------------
 
-def _install_universal_skills(copy_mode: bool, registry) -> None:
+def _install_universal_skills(copy_mode: bool, registry, skills: Optional[set] = None) -> None:
     """Mirror skills to ~/.agents/skills/ for backwards compatibility."""
     dist_skills_dir = config.DIST_SKILLS_DIR
     if not dist_skills_dir.exists():
@@ -248,7 +253,8 @@ def _install_universal_skills(copy_mode: bool, registry) -> None:
 
     target = config.AGENTS_HOME / "skills"
     target.mkdir(parents=True, exist_ok=True)
-    skill_dirs = config.placeable_skill_dirs(dist_skills_dir)
+    skill_dirs = [d for d in config.placeable_skill_dirs(dist_skills_dir)
+                  if skills is None or d.name in skills]
     if not skill_dirs:
         return
     print(f"Installing universal skills to {target} ...")

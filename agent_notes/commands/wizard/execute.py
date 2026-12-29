@@ -6,14 +6,15 @@ from typing import Dict, List, Optional, Set
 
 from ... import config
 from ...config import Color
-from ...services.fs import place_file, place_dir_contents
+from ...services.fs import place_file, place_dir_contents, leaves_project
 from ...services.state_store import StateUnreadable
 from ...services.ui import printable
 from .._install_helpers import count_agents, override_problem
 from ._common import _get_skill_groups, _count_rules
 
 
-def install_skills_filtered(skill_names: List[str], targets: List[Path], copy_mode: bool = False) -> None:
+def install_skills_filtered(skill_names: List[str], targets: List[Path], copy_mode: bool = False,
+                            scope: str = "global") -> None:
     """Install only specified skills to target directories."""
     from ...config import DIST_SKILLS_DIR, placeable_skill_dirs
     wanted = set(skill_names)
@@ -22,6 +23,8 @@ def install_skills_filtered(skill_names: List[str], targets: List[Path], copy_mo
         return
 
     for target_dir in targets:
+        if leaves_project(target_dir, scope):
+            continue
         target_dir.mkdir(parents=True, exist_ok=True)
 
         for skill_dir in skill_dirs:
@@ -44,7 +47,7 @@ def install_agents_filtered(clis: Set[str], scope: str, copy_mode: bool = False,
         if src is None:
             continue
         dst = installer.target_dir_for(effective, "agents", scope)
-        if dst is None:
+        if dst is None or leaves_project(dst, scope):
             continue
 
         glob = _agent_glob(effective)
@@ -71,7 +74,7 @@ def install_config_filtered(clis: Set[str], scope: str, copy_mode: bool = False,
 
         config_src = installer.dist_source_for(effective, "config")
         config_dst = installer.target_dir_for(effective, "config", scope)
-        if config_src is not None and config_dst is not None:
+        if config_src is not None and config_dst is not None and not leaves_project(config_dst, scope):
             filename = installer.config_filename_for(effective)
             if filename:
                 src_file = config_src / filename
@@ -80,7 +83,7 @@ def install_config_filtered(clis: Set[str], scope: str, copy_mode: bool = False,
 
         rules_src = installer.dist_source_for(effective, "rules")
         rules_dst = installer.target_dir_for(effective, "rules", scope)
-        if rules_src is not None and rules_dst is not None:
+        if rules_src is not None and rules_dst is not None and not leaves_project(rules_dst, scope):
             files = list(rules_src.glob("*.md"))
             if files:
                 place_dir_contents(rules_src, rules_dst, "*.md", copy_mode)
@@ -161,14 +164,18 @@ def _execute_install(
     folder_overrides: dict = None,
     global_home_override: str = "",
     enabled_plugins: dict = None,
-) -> None:
-    """Run all installation steps after parameters have been collected and the build is done."""
+) -> bool:
+    """Run all installation steps after parameters have been collected and the build is done.
+    False when the install is placed but another install could not be synced."""
     for name, kind, value in (("local folder", "folder", (folder_overrides or {}).get("claude", "")),
                               ("global home", "home", global_home_override)):
         problem = override_problem(kind, value, Path.cwd()) if value else ""
         if problem:   # the review refuses these; this is the last look before anything is placed
             print(f"Error: the {name} {printable(value)} {problem}. Nothing was installed.", file=sys.stderr)
             sys.exit(2)
+
+    from ...services.install_plan import absolute_home
+    global_home_override = absolute_home(global_home_override) if global_home_override else ""
 
     label_msg = f", profile={profile_label}" if profile_label else ""
     print(f"\nInstalling ({scope}, {'copy' if copy_mode else 'symlink'}{label_msg}) ...\n")
@@ -215,7 +222,7 @@ def _execute_install(
                         targets.append(_t)
             if scope == "global":
                 targets.append(config.AGENTS_HOME / "skills")
-            install_skills_filtered(selected_skills, targets, copy_mode)
+            install_skills_filtered(selected_skills, targets, copy_mode, scope=scope)
             _skill_groups = _get_skill_groups()
             _group_parts = []
             for _gn, _gs in _skill_groups.items():
@@ -316,16 +323,32 @@ def _execute_install(
         print(_step_line("Cleanup", f"{removed} stale files removed", _label_w))
 
     # Persist enabled-plugins selections (cost-report and any future toggle)
+    toggled = False
     if enabled_plugins:
         try:
             from ...services.user_config import load_user_config as _load_user_config, save_user_config as _save_user_config
             _ucfg = _load_user_config()
+            from ...registries.plugin_registry import default_plugin_registry
+            _was_on = {p.name for p in default_plugin_registry().enabled(_ucfg)}
+            toggled = any(bool(on) != (name in _was_on) for name, on in enabled_plugins.items())
             _ucfg.setdefault("enabled_plugins", {}).update(
                 {name: bool(on) for name, on in enabled_plugins.items()}
             )
             _save_user_config(_ucfg)
         except Exception as e:
             print(f"{Color.YELLOW}Warning: failed to save plugin preferences: {e}{Color.NC}")
+
+    # Memory and plugin toggles are global: a change reaches every other install too
+    synced = True
+    if snapshot is not None and (toggled or snapshot.memory != st.memory):
+        try:
+            with _fs.silent_ops(), _fs.quiet_output():
+                _installer.sync_recorded_installs(st)
+        except _installer.HookInstallError as e:
+            synced = False
+            print(f"{Color.YELLOW}Warning: {e}{Color.NC}")
+        for line in _installer.stale_text_notice(st, (scope, project_path, profile_label)):
+            print(line)
 
     # Create the brain folder and its index
     memory_label = _memory_line(memory_backend, memory_path)
@@ -340,3 +363,4 @@ def _execute_install(
     _render_configuration(role_models, role_efforts)
 
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart Claude Code / OpenCode to pick up changes.")
+    return synced

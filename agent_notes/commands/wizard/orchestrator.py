@@ -37,12 +37,15 @@ def interactive_install(session_factory=open_session, assume_yes: bool = False) 
 def _interactive_install(session_factory=open_session, assume_yes: bool = False) -> None:
     from ...registries.cli_registry import load_registry
     from ...services.state_store import get_scope, load_current_state
+    from ...services.user_config import load_user_config
     snapshot = load_current_state()  # an unreadable state.json stops the run before anything renders
     cli_registry = load_registry()
     catalog = Catalog()
     choices = initial_choices(catalog, cli_registry)
     if snapshot is not None:
         choices.memory = dataclasses.replace(snapshot.memory)  # a reinstall keeps the saved memory choice
+        saved = load_user_config().get("enabled_plugins") or {}  # and the saved plugin toggles
+        choices.plugins.update({name: bool(saved[name]) for name in choices.plugins if name in saved})
     session = session_factory()
     if session is None:
         # stdin or stdout is not a terminal: nothing may prompt (FR-026).
@@ -173,7 +176,7 @@ def _plan_summary(choices: InstallChoices, cli_registry) -> tuple[str, list[str]
 
 
 def _install(choices: InstallChoices) -> None:
-    _execute_install(
+    synced = _execute_install(
         clis=choices.clis,
         scope=choices.scope,
         copy_mode=choices.copy_mode,
@@ -187,3 +190,11 @@ def _install(choices: InstallChoices) -> None:
         global_home_override=choices.global_home_override,
         enabled_plugins=dict(choices.plugins),
     )
+    # _execute_install saved config.yaml after dist/ was rendered: render what is now saved, so
+    # the build is not older than its config.
+    error = _render(choices, with_selections=False)
+    if error:
+        command = regenerate_instruction(choices.scope, Path.cwd(), choices.profile_label)
+        print(f"{Color.YELLOW}Re-render failed — run {command}: {error}{Color.NC}")
+    if synced is False:
+        sys.exit(1)

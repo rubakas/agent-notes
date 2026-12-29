@@ -24,17 +24,18 @@ def _cli_base_dir(backend, scope: str) -> Path:
 def _count_agents(backend, scope: str) -> tuple:
     """Count (installed, expected) agents for a CLI backend."""
     from ...services import installer
+    from ...services.install_plan import _agent_glob
 
     if not backend.supports("agents"):
         return 0, 0
 
     # Count installed
     agents_dir = installer.target_dir_for(backend, "agents", scope)
-    installed = len(list(agents_dir.glob("*.md"))) if agents_dir and agents_dir.exists() else 0
+    installed = len(list(agents_dir.glob(_agent_glob(backend)))) if agents_dir and agents_dir.exists() else 0
 
     # Count expected
     src_dir = installer.dist_source_for(backend, "agents")
-    expected = len(list(src_dir.glob("*.md"))) if src_dir and src_dir.exists() else 0
+    expected = len(list(src_dir.glob(_agent_glob(backend)))) if src_dir and src_dir.exists() else 0
 
     return installed, expected
 
@@ -83,9 +84,11 @@ def _check_role_models(state):
     print(f"\n{Color.CYAN}Role→Model Assignments:{Color.NC}\n")
 
     # Global
-    if state.global_install:
-        print("Global:")
-        for cli_name, backend_state in state.global_install.clis.items():
+    global_installs = [("Global", state.global_install)] if state.global_install else []
+    global_installs += [(f"Global, profile {label}", ss) for label, ss in state.global_installs.items()]
+    for title, scope_state in global_installs:
+        print(f"{title}:")
+        for cli_name, backend_state in scope_state.clis.items():
             try:
                 backend = cli_registry.get(cli_name)
             except KeyError:
@@ -110,10 +113,10 @@ def _check_role_models(state):
                         else:
                             model_display = f"{model.label} (INCOMPATIBLE - {backend.label} doesn't support this provider)"
                             print(f"    {role.label} → {Color.RED}{model_display}{Color.NC}")
-                            issues.append(f"Global {backend.label}: {role.label} assigned to incompatible model {model.label}")
+                            issues.append(f"{title} {backend.label}: {role.label} assigned to incompatible model {model.label}")
                     except KeyError as e:
                         print(f"    {role_id} → {Color.RED}{model_id} (not found: {e}){Color.NC}")
-                        issues.append(f"Global {backend.label}: Invalid assignment {role_id} → {model_id}")
+                        issues.append(f"{title} {backend.label}: Invalid assignment {role_id} → {model_id}")
             print()
 
     # Local
@@ -182,52 +185,95 @@ def _print_status(label: str, installed: int, expected: int):
 
 
 def print_summary(scope: str):
-    """Print installation summary grouped by CLI."""
+    """Print installation summary grouped by install and CLI."""
     label = "global" if scope == "global" else "local"
     print(f"Checking AgentNotes {label} installation:")
     print("")
 
     from ...registries.cli_registry import load_registry
+    from ...services.state_store import iter_installs, load_current_state
     registry = load_registry()
-    for backend in registry.all():
+    state = load_current_state()
+    project = Path.cwd().resolve()
+    installs = [(profile, scope_state)
+                for o_scope, o_path, profile, scope_state in (iter_installs(state) if state else ())
+                if o_scope == scope and (o_path is None or o_path.resolve() == project)]
+    if not installs:
+        for backend in registry.all():
+            _print_backend(backend, scope)
+        return
+    for profile, scope_state in installs:
+        if profile:
+            print(f"  Profile {profile}:")
+        _print_recorded(registry, scope, scope_state)
+
+
+def _print_recorded(registry, scope: str, scope_state) -> None:
+    """The summary of a recorded install: what it recorded, where it put it."""
+    from ...config import ok, warn
+    from ...services.install_plan import with_recorded_overrides
+    from ._checks import expected_paths_for_install
+
+    expected = expected_paths_for_install(registry, scope, scope_state)
+    for cli, bs in scope_state.clis.items():
+        try:
+            backend = with_recorded_overrides(registry.get(cli), bs)
+        except KeyError:
+            continue
         if not backend.supports("agents"):
             continue
-        cli = backend.name
-        cli_name = backend.label
-        base = _cli_base_dir(backend, scope)
-        print(f"  {cli_name} ({base})")
-
-        # Agents
-        installed, expected = _count_agents(backend, scope)
-        _print_status("agents", installed, expected)
-
-        # Skills — backends without a skills location (codex) are served by the
-        # universal ~/.agents/skills mirror, so a per-CLI row would misreport.
-        if backend.supports("skills"):
-            installed, expected = _count_skills(backend, scope)
-            _print_status("skills", installed, expected)
-
-        # Config
-        from ...config import ok, warn
-        all_ok, desc, missing = _check_config(backend, scope)
-        if all_ok:
-            ok(f"config ({desc})", indent=4)
-        elif desc == "not installed":
-            warn("config (not installed)", indent=4)
-        else:
-            missing_str = ", ".join(missing)
-            warn(f"config ({desc}) — missing: {missing_str}", indent=4)
-
-        # Rules (only for backends that support rules)
-        if backend.supports("rules"):
-            installed, expected = _count_rules(backend, scope)
-            _print_status("rules", installed, expected)
+        print(f"  {backend.label} ({_cli_base_dir(backend, scope)})")
+        for component in ("agents", "skills", "config", "rules"):
+            targets = [dst for _src, dst, name, kind in expected if (name, kind) == (cli, component)]
+            if not targets:
+                continue
+            present = sum(1 for dst in targets if dst.exists())
+            if component != "config":
+                _print_status(component, present, len(targets))
+            elif present:
+                ok(f"config ({targets[0].name})", indent=4)
+            else:
+                warn("config (not installed)", indent=4)
 
 
+def _print_backend(backend, scope: str) -> None:
+    """The summary of one CLI at its default paths, when no install is recorded."""
+    if not backend.supports("agents"):
+        return
+    print(f"  {backend.label} ({_cli_base_dir(backend, scope)})")
 
-# issue type -> (label, the command that repairs it); `doctor --fix` does not repair these itself
+    # Agents
+    installed, expected = _count_agents(backend, scope)
+    _print_status("agents", installed, expected)
+
+    # Skills — backends without a skills location (codex) are served by the
+    # universal ~/.agents/skills mirror, so a per-CLI row would misreport.
+    if backend.supports("skills"):
+        installed, expected = _count_skills(backend, scope)
+        _print_status("skills", installed, expected)
+
+    # Config
+    from ...config import ok, warn
+    all_ok, desc, missing = _check_config(backend, scope)
+    if all_ok:
+        ok(f"config ({desc})", indent=4)
+    elif desc == "not installed":
+        warn("config (not installed)", indent=4)
+    else:
+        missing_str = ", ".join(missing)
+        warn(f"config ({desc}) — missing: {missing_str}", indent=4)
+
+    # Rules (only for backends that support rules)
+    if backend.supports("rules"):
+        installed, expected = _count_rules(backend, scope)
+        _print_status("rules", installed, expected)
+
+
+
+# issue type -> (label, the command that repairs it)
 _FIX_HINTS = {
     "missing_hook": ("Missing hook", "agent-notes install"),
+    "outdated_hook": ("Outdated hook", "agent-notes doctor --local --fix"),
     "missing_brain": ("Missing brain folder", "agent-notes config memory"),
     "brain_path": ("Brain path", "agent-notes config memory"),
     "brain_index": ("Brain index", "agent-notes brain reindex"),

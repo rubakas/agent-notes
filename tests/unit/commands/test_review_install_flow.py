@@ -62,7 +62,7 @@ def _run(*keys, session=None):
 
 def test_two_keypresses_install_the_recommended_setup(calls):
     _run("i", ENTER)
-    assert calls.kinds() == ["build", "plan", "execute"]
+    assert calls.kinds() == ["build", "plan", "execute", "build"]
     run = calls.of("execute")[0]
     assert (run["clis"], run["scope"], run["copy_mode"]) == ({"claude"}, "global", False)
     models, efforts = recommended_choices(Catalog(), load_registry().get("claude"))
@@ -187,7 +187,7 @@ def test_a_plan_failure_is_logged_and_the_install_can_still_go_ahead(calls, monk
 
 def test_without_a_terminal_the_recommended_setup_installs_without_prompts(calls):
     orchestrator._interactive_install(session_factory=lambda: None)
-    assert calls.kinds() == ["build", "execute"]
+    assert calls.kinds() == ["build", "execute", "build"]
 
 
 def test_ctrl_c_prints_cancelled(capsys):
@@ -208,7 +208,7 @@ def test_a_closed_terminal_prints_cancelled(calls, capsys):
 def test_line_mode_installs_with_two_enters(calls, monkeypatch):
     monkeypatch.setattr("agent_notes.services.ui._safe_input", FakeLineInput("", ""))
     _run(session=LineSession())
-    assert calls.kinds() == ["build", "plan", "execute"]
+    assert calls.kinds() == ["build", "plan", "execute", "build"]
 
 
 def test_line_mode_q_at_the_confirmation_restores_and_quits(calls, monkeypatch, capsys):

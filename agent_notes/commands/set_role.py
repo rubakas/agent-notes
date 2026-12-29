@@ -8,7 +8,8 @@ from ..config import Color
 from ..services.model_resolver import configured_providers
 
 
-def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Optional[str] = None, local: bool = False) -> None:
+def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Optional[str] = None, local: bool = False,
+             profile_label: str = "") -> None:
     """Update role→model assignment in state.json and regenerate affected files.
     
     Args:
@@ -17,11 +18,13 @@ def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Op
         cli: Target CLI name (auto-detect if only one CLI has this role in scope) 
         scope: 'global' or 'local' (auto: global if exists, else local)
         local: Shortcut for scope='local'
+        profile_label: named profile to change (needed only when several installs qualify)
     """
-    from ..services.state_store import load_state, get_scope, set_scope, state_file, record_install_state
+    from ..services.state_store import load_state, select_install, state_file, record_install_state
     from ..registries.role_registry import load_role_registry
     from ..registries.model_registry import load_model_registry
     from ..registries.cli_registry import load_registry
+    from ..services.install_plan import describe_target
 
     # Load state.json
     current_state = load_state()
@@ -29,25 +32,15 @@ def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Op
         print("No installation found. Run `agent-notes install` first.")
         sys.exit(1)
     
-    # Determine scope
+    # Determine scope and install
     if local:
         scope = 'local'
-    elif scope is None:
-        # Auto-detect: prefer global if exists
-        if current_state.global_install is not None:
-            scope = 'global'
-        elif current_state.local_installs:
-            scope = 'local'
-        else:
-            print("No installation found.")
-            sys.exit(1)
-    
-    project_path = Path.cwd() if scope == 'local' else None
-    scope_state = get_scope(current_state, scope, project_path)
-    
-    if scope_state is None:
-        print(f"No {scope} installation found.")
+    try:
+        scope, project_path, profile_label, scope_state = select_install(current_state, scope, profile_label)
+    except LookupError as e:
+        print(e)
         sys.exit(1)
+    print(f"Acting on the {describe_target(scope, project_path, profile_label, scope_state)}.")
     
     # Validate role exists
     role_registry = load_role_registry()
@@ -74,7 +67,11 @@ def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Op
         # Apply to all CLIs where model is compatible
         target_clis = []
         for cli_name in scope_state.clis.keys():
-            backend = registry.get(cli_name)
+            try:
+                backend = registry.get(cli_name)
+            except KeyError:
+                print(f"Warning: Skipping {cli_name} - unknown CLI")
+                continue
             if backend.first_alias_for(model.aliases) is not None:
                 target_clis.append(cli_name)
             else:
@@ -136,7 +133,8 @@ def set_role(role_name: str, model_id: str, cli: Optional[str] = None, scope: Op
     for cli_name in target_clis:
         backend = registry.get(cli_name) 
         print(f"\nRegenerating {backend.label}...")
-        regenerate(scope=scope, cli=cli_name, project_path=project_path)
+        regenerate(scope=scope, cli=cli_name, project_path=project_path,
+                   profile_label=profile_label)
     
     print(f"\n{Color.GREEN}Done.{Color.NC} Restart your AI CLI to pick up changes.")
     print(f"Tip: Run `agent-notes regenerate` if you hand-edit state.json in the future.")

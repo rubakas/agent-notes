@@ -8,7 +8,7 @@ from typing import Optional
 from .constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR
 
 # Import UI from services for re-export
-from .services.ui import Color, ok, warn, fail, error, info, issue, linked, removed, skipped
+from .services.ui import Color, ok, warn, fail, error, info, issue
 
 # --- Package paths ---
 PKG_DIR = Path(__file__).resolve().parent
@@ -31,7 +31,6 @@ DIST_SKILLS_DIR = DIST_DIR / "skills"
 ROOT = PKG_DIR
 
 # Install target paths (global)
-BIN_HOME = Path.home() / ".local" / "bin"
 AGENTS_HOME = Path.home() / ".agents"
 
 
@@ -39,6 +38,12 @@ def cache_dir() -> Path:
     """Where agent-notes keeps rebuildable data: $XDG_CACHE_HOME/agent-notes, else ~/.cache/agent-notes."""
     xdg = os.environ.get("XDG_CACHE_HOME", "")
     return (Path(xdg) if xdg else Path.home() / ".cache") / "agent-notes"
+
+
+def config_dir() -> Path:
+    """Where agent-notes keeps its settings: $XDG_CONFIG_HOME/agent-notes, else ~/.config/agent-notes."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    return (Path(xdg) if xdg else Path.home() / ".config") / "agent-notes"
 
 
 def default_brain_dir() -> Path:

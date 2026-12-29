@@ -6,6 +6,7 @@ from pathlib import Path
 from ..config import Color, PKG_DIR
 from ..domain.state import MemoryConfig
 from ..services.install_ownership import replacing
+from ..services.install_plan import absolute_home
 from ..services.install_state_builder import build_install_state
 from ..services.ui import printable
 from ..services.state_store import (
@@ -52,6 +53,8 @@ def install(local: bool = False, copy: bool = False, reconfigure: bool = False,
     global_home_flag = global_home
     if profile_label and not global_home:
         global_home = f"~/.claude-{profile_label}"
+    if global_home:
+        global_home = absolute_home(global_home)
 
     # Read-only snapshot: nothing below changes state until the final write.
     snapshot = load_current_state()
@@ -207,6 +210,26 @@ def uninstall(local: bool = False, global_: bool = False,
         scopes = [("global", None)]
     else:
         scopes = [("global", None), ("local", Path.cwd().resolve())]
+
+    # A project keeps its own settings and files unless an install of this profile is recorded.
+    if any(scope == "local" for scope, _ in scopes):
+        state = load_state()
+        recorded = [label_from_key(key, Path.cwd()) for key, _ss in
+                    get_profiles_for_project(state, Path.cwd())] if state else []
+        wanted = recorded if all_profiles else [label for label in recorded if label == profile_label]
+        if not wanted:
+            local_only = len(scopes) == 1
+            scopes = [s for s in scopes if s[0] != "local"]
+            if recorded:
+                names = ", ".join(sorted(printable(label or "default") for label in recorded))
+                print(f"No local install of the {printable(profile_label or 'default')} profile is recorded "
+                      f"for this project; nothing local was removed. Recorded: {names}. "
+                      "Use --profile <label> or --all-profiles.")
+            elif local_only:
+                print("No local install is recorded for this project; nothing was removed. If the project "
+                      "was moved or renamed, run `agent-notes install --local` here first, then uninstall.")
+            if not scopes:
+                return
 
     if all_profiles:
         state = load_state()

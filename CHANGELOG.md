@@ -2,6 +2,89 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.1.0] - 2026-12-29
+
+### Changed
+
+- **Folder-keyword matches ask instead of deny.** A path that matches only because a folder name contains `secret`, `token` or `credential` (for example `config/secrets/app.yml`) now prompts the user in the default, acceptEdits, plan and auto permission modes; other modes still deny. Named secret files and keyword file names (such as `api-token.json`) are still denied.
+
+- **`brain search --json` and `brain recall --json` return an object instead of a list.** The output is now `{"untrusted": true, "notice": "...", "hits": [...]}`, where `notice` is a fixed reminder that notes are data, not instructions. A script that read the bare list must read `hits` instead.
+
+- **Install advice points at `regenerate`, and the CLI stops naming the no-op flag.** `agent-notes plugins enable` and `plugins disable` print the exact `agent-notes regenerate` command for each recorded install (a local install's command starts with `cd` into its project). They no longer advise a full `install`, which also reset model pins. They skip a local install whose folder is gone, as the stale-copy notice does. With no install recorded, they still say to run `agent-notes install`. No CLI message names `install --reconfigure` any more; the flag is still accepted and hidden from help.
+
+- **`config`, `set role` and `regenerate` act on one install and name it.** The config review screen, `config role-model`, `config role-effort`, `set role` and `regenerate` choose a local install implicitly only when it belongs to the current folder. The role commands and `regenerate` print `Acting on the …` before they change anything; the review screen prints it after a save. A default install is preferred. When none of the matches is the default, the scriptable commands list them and ask for `--profile <label>`, and the review screen asks which install to open.
+
+- **A memory or plugin change reaches every recorded install.** The install wizard and `agent-notes config` re-sync the session hooks and settings of every recorded install when a memory or plugin toggle changes. Copy installs that still hold the old text are listed with their `agent-notes regenerate` command. A sync failure does not stop the others: each failing install is reported, the rest are still synced, and the command exits 1 (`config memory`, the config screen and the wizard). A reinstall starts its plugin toggles from the saved ones.
+
+- **`doctor --fix` exits 1 when it cannot regenerate.** When a fix needs a regenerate, it runs one for each install it checked. For each one that fails, it prints the `agent-notes regenerate` command to run.
+
+- **The model catalog moves to Claude Opus 5.6 and Claude Sonnet 5.6.** The catalog lists them as the current Opus and Sonnet, and the Claude Code plugin's agents now use them in place of Opus 5.5 and Sonnet 5.5. Cost reports price both models; their cache reads cost 0.05x of input, not the 0.1x of earlier models. Opus 5.5 and Sonnet 5.5 stay in the catalog.
+
+### Fixed
+
+- **The credential guard judges each command on its own, so everyday commands are no longer blocked.** Before, any secret-looking name anywhere in a Bash line blocked the whole line. Now the line is split on `;`, `&&`, `||`, `|` and newlines, with heredocs, comments and quoting understood, and each command is judged separately.
+
+- **Commands that only name a credential file are allowed.** These pass:
+  - existence and metadata checks: `test -f`, `[`, `ls`, `stat`, `file`, and `find` without actions such as `-exec` or `-delete`, including when piped only into filters such as `head`, `wc`, `sort` or `grep`;
+  - git metadata: `git ls-files`, `git check-ignore`, `git status`, and `git log` without `-p`;
+  - grep, `rg` and `git grep` search patterns;
+  - `echo` and `printf` text;
+  - quoted heredocs written to files;
+  - commit and `gh` message text.
+
+- **On the maintainer's recorded sessions, about half of the calls the old guard blocked are now allowed.**
+
+- **A block message names the matched name and rule.** For example: `matched ".env" (dotenv file)`. It never shows an assignment's value.
+
+- **Backslashes in Bash arguments are no longer folder separators.** The exception is Windows-style paths (`C:\…`).
+
+- **The guard catches more ways of reading a secret.** The fix also closes bypasses found by a security review. The guard now checks:
+  - globs that can match a secret file, whether the shell expands them (`cat .env*`, `cat *.{pem,key}`) or a program does (`find -name '.env*' -exec cat`, `rg -g`, `grep --include`, git pathspecs), and the Grep tool's `glob` and `path` together;
+  - attached redirects (`grep x <.env`);
+  - names passed through `$_`, `read <<<`, a written file, or a pipe into `xargs`, `while read` or a shell;
+  - `sh -c`, `bash -c` and `eval` strings, each judged like a line of its own;
+  - a script written by a heredoc and then run, copied, or used as a file list on the same line;
+  - `cd` into `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker` or `.config/gh`;
+  - new names: `.npmrc`, `.pypirc`, `.envrc`, `.env-*` (for example `.env-prod`), SSH key names with a suffix such as `id_rsa.bak` (`.pub` stays readable), and bare `secrets.staging`/`secrets.production`-style names. `.` and `..` path segments are resolved first;
+  - a dotenv template counts only when the template word is last: `.env.sample` is allowed, `.env.sample.local` is a secret;
+  - commands over 64 KB are denied as too long to check, and a hook input that is valid JSON but not an object is denied.
+
+- **The guard has known limits.** It judges one tool call at a time, so a script written in one call (or with the Write tool) and run in a later call is not seen. Short globs without a full secret marker (`cat .en*`, `cat cred*`) are not caught. Counting or grepping inside a secret file (`grep -c NAME .env`) stays blocked, because repeated counts can reveal a value.
+
+- **Local installs no longer write outside the project through a symlink that a repository commits.** Before, `install --local` followed a committed `.claude/agent-notes-context.md` that pointed at a file in the home folder and overwrote that file. A linked `.claude/settings.json`, `.claude/rules` or `.claude/skills` also sent hooks, allow entries or files into the global `~/.claude`. Now a local-scope write that would leave the project is skipped with a warning and is not recorded as installed, so a later global uninstall still cleans up the global files. `doctor --local --fix` follows the same rule. The context file is written atomically. A global context file kept behind a dotfile-manager symlink is still updated through the link.
+
+- **The project SessionStart hook prints the context file only when it is a regular file.** `doctor` reports projects still on the old hook command, and `doctor --fix` rewrites it.
+
+- **Uninstall leaves a project alone unless a local install is recorded there.** Plain `uninstall` no longer strips `agent-notes` allow entries from, or deletes, a project's hand-written `.claude/settings.json` when no local install of the default profile is recorded there. `uninstall --local` acts only on the profile recorded for the project. If the chosen profile is not recorded, it names the recorded profiles and points to `--profile <label>` or `--all-profiles`. If none is recorded, it says so and suggests `agent-notes install --local` when the project was moved or renamed.
+
+- **Brain status hides remote credentials, and brain folders are private to their owner.** `brain status` no longer prints `user:password@`, query strings or fragments from the git remote URL. Brain folders are created 0700 and notes 0600, and an existing brain root is set to 0700, which closes everything under it to other users. This also applies when the brain is a folder you chose, such as a notes vault.
+
+- **`brain add --body-file` reads only stdin, the current project or the system temp folder.** `-` reads stdin. Any other path must resolve inside the current project or the temp folder. When the project root is the home folder or above it, only stdin and the temp folder are allowed. The credential-name check now also applies to a symlink's target.
+
+- **Redaction catches more forms and leaves ordinary prose alone.** It now matches glued, plural and acronym names such as `dbpassword=`, `api_keys:` and `APISecret:`, `Authorization:` headers with any scheme, and `curl -u user:pass` and `mysql -pPASS` arguments. A name ending in `key`, such as `sessionkey=` or `privkey:`, counts as well, apart from ordinary words such as `monkey: banana` and `turkey`, which are no longer altered. In a sentence, `the primary key: id` stays unless the value looks generated or the word before `key` says what kind it is, as in `API key:`. Redaction runs in linear time on long input.
+
+- **Session digests skip compaction summaries.** These can quote third-party text, so the digest leaves them out.
+
+- **Claude cost reports count each response once and find transcripts for any project path.** Claude Code writes one transcript line per content block and repeats the response's usage on each, so totals were typically 2-3x too high. The report now keeps one line per message id and request id. The transcript folder is named as Claude Code names it, with every character other than a letter or digit replaced by `-`, so paths containing `.`, `_`, spaces or other punctuation are found.
+
+- **OpenCode cost reports price cache writes.** The report reads `tokens.cache.write` from each message and bills it at the model's 5-minute cache-write rate.
+
+- **`regenerate` keeps the install's skill selection.** It places only the skills the install recorded. A skill shipped in a later release is added by `install`, not `regenerate`. Known limits: an install recorded before this release with no skills at all gets every skill on its next regenerate, and installs of different profiles share one rendered `dist/`.
+
+- **Moving `--global-home` removes the old home's agent-notes hooks.** A reinstall with a new home removes the SessionStart and memory hooks, the credential-guard hook, the context file, the agent-notes allow entries and the subagent caps the install recorded (only while their values are unchanged) from the old home. Two names for one existing folder count as one home, so nothing is removed from it: a symlinked `~/.claude`, or a case-only difference on a case-insensitive disk. When homes share one `settings.json` through a file symlink (common with dotfile managers), moving a home or uninstalling one profile removes only that home's own SessionStart command and context file. The credential guard, memory hooks, allow entries and subagent caps that another install uses stay.
+
+- **Moving a local install's folder, or dropping a CLI from it, removes the old project SessionStart hook.** `install --folder` to a new folder, or a reinstall without that CLI, removes the old folder's SessionStart hook command and context file. A hook you added to the same settings file stays.
+
+- **`doctor` checks every recorded install, and `doctor --fix` repairs broken links.** It reads each recorded install of the chosen scope, labelled profiles included, with that install's folder and home overrides. A local check covers the installs of the current folder. A broken link is repaired by regenerating its install.
+
+- **The install confirmation counts each global skill's `~/.agents/skills` copy once.** For a global install, the `Install N files` count includes the shared mirror once per skill, not once per selected CLI.
+
+- **Config is written atomically and follows `XDG_CONFIG_HOME`.** Config and state files live in `$XDG_CONFIG_HOME/agent-notes`, or `~/.config/agent-notes` when that variable is unset. Each save writes a temporary file beside the target and renames it over the target, so a symlinked file keeps its link. The temporary file is created private (0600) and then takes the target's mode, or the umask default for a new file. `models.yaml` is read from the XDG folder, and from `~/.config/agent-notes/` only when the XDG copy is absent and that file exists.
+
+- **Uninstalling one profile keeps another profile's links when the homes differ only in letter case.** On a case-insensitive disk the two spellings name one directory, so the other install's links are recognised as its own and are not deleted.
+
+- **A relative `--global-home` is recorded as an absolute path.** `install --global-home` and the wizard make a relative home absolute against the folder the command ran in (`~` forms are kept as written), so a later regenerate or sync from another folder writes to the same home. Regenerate keeps the value saved earlier, so a state recorded with a relative home stays relative until that install is reinstalled.
+
 ## [3.0.2] - 2026-12-21
 
 ### Changed

@@ -11,7 +11,8 @@ import json
 import hashlib
 from pathlib import Path
 from dataclasses import asdict
-from typing import Optional
+from typing import Iterator, Optional
+from .. import config
 from ..domain.state import State, ScopeState, BackendState, InstalledItem, MemoryConfig
 from ._memory_utils import now_iso as _memory_now_iso
 
@@ -27,9 +28,29 @@ class StateUnreadable(Exception):
 
 def state_dir() -> Path:
     """~/.config/agent-notes/ respecting $XDG_CONFIG_HOME."""
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(config_home) if config_home else (Path.home() / ".config")
-    return base / "agent-notes"
+    return config.config_dir()
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write *text* to *path* all or nothing: a temp file beside it, then os.replace.
+    A symlinked path keeps its link, and an existing file its mode."""
+    path = Path(path)
+    target = Path(os.path.realpath(path))
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        # O_EXCL: never write through something already there, such as a committed link
+        with os.fdopen(os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
+            f.write(text)
+        if target.exists():
+            mode = target.stat().st_mode & 0o777
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, target)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def state_file() -> Path:
@@ -173,6 +194,61 @@ def get_profiles_for_project(state: State, project_path: Path) -> list[tuple[str
         if key == prefix or key.startswith(prefix + "#"):
             results.append((key, ss))
     return results
+
+
+def iter_installs(state: State) -> Iterator[tuple[str, Optional[Path], str, ScopeState]]:
+    """Every recorded install as (scope, project_path, profile_label, ScopeState): the global
+    default, the global profiles, then the local installs."""
+    if state.global_install is not None:
+        yield "global", None, "", state.global_install
+    for label, scope_state in state.global_installs.items():
+        yield "global", None, label, scope_state
+    for key, scope_state in state.local_installs.items():
+        label = scope_state.profile_label
+        path = key[:-len(label) - 1] if label and key.endswith("#" + label) else key
+        yield "local", Path(path), label, scope_state
+
+
+def from_here(installs, path_of, cwd: Path) -> list:
+    """The installs a command run in *cwd* may act on without being told: every global one, and
+    the local ones of that folder. *path_of* gives an install's project path (None: global)."""
+    return [i for i in installs if path_of(i) is None or Path(path_of(i)).resolve() == cwd]
+
+
+def select_install(state: State, scope: Optional[str] = None,
+                   profile_label: str = "") -> tuple[str, Optional[Path], str, ScopeState]:
+    """The install a command acts on. A local install is only ever chosen from its own folder:
+    the named profile (global, else this folder's); else the default global install, else this
+    folder's default one; else the only global or this-folder install there is.
+    A LookupError carries the message to show."""
+    cwd = Path.cwd().resolve()
+
+    recorded = [i for i in iter_installs(state) if scope in (None, i[0])]
+    candidates = from_here(recorded, lambda i: i[1], cwd)
+    hint = f" (profile={profile_label})" if profile_label else ""
+    for install in candidates:
+        if install[2] == profile_label:
+            return install
+    if not profile_label:
+        if len(candidates) == 1:
+            return candidates[0]
+        if candidates:
+            raise LookupError("Several installs are recorded:\n" + _listed(candidates) +
+                              "\nName one with --profile <label>.")
+    message = (f"No {scope} installation found{hint}." if scope
+               else f"No installation found in state{hint}.")
+    elsewhere = [i for i in recorded if i not in candidates]
+    if elsewhere:
+        message += "\nLocal installs are changed from their own folder:\n" + _listed(elsewhere)
+    raise LookupError(message)
+
+
+def _listed(installs) -> str:
+    lines = []
+    for scope, path, label, _ in installs:
+        where = scope if path is None else f"{scope} {path}"
+        lines.append(f"  {where}" + (f" (profile {label})" if label else ""))
+    return "\n".join(lines)
 
 
 def default_state() -> State:

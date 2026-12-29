@@ -245,7 +245,7 @@ def _main():
     p_install.add_argument("--local", action="store_true", help="Install to current project")
     p_install.add_argument("--copy", action="store_true", help="Copy instead of symlink (with --local)")
     p_install.add_argument("--reconfigure", action="store_true",
-        help="Accepted for compatibility: installing over an existing install always replaces it")
+        help=argparse.SUPPRESS)  # accepted for old scripts: a reinstall always replaces
     p_install.add_argument("--yes", "-y", action="store_true",
         help="Replace an existing install without asking (required without a terminal)")
     p_install.add_argument("--profile", metavar="LABEL",
@@ -294,6 +294,7 @@ def _main():
     p_set_role.add_argument("--cli", help="Target CLI (auto-detect if omitted)")
     p_set_role.add_argument("--scope", choices=["global", "local"], help="Install scope")
     p_set_role.add_argument("--local", action="store_true", help="Use local scope")
+    p_set_role.add_argument("--profile", metavar="LABEL", help="Profile label")
     
     # regenerate 
     p_regen = subparsers.add_parser("regenerate", help="Rebuild files from state")
@@ -315,7 +316,8 @@ def _main():
     p_brain_add.add_argument("--session", default="", help="Session id (required for type session)")
     p_brain_add.add_argument("--description", default="", help="One-line summary placed above the body")
     p_brain_add.add_argument("--body-file", metavar="PATH", default=None,
-        help="Read the note body from PATH; '-' reads stdin")
+        help="Read the note body from PATH, a file in this project (not HOME or above) or a temp folder; "
+             "'-' reads stdin")
     p_brain_search = p_brain_sub.add_parser("search", help="Search the brain")
     p_brain_search.add_argument("query", help="Search text")
     p_brain_search.add_argument("--limit", type=int, default=None, help="Hits to show (default 10, max 20)")
@@ -370,6 +372,7 @@ def _main():
         help="Additional positional args (role, model, agent). For role-model the model may be "
              "a list index; omit it to print the numbered list")
     p_config.add_argument("--cli", help="Target CLI (claude / opencode / both)")
+    p_config.add_argument("--profile", metavar="LABEL", help="Profile label (role-model, role-effort)")
     
     args = parser.parse_args()
     
@@ -415,7 +418,8 @@ def _main():
                   all_profiles=all_profiles)
     elif args.command == "doctor":
         from .commands.doctor import doctor
-        doctor(local=args.local, fix=args.fix)
+        if not doctor(local=args.local, fix=args.fix) and args.fix:
+            sys.exit(1)
     elif args.command == "info":
         from .commands.info import show_info
         show_info()
@@ -428,7 +432,8 @@ def _main():
     elif args.command == "set":
         if args.entity == "role":
             from .commands.set_role import set_role
-            set_role(args.role_name, args.model_id, cli=args.cli, scope=args.scope, local=args.local)
+            set_role(args.role_name, args.model_id, cli=args.cli, scope=args.scope, local=args.local,
+                     profile_label=args.profile or "")
     elif args.command == "regenerate":
         from .commands.regenerate import regenerate
         regenerate(scope=args.scope, cli=args.cli, local=args.local,
@@ -464,7 +469,8 @@ def _main():
             parser.parse_args(["plugins", "--help"])
     elif args.command == "config":
         from .commands.config import config
-        config(action=args.action, args=getattr(args, "extra", None) or [], cli_filter=args.cli)
+        config(action=args.action, args=getattr(args, "extra", None) or [], cli_filter=args.cli,
+               profile_label=args.profile or "")
     elif args.command == "hook":
         from .commands.hook import hook
         hook(args.subaction)

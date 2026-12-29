@@ -116,7 +116,7 @@ def test_an_empty_key_changes_nothing(catalog, tmp_path, monkeypatch):
 def test_settings_that_move_files_are_shown_read_only(catalog, tmp_path):
     row = _rows(_ctx(catalog, tmp_path))["reinstall"]
     assert row.focusable is False
-    assert row.lines() == ["Claude Code · symlink", "change with: agent-notes install --reconfigure"]
+    assert row.lines() == ["Claude Code · symlink", "change with: agent-notes install"]
 
 
 def test_the_read_only_row_fits_80_columns(catalog, tmp_path):
@@ -125,7 +125,7 @@ def test_the_read_only_row_fits_80_columns(catalog, tmp_path):
     row = _rows(_ctx(catalog, tmp_path))["reinstall"]
     lines = ReviewForm("", lambda: [row]).render(80, 24, chrome=False)
     assert all(visible_len(line) <= 80 and not line.endswith("…") for line in lines)
-    assert lines[-1].endswith("change with: agent-notes install --reconfigure")
+    assert lines[-1].endswith("change with: agent-notes install")
 
 
 def test_toggles_start_from_the_saved_plugin_config(monkeypatch):

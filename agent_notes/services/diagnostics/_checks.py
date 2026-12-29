@@ -26,19 +26,34 @@ def _load_scope_state(scope: str, profile_label: str = ""):
 
 
 def expected_paths_for_install(
-    registry, scope: str
+    registry, scope: str, scope_state=None
 ) -> list:
     """Return list of (source_file, target_file, backend_name, component) tuples
     that SHOULD be installed given the current dist/ tree and registry.
 
-    Does NOT read state.json — this is "what would be installed if user ran install now".
+    With *scope_state*: what that install recorded, where it put it (its folder and home
+    overrides, its CLIs, its skill selection). Without: "what would be installed if the
+    user ran install now".
     """
     from ...services import installer
+    from ...services.install_plan import _agent_glob, recorded_skills, with_recorded_overrides
     from ...config import AGENTS_HOME, DIST_SKILLS_DIR, placeable_skill_dirs
 
     expected: list = []
 
-    for backend in registry.all():
+    if scope_state is None:
+        backends = [(backend, None) for backend in registry.all()]
+    else:
+        backends = []
+        for cli, bs in scope_state.clis.items():
+            try:
+                backend = with_recorded_overrides(registry.get(cli), bs)
+            except KeyError:
+                continue
+            # A manifest that records nothing restricts nothing
+            backends.append((backend, bs.installed or None))
+
+    for backend, recorded in backends:
         for component in installer.COMPONENT_TYPES:
             src = installer.dist_source_for(backend, component)
             dst = installer.target_dir_for(backend, component, scope)
@@ -49,24 +64,29 @@ def expected_paths_for_install(
                 fn = installer.config_filename_for(backend)
                 if not fn:
                     continue
-                src_file = src / fn
-                if src_file.exists():
-                    expected.append((src_file, dst / fn, backend.name, component))
+                sources = [src / fn] if (src / fn).exists() else []
             elif component == "skills":
                 # Each top-level dir in src is a skill
-                for skill_dir in placeable_skill_dirs(src):
-                    expected.append((skill_dir, dst / skill_dir.name, backend.name, component))
+                sources = placeable_skill_dirs(src)
             else:
-                # agents, rules, commands: flat *.md files
-                for f in sorted(src.glob("*.md")):
-                    expected.append((f, dst / f.name, backend.name, component))
+                glob = _agent_glob(backend) if component == "agents" else "*.md"
+                sources = sorted(src.glob(glob))
+
+            for source in sources:
+                if recorded is None or source.name in recorded.get(component, {}):
+                    expected.append((source, dst / source.name, backend.name, component))
 
     # Universal skills mirror (global only)
     if scope == "global" and DIST_SKILLS_DIR.exists():
         any_backend_has_skills = any(b.supports("skills") for b in registry.all())
         if any_backend_has_skills:
+            mirrored = None
+            if scope_state is not None and any("skills_mirror" in bs.installed
+                                               for bs in scope_state.clis.values()):
+                mirrored = recorded_skills(scope_state)
             for skill_dir in placeable_skill_dirs(DIST_SKILLS_DIR):
-                expected.append((skill_dir, AGENTS_HOME / "skills" / skill_dir.name, "universal", "skills"))
+                if mirrored is None or skill_dir.name in mirrored:
+                    expected.append((skill_dir, AGENTS_HOME / "skills" / skill_dir.name, "universal", "skills"))
 
     return expected
 
@@ -85,21 +105,10 @@ def _reserved_below(path, roots) -> bool:
 def check_missing(scope, registry, issues, fix_actions, scope_state=None):
     """Files that exist in dist/ but are not installed.
 
-    If ``scope_state`` is provided, only flag missing files for backends the
-    user actually installed — backends absent from state were opted-out of
-    and legitimately have no files on disk. When ``scope_state`` is None,
-    fall back to expecting every registry backend (legacy behavior).
+    With ``scope_state``, only what that install recorded is expected: opted-out CLIs and
+    skills legitimately have no files on disk. Without it, every registry backend.
     """
-    installed_backends = None
-    if scope_state is not None:
-        installed_backends = set(scope_state.clis.keys())
-
-    for src, dst, backend_name, component in expected_paths_for_install(registry, scope):
-        # "universal" is shared (not per-CLI-backend); always expected.
-        if (installed_backends is not None
-                and backend_name not in ("universal",)
-                and backend_name not in installed_backends):
-            continue
+    for src, dst, backend_name, component in expected_paths_for_install(registry, scope, scope_state):
         if not dst.exists() and not dst.is_symlink():
             issues.append(Issue("missing", str(dst), "Source exists but not installed"))
             fix_actions.append(FixAction("INSTALL", str(dst), f"install {component}"))
@@ -112,7 +121,7 @@ def check_broken(scope, registry, issues, fix_actions, scope_state=None):
     paths_to_check: set = set()
 
     # Expected paths from current dist
-    for src, dst, _, _ in expected_paths_for_install(registry, scope):
+    for src, dst, _, _ in expected_paths_for_install(registry, scope, scope_state):
         paths_to_check.add((src, dst))
 
     # Plus state.json paths (may differ from expected if dist changed)
@@ -132,8 +141,8 @@ def check_broken(scope, registry, issues, fix_actions, scope_state=None):
                 target = path.parent / target
             if not target.exists():
                 issues.append(Issue("broken", str(path), "Symlink target does not exist"))
-                # Try to recover the source — if it's in our dist, relink; else delete
-                fix_actions.append(FixAction("RELINK", str(path), "reinstall"))
+                # Its source is gone: only a regenerate renders it and links it again
+                fix_actions.append(FixAction("INSTALL", str(path), "reinstall"))
 
 
 def check_drift(scope, registry, issues, fix_actions, scope_state=None):
@@ -221,55 +230,6 @@ def check_stale(scope, scope_state, registry, issues, fix_actions):
                     fix_actions.append(FixAction("DELETE", str(item.target), f"stale {component_type}"))
 
 
-def _find_dist_source(symlink: Path, scope: str) -> Optional[Path]:
-    """Map an installed path back to its dist source for relinking.
-
-    Iterates all registered backends; returns first dist source whose
-    component and filename match the given symlink.
-    """
-    from ...registries.cli_registry import load_registry
-    from ...services import installer
-    registry = load_registry()
-
-    symlink = symlink.resolve() if symlink.exists() else Path(os.path.abspath(symlink))
-    name = symlink.name
-    parent_name = symlink.parent.name  # e.g. "agents", "skills", "rules"
-
-    # Try each backend's dist source for this component
-    for backend in registry.all():
-        src_dir = installer.dist_source_for(backend, parent_name)
-        if src_dir is None:
-            continue
-        candidate = src_dir / name
-        if candidate.exists():
-            return candidate
-
-    # Config files (global only): check each backend's config_filename
-    if scope == "global":
-        for backend in registry.all():
-            config_fn = installer.config_filename_for(backend)
-            if config_fn == name:
-                src = installer.dist_source_for(backend, "config")
-                if src is not None:
-                    candidate = src / config_fn
-                    if candidate.exists():
-                        return candidate
-
-    # Universal skills
-    def _get_dist_skills_dir():
-        from ...config import DIST_SKILLS_DIR
-        return DIST_SKILLS_DIR
-
-    if parent_name == "skills":
-        dist_skills_dir = _get_dist_skills_dir()
-        if dist_skills_dir:
-            source = dist_skills_dir / name
-            if source.exists():
-                return source
-
-    return None
-
-
 def check_broken_symlinks(scope: str, issues: List[Issue], fix_actions: List[FixAction],
                           profile_label: str = ""):
     """Check for symlinks with non-existent targets."""
@@ -283,7 +243,7 @@ def check_shadowed_files(scope: str, issues: List[Issue], fix_actions: List[FixA
     registry, scope_state = _load_scope_state(scope, profile_label)
 
     # Only check paths we know should exist
-    for src, dst, backend_name, component in expected_paths_for_install(registry, scope):
+    for src, dst, backend_name, component in expected_paths_for_install(registry, scope, scope_state):
         if dst.exists() and not dst.is_symlink():
             # This is a regular file where we expected a symlink (or copy in copy mode)
             # If we're in symlink mode, this is shadowed
@@ -331,6 +291,7 @@ def check_stale_files(scope: str, issues: List[Issue], fix_actions: List[FixActi
 def check_build_freshness(issues: List[Issue], fix_actions: List[FixAction]):
     """Check if source files are newer than generated files."""
     from ...config import AGENTS_YAML, AGENTS_DIR
+    from ...services.install_plan import _agent_glob
     agents_yaml = AGENTS_YAML
 
     # Check agents.yaml vs generated agents
@@ -343,7 +304,7 @@ def check_build_freshness(issues: List[Issue], fix_actions: List[FixAction]):
         for backend in registry.with_feature("agents"):
             agents_dir = dist_dir_for(backend) / backend.layout.get("agents", "agents")
             if agents_dir.exists():
-                for f in agents_dir.glob("*.md"):
+                for f in agents_dir.glob(_agent_glob(backend)):
                     gen_time = f.stat().st_mtime
                     if source_time > gen_time:
                         issues.append(Issue("build_stale", str(f), "agents.yaml is newer than generated files"))
@@ -362,7 +323,8 @@ def check_build_freshness(issues: List[Issue], fix_actions: List[FixAction]):
 
             # Check corresponding generated files across all backends with agents
             for backend in registry.with_feature("agents"):
-                gen_file = dist_dir_for(backend) / backend.layout.get("agents", "agents") / src_file.name
+                gen_name = _agent_glob(backend).replace("*", src_file.stem)
+                gen_file = dist_dir_for(backend) / backend.layout.get("agents", "agents") / gen_name
                 if gen_file.exists():
                     gen_time = gen_file.stat().st_mtime
                     if source_time > gen_time:
@@ -387,18 +349,8 @@ def check_build_freshness(issues: List[Issue], fix_actions: List[FixAction]):
                 issues.append(Issue("build_stale", str(gen), f"{src} is newer than generated file"))
                 fix_actions.append(FixAction("BUILD", str(gen), "regenerate from source"))
 
-    # Check plugin agents are up-to-date with dist agents
-    from ...config import ROOT, DIST_DIR
-    plugin_agents_dir = ROOT / ".claude-plugin" / "agents"
+    from ...config import DIST_DIR
     dist_claude_agents = DIST_DIR / "claude" / "agents"
-    if plugin_agents_dir.exists() and dist_claude_agents.exists():
-        for dist_file in dist_claude_agents.glob("*.md"):
-            plugin_file = plugin_agents_dir / dist_file.name
-            if plugin_file.exists() and dist_file.stat().st_mtime > plugin_file.stat().st_mtime:
-                issues.append(Issue("build_stale", str(plugin_file),
-                                    "dist agent is newer than plugin agent — run scripts/build-plugin.sh"))
-                fix_actions.append(FixAction("BUILD", ".claude-plugin/agents/", "run scripts/build-plugin.sh"))
-                break  # one warning is enough
 
     # Check user config freshness against dist agents
     from ...services.user_config import config_path

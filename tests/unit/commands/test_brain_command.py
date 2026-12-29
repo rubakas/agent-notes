@@ -180,7 +180,7 @@ def test_search_limit_and_output_cap_over_more_hits_than_the_limit(brain_env, mo
         put(f"Note {i} " + "long title words " * 9, f"needle {i} " + "filler text " * 40, monkeypatch)
     capsys.readouterr()
     cmd.brain(query_args("search", "needle", json=True, limit=99))
-    assert len(json.loads(capsys.readouterr().out)) == 20
+    assert len(json.loads(capsys.readouterr().out)["hits"]) == 20
     for action in ("search", "recall"):
         cmd.brain(query_args(action, "needle", limit=20))
         out = capsys.readouterr().out
@@ -282,7 +282,7 @@ def test_json_output_is_not_framed(brain_env, monkeypatch, capsys):
     put("n", "needle body", monkeypatch)
     capsys.readouterr()
     cmd.brain(query_args("search", "needle", json=True))
-    assert capsys.readouterr().out.startswith("[")
+    assert capsys.readouterr().out.startswith("{")
 
 
 def test_status_names_the_project_and_the_remote_it_came_from(brain_env, capsys):

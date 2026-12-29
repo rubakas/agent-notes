@@ -1,7 +1,7 @@
 ---
 name: devops
 description: "Manages infrastructure configs including Docker, CI/CD pipelines, deployment, and environment setup. Triggers: Docker, CI, CD, pipeline, deploy, Kubernetes, infrastructure, GitHub Actions."
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools: Read, Write, Edit, Bash, Grep, Glob
 memory: user
 omitClaudeMd: true

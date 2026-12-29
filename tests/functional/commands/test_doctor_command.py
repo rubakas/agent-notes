@@ -77,7 +77,7 @@ class TestDoctorDetectsMissingStateJson:
 
         captured_issues = []
 
-        def fake_check_missing(scope, issues, fix_actions):
+        def fake_check_missing(scope, issues, fix_actions, profile_label=""):
             issues.append(Issue("missing_group", "state.json", "no state found"))
 
         with patch("agent_notes.commands.doctor.check_stale_files", _no_op_checks), \
@@ -103,7 +103,7 @@ class TestDoctorDetectsOrphanManagedFile:
         _patch_state(tmp_path, monkeypatch)
         captured_issues = []
 
-        def fake_stale_check(scope, issues, fix_actions):
+        def fake_stale_check(scope, issues, fix_actions, profile_label=""):
             issues.append(Issue("stale", "/missing/lead.md", "target not found"))
 
         with patch("agent_notes.commands.doctor.check_stale_files", fake_stale_check), \
@@ -129,7 +129,7 @@ class TestDoctorFixFlagRepairsSimpleDrift:
         _patch_state(tmp_path, monkeypatch)
         mock_do_fix = MagicMock(return_value=True)
 
-        def fake_broken_symlink(scope, issues, fix_actions):
+        def fake_broken_symlink(scope, issues, fix_actions, profile_label=""):
             fix_actions.append(FixAction("relink", "/tmp/lead.md", "relink to dist"))
             issues.append(Issue("broken_symlink", "/tmp/lead.md", "symlink broken"))
 

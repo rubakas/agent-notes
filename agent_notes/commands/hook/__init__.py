@@ -21,9 +21,11 @@ from ._guard import (
     _bash_reads_credential,
     _keyword_in_segment,
     _deny_payload,
+    _ask_payload,
     _is_template_file,
     _is_path_shaped,
-    _first_effective_command,
+    Finding,
+    credential_match,
     _strip_token_punctuation,
     _command_contains_credential_path,
     _TEMPLATE_MARKERS,
@@ -33,8 +35,6 @@ from ._guard import (
     _SEG_SEPS,
     _TOKEN_SPLIT,
     _CREDENTIAL_SEGMENT_KEYWORDS,
-    _SAFE_EXISTENCE_COMMANDS,
-    _COMMAND_PREFIXES,
 )
 from ._session import _session_discover
 
@@ -95,14 +95,23 @@ def _guard_credentials() -> None:
         print(f"credential-guard: stdin parse error ({exc})", file=sys.stderr)
         return
 
+    if not isinstance(payload, dict):
+        # Valid JSON that is not an object: the tool cannot be known, so fail closed.
+        print(json.dumps(_deny_payload(
+            "Credential guard: evaluation error — denying as a precaution; "
+            "remove the guard hook from settings.json to override."
+        )))
+        return
+
     tool_name = payload.get("tool_name", "")
     tool_input = payload.get("tool_input", {})
+    permission_mode = payload.get("permission_mode")
 
     _GUARDED_TOOLS = {"Read", "Bash", "Grep"}
 
     if tool_name in _GUARDED_TOOLS:
         try:
-            decision = evaluate_credential_access(tool_name, tool_input)
+            decision = evaluate_credential_access(tool_name, tool_input, permission_mode)
             if decision is not None:
                 print(json.dumps(decision))
         except Exception:
@@ -115,7 +124,7 @@ def _guard_credentials() -> None:
         # Non-guarded tool: pass through (hook matcher already scopes to Read|Bash|Grep,
         # but defensive check here in case Claude Code invokes us for other tools)
         try:
-            decision = evaluate_credential_access(tool_name, tool_input)
+            decision = evaluate_credential_access(tool_name, tool_input, permission_mode)
             if decision is not None:
                 print(json.dumps(decision))
         except Exception:

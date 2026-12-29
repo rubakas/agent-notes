@@ -7,7 +7,6 @@ from ._checks import (
     check_missing_files,
     check_content_drift,
     check_build_freshness,
-    _find_dist_source,
 )
 from ._display import (
     count_stale,
@@ -30,7 +29,6 @@ __all__ = [
     "check_missing_files",
     "check_content_drift",
     "check_build_freshness",
-    "_find_dist_source",
     "count_stale",
     "_print_status",
     "print_summary",

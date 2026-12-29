@@ -1,6 +1,7 @@
 """Session cost report for Claude Code — reads JSONL transcripts."""
 from __future__ import annotations
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -9,6 +10,11 @@ from ._formatting import (
     fmt_time, render_cost_table,
 )
 from ..services.state_store import state_file as _state_file, load_state as _load_state
+
+
+def project_dir_name(path: Path) -> str:
+    """The folder under projects/ that Claude Code writes the transcripts of *path* to."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
 
 
 def _resolve_claude_homes() -> list[Path]:
@@ -141,7 +147,7 @@ def _find_transcript_dir(session_id: str) -> Path | None:
 
 
 def run(since: float | None = None, session_id: str | None = None) -> int:
-    slug = str(Path.cwd().resolve()).replace("/", "-")
+    slug = project_dir_name(Path.cwd().resolve())
     transcript_dir = None
     for home in _resolve_claude_homes():
         candidate = home / "projects" / slug
@@ -233,7 +239,19 @@ def run(since: float | None = None, session_id: str | None = None) -> int:
 
     groups: dict = {}
 
-    for agent_label, obj in raw_messages:
+    # One response is written as one line per content block, each repeating its usage: keep the last.
+    def _response_of(obj):
+        msg = obj.get("message", {})
+        if msg.get("role") == "assistant" and msg.get("usage") and msg.get("id"):
+            return msg["id"], obj.get("requestId")
+        return None
+
+    last_line = {key: index for index, (_, obj) in enumerate(raw_messages)
+                 if (key := _response_of(obj))}
+
+    for index, (agent_label, obj) in enumerate(raw_messages):
+        if last_line.get(_response_of(obj), index) != index:
+            continue
         ts = obj.get("timestamp", "")
         if since is not None and ts and _parse_timestamp(ts) < since:
             continue

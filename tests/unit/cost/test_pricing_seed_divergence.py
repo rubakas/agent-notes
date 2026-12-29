@@ -18,7 +18,7 @@ from agent_notes.registries.catalog_loader import _normalize_openai_id, load_cat
 # Vendor prefix used by github-copilot aliases in opencode session logs.
 ALIAS_PREFIX = "github-copilot"
 
-# Stands in for USER_OVERRIDES_PATH so load_catalog() never reads the developer's
+# Stands in for the user's models.yaml so load_catalog() never reads the developer's
 # personal models.yaml. Must not exist — load_catalog only merges it if it does.
 _NO_USER_OVERRIDES = Path(__file__).parent / "no-such-user-overrides.yaml"
 

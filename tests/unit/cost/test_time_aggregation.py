@@ -1,4 +1,5 @@
 """Tests for time aggregation in _claude_backend cost-report."""
+from agent_notes.cost._claude_backend import project_dir_name
 import json
 import uuid
 from datetime import datetime, timezone
@@ -69,7 +70,7 @@ def _make_session(tmp_path: Path, subagents: list[dict],
         lead_offsets = [0.0, 60.0]
 
     session_uuid = str(uuid.uuid4())
-    slug = str(tmp_path).replace("/", "-")
+    slug = project_dir_name(tmp_path)
     proj_dir = tmp_path / ".claude" / "projects" / slug
     proj_dir.mkdir(parents=True)
 
@@ -159,7 +160,7 @@ class TestTimeAggregation:
         ]
 
         session_uuid = str(uuid.uuid4())
-        slug = str(tmp_path).replace("/", "-")
+        slug = project_dir_name(tmp_path)
         proj_dir = tmp_path / ".claude" / "projects" / slug
         proj_dir.mkdir(parents=True)
         main_jsonl = proj_dir / f"{session_uuid}.jsonl"
@@ -191,7 +192,7 @@ class TestTimeAggregation:
         ]
 
         session_uuid = str(uuid.uuid4())
-        slug = str(tmp_path).replace("/", "-")
+        slug = project_dir_name(tmp_path)
         proj_dir = tmp_path / ".claude" / "projects" / slug
         proj_dir.mkdir(parents=True)
         main_jsonl = proj_dir / f"{session_uuid}.jsonl"

@@ -173,9 +173,9 @@ def test_saving_a_local_install_from_another_folder_places_files_in_that_project
                         MagicMock(return_value=State()))
     placed_from = []
     monkeypatch.setattr("agent_notes.services.installer.install_component_for_backend",
-                        lambda backend, component, scope, copy: placed_from.append(Path.cwd()))
+                        lambda backend, component, scope, copy, skills=None: placed_from.append(Path.cwd()))
 
-    _run(env, "u", "s", ENTER, cwd=elsewhere)
+    _run(env, ENTER, "u", "s", ENTER, cwd=elsewhere)   # another folder's install is picked, not assumed
 
     assert placed_from and set(placed_from) == {env["project"].resolve()}
     assert Path.cwd() == elsewhere.resolve()
@@ -231,3 +231,18 @@ def test_no_installs_exits_1(env, capsys):
         config_review.interactive_config(session_factory=lambda: None, cwd=env["project"])
     assert exit_info.value.code == 1
     assert "No installation found — run agent-notes install" in capsys.readouterr().out
+
+
+def test_an_install_that_cannot_be_synced_makes_the_command_fail(env, monkeypatch, capsys):
+    from agent_notes.commands import config_review
+
+    def fail(*args, **kwargs):
+        raise config_review.SyncFailed("these installs could not be synced: /x")
+
+    monkeypatch.setattr(config_review, "apply_changes", fail)
+
+    with pytest.raises(SystemExit) as stop:
+        _run(env, "u", "s", ENTER)
+
+    assert stop.value.code == 1
+    assert "could not be synced: /x" in capsys.readouterr().out

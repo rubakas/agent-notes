@@ -1,7 +1,13 @@
 """Generate the session context file injected by the SessionStart hook."""
 from __future__ import annotations
+import os
+import sys
 from pathlib import Path
 from typing import Any
+
+from .fs import leaves_root
+from .state_store import atomic_write_text
+from .ui import printable
 
 
 def _template_path() -> Path:
@@ -31,9 +37,19 @@ def render_context(agents: list[str], version: str, skills: list[Any] | None = N
             .replace("{{skills_catalog}}", skills_catalog))
 
 
-def write_context(dest: Path, agents: list[str], version: str, skills: list[Any] | None = None) -> None:
+def write_context(dest: Path, agents: list[str], version: str, skills: list[Any] | None = None,
+                  root: Path | None = None) -> None:
+    """Write the context file. With *root* (local scope) a symlinked *dest* is never written
+    through and its folder must resolve inside that project. A global link (dotfiles) is followed."""
+    if root is None:
+        dest = Path(os.path.realpath(dest))
+    elif dest.is_symlink():
+        print(f"  SKIP     {printable(dest)} (is a symlink)", file=sys.stderr)
+        return
+    elif leaves_root(dest.parent, root):
+        return
     dest.parent.mkdir(parents=True, exist_ok=True)
     text = render_context(agents, version, skills)
     if dest.is_file() and dest.read_text() == text:
         return  # a reinstall rewrites nothing it need not
-    dest.write_text(text)
+    atomic_write_text(dest, text)
