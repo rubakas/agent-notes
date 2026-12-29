@@ -192,3 +192,21 @@ def test_the_help_states_where_a_body_file_may_be(capsys):
             patch.setattr("sys.argv", ["agent-notes", "brain", "add", "--help"])
             cli.main()
     assert "temp folder" in " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize("url,shown", [
+    ("https://user:pa/x@host.example/acme/alpha.git", "https://host.example/acme/alpha.git"),
+    ("https://user:pa?x@host.example/acme/alpha.git", "https://host.example/acme/alpha.git"),
+    ("https://host.example/acme/alpha.git?private_q=fake-value", "https://host.example/acme/alpha.git"),
+    ("ssh://git@host.example:22/acme/alpha.git", "ssh://host.example:22/acme/alpha.git"),
+    ("https://host.example:8443/acme/alpha.git", "https://host.example:8443/acme/alpha.git"),
+    ("git@host.example:acme/alpha.git", "git@host.example:acme/alpha.git"),
+    ("/srv/repos/alpha.git", "/srv/repos/alpha.git"),
+])
+def test_remote_is_parsed_before_it_is_shown(brain_env, url, shown):
+    from agent_notes.brain.project import project_slug
+    set_remote(brain_env.repo, url)
+    slug = project_slug(brain_env.repo)
+
+    assert remote_of(brain_env.repo) == shown
+    assert project_slug(brain_env.repo) == slug
