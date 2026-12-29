@@ -117,3 +117,20 @@ def test_a_link_planted_at_the_temp_name_is_not_written_through(tmp_path):
 
     assert outside.read_text() == "untouched"
     assert not target.exists()
+
+
+def test_the_temp_file_is_private_until_it_gets_its_final_mode(tmp_path, monkeypatch):
+    from agent_notes.services.state_store import atomic_write_text
+
+    seen = []
+    real = os.fdopen
+    monkeypatch.setattr(os, "fdopen", lambda fd, *a, **kw: (seen.append(os.fstat(fd).st_mode & 0o777),
+                                                            real(fd, *a, **kw))[1])
+    old = os.umask(0o022)
+    try:
+        atomic_write_text(tmp_path / "new", "x")
+    finally:
+        os.umask(old)
+
+    assert seen == [0o600]
+    assert (tmp_path / "new").stat().st_mode & 0o777 == 0o644

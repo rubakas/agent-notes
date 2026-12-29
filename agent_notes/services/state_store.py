@@ -39,10 +39,15 @@ def atomic_write_text(path: Path, text: str) -> None:
     tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         # O_EXCL: never write through something already there, such as a committed link
-        with os.fdopen(os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666), "w") as f:
+        with os.fdopen(os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
             f.write(text)
         if target.exists():
-            os.chmod(tmp_path, target.stat().st_mode & 0o777)
+            mode = target.stat().st_mode & 0o777
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+        os.chmod(tmp_path, mode)
         os.replace(tmp_path, target)
     finally:
         tmp_path.unlink(missing_ok=True)
