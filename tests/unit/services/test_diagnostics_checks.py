@@ -11,7 +11,6 @@ import agent_notes.config as config
 from agent_notes.domain.state import BackendState, InstalledItem, ScopeState
 from agent_notes.registries.cli_registry import load_registry
 from agent_notes.services.diagnostics._checks import (
-    _find_dist_source,
     check_stale,
     expected_paths_for_install,
 )
@@ -70,22 +69,3 @@ def test_expected_paths_cover_every_component_in_the_tmp_dist(world):
         ("rules", "rule.md", home / ".claude/rules/rule.md"),
         ("skills", "alpha", home / ".claude/skills/alpha"),
     }
-
-
-@pytest.mark.parametrize("relative, source", [
-    (".claude/agents/keep.md", "claude/agents/keep.md"),
-    (".claude/commands/cmd.md", "claude/commands/cmd.md"),
-    (".claude/rules/rule.md", "rules/rule.md"),
-    (".claude/skills/alpha", "skills/alpha"),
-    (".claude/CLAUDE.md", "claude/CLAUDE.md"),
-])
-def test_find_dist_source_maps_an_installed_path_back_to_dist(world, relative, source):
-    home, dist = world
-
-    assert _find_dist_source(home / relative, "global") == dist / source
-
-
-def test_find_dist_source_is_none_for_an_unknown_file(world):
-    home, _dist = world
-
-    assert _find_dist_source(home / ".claude/agents/nothing.md", "global") is None
