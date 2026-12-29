@@ -12,6 +12,7 @@ import hashlib
 from pathlib import Path
 from dataclasses import asdict
 from typing import Optional
+from .. import config
 from ..domain.state import State, ScopeState, BackendState, InstalledItem, MemoryConfig
 from ._memory_utils import now_iso as _memory_now_iso
 
@@ -27,9 +28,22 @@ class StateUnreadable(Exception):
 
 def state_dir() -> Path:
     """~/.config/agent-notes/ respecting $XDG_CONFIG_HOME."""
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(config_home) if config_home else (Path.home() / ".config")
-    return base / "agent-notes"
+    return config.config_dir()
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write *text* to *path* all or nothing: a temp file beside it, then os.replace.
+    A symlinked path keeps its link, and an existing file its mode."""
+    path = Path(path)
+    target = Path(os.path.realpath(path))
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        tmp_path.write_text(text)
+        if target.exists():
+            os.chmod(tmp_path, target.stat().st_mode & 0o777)
+        os.replace(tmp_path, target)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def state_file() -> Path:

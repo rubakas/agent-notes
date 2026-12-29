@@ -40,6 +40,12 @@ def cache_dir() -> Path:
     return (Path(xdg) if xdg else Path.home() / ".cache") / "agent-notes"
 
 
+def config_dir() -> Path:
+    """Where agent-notes keeps its settings: $XDG_CONFIG_HOME/agent-notes, else ~/.config/agent-notes."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    return (Path(xdg) if xdg else Path.home() / ".config") / "agent-notes"
+
+
 def default_brain_dir() -> Path:
     return Path.home() / DEFAULT_VAULT_DIR / DEFAULT_BRAIN_NAME
 
