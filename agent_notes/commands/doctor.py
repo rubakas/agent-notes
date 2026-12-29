@@ -10,7 +10,7 @@ from ..domain.diagnostics import Issue, FixAction  # noqa: F401
 # Re-export config constants that tests mock  
 from ..config import (
     ROOT, DIST_CLAUDE_DIR, DIST_OPENCODE_DIR, DIST_GITHUB_DIR, DIST_RULES_DIR,
-    DIST_SKILLS_DIR, BIN_HOME,
+    DIST_SKILLS_DIR,
     CLAUDE_HOME, OPENCODE_HOME, GITHUB_HOME, AGENTS_HOME,
     Color, info, issue, ok, warn, fail
 )
@@ -35,13 +35,6 @@ from ..services.diagnostics import (
     _check_config,
     _cli_base_dir,
     _print_status
-)
-
-# Re-export filesystem utilities from services/fs for backward compatibility
-from ..services.fs import (
-    resolve_symlink, 
-    symlink_target_exists, 
-    files_differ
 )
 
 # Canonical group vocabulary for skill frontmatter.

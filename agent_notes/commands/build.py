@@ -13,11 +13,6 @@ from ..config import (
 from ..services.rendering import generate_agent_files, render_globals, load_agents_config
 
 
-# Re-export for backward compatibility
-def _load_frontmatter_template(template_name):
-    """DEPRECATED: Use services.rendering._load_frontmatter_template instead."""
-    from ..services.rendering import _load_frontmatter_template
-    return _load_frontmatter_template(template_name)
 def prune_dist(keep) -> None:
     """Remove the rendered rules and agents the render did not just write, so what the source
     no longer has is not installed again. Runs once the agents and rules are rendered and before

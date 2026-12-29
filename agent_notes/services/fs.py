@@ -219,32 +219,3 @@ def remove_dir_if_empty(dir_path: Path) -> None:
             dir_path.rmdir()
     except OSError:
         pass
-
-
-def resolve_symlink(path: Path) -> Optional[Path]:
-    """Get symlink target if path is a symlink."""
-    if path.is_symlink():
-        try:
-            return path.readlink()
-        except OSError:
-            return None
-    return None
-
-
-def symlink_target_exists(path: Path) -> bool:
-    """Check if symlink target exists."""
-    if not path.is_symlink():
-        return False
-    try:
-        target = path.readlink()
-        # Handle relative targets
-        if not target.is_absolute():
-            target = path.parent / target
-        return target.exists()
-    except OSError:
-        return False
-
-
-def files_differ(file1: Path, file2: Path) -> bool:
-    """Compare file contents."""
-    return not files_identical(file1, file2)

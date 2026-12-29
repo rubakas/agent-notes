@@ -104,7 +104,7 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     real install, and read their agent-notes config. A test that forgets to pin one would delete
     from there, so every test gets a scratch HOME and XDG_CONFIG_HOME, and the config constants
     that were derived from the real HOME at import time (AGENTS_HOME,
-    BIN_HOME, CLAUDE_HOME, OPENCODE_HOME, GITHUB_HOME) point into the scratch directory too.
+    CLAUDE_HOME, OPENCODE_HOME, GITHUB_HOME) point into the scratch directory too.
     A test that needs its own values sets them after this fixture ran. Modules that did
     `from config import X` keep their import-time copy: such a module has to read it
     through `config` to be isolated."""
@@ -114,7 +114,6 @@ def _no_test_touches_the_real_home(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(scratch / "xdg"))
     monkeypatch.setattr(config, "AGENTS_HOME", scratch / "agents_home")
-    monkeypatch.setattr(config, "BIN_HOME", home / ".local" / "bin")
     monkeypatch.setattr(config, "CLAUDE_HOME", home / ".claude")
     monkeypatch.setattr(config, "OPENCODE_HOME", home / ".config" / "opencode")
     monkeypatch.setattr(config, "GITHUB_HOME", home / ".github")

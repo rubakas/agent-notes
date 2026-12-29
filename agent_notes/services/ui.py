@@ -8,8 +8,7 @@ from typing import List, Tuple, Set
 from .tui.screen import color_enabled
 
 # Export for backward compatibility
-__all__ = ['Color', 'ok', 'warn', 'fail', 'error', 'info', 'issue', 'linked', 'removed', 'skipped',
-           '_safe_input', '_path_input',
+__all__ = ['Color', 'ok', 'warn', 'fail', 'error', 'info', 'issue', '_safe_input', '_path_input',
            '_checkbox_select_fallback', '_radio_select_fallback']
 
 
@@ -62,18 +61,6 @@ def info(msg: str) -> None:
 
 def issue(msg: str) -> None:
     print(f"  {Color.RED}✗{Color.NC} {msg}")
-
-
-def linked(path: str) -> None:
-    print(f"  {Color.GREEN}LINKED{Color.NC}  {path}")
-
-
-def removed(path: str) -> None:
-    print(f"  {Color.GREEN}REMOVED{Color.NC}  {path}")
-
-
-def skipped(path: str, reason: str = "not a symlink — remove manually") -> None:
-    print(f"  {Color.YELLOW}SKIP{Color.NC}     {path} ({reason})")
 
 
 def printable(text) -> str:

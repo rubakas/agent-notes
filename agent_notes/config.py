@@ -8,7 +8,7 @@ from typing import Optional
 from .constants import DEFAULT_BRAIN_NAME, DEFAULT_VAULT_DIR
 
 # Import UI from services for re-export
-from .services.ui import Color, ok, warn, fail, error, info, issue, linked, removed, skipped
+from .services.ui import Color, ok, warn, fail, error, info, issue
 
 # --- Package paths ---
 PKG_DIR = Path(__file__).resolve().parent
@@ -31,7 +31,6 @@ DIST_SKILLS_DIR = DIST_DIR / "skills"
 ROOT = PKG_DIR
 
 # Install target paths (global)
-BIN_HOME = Path.home() / ".local" / "bin"
 AGENTS_HOME = Path.home() / ".agents"
 
 
